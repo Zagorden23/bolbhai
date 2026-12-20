@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BolBhai — Voice + screen agent hub</title>
+<style>
+  :root{
+    --bg:#0b1220; --panel:#101a2c; --line:#1c2a45; --text:#d7e2f5; --dim:#7d8ba6;
+    --amber:#e8a33d; --green:#6fbf73; --red:#d25f5f; --blue:#5d9ce6; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14px;line-height:1.5;padding:16px;max-width:1180px;margin:0 auto}
+  header{border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:18px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between}
+  h1{font-size:22px;letter-spacing:.5px;font-weight:600}
+  .sub{color:var(--dim);font-size:13px}
+  .pill{border:1px solid var(--amber);color:var(--amber);padding:2px 10px;border-radius:999px;font-size:11px;letter-spacing:.4px;white-space:nowrap}
+  .safety{border-left:3px solid var(--amber);background:#141d2e;padding:10px 14px;font-size:12.5px;color:var(--dim);margin-bottom:18px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:18px}
+  .card{background:var(--panel);border:1px solid var(--line);padding:12px 14px;border-radius:4px;min-width:0}
+  .card h3{font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin-bottom:6px;font-weight:600}
+  .row{display:flex;justify-content:space-between;gap:8px;font-size:13px;align-items:baseline}
+  .card .detail{color:var(--dim);font-size:11.5px;margin-top:4px;word-break:break-word}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:baseline;background:var(--dim);box-shadow:0 0 4px var(--dim)}
+  .ok{background:var(--green);box-shadow:0 0 6px var(--green)}
+  .bad{background:var(--red);box-shadow:0 0 6px var(--red)}
+  .warn{background:var(--amber);box-shadow:0 0 6px var(--amber)}
+  .dim{color:var(--dim)} .amber{color:var(--amber)} .green{color:var(--green)} .red{color:var(--red)}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}
+  th{text-align:left;color:var(--dim);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.6px;padding:6px 8px;border-bottom:1px solid var(--line)}
+  td{padding:6px 8px;border-bottom:1px solid #16233a;vertical-align:top}
+  .mono{font-family:var(--mono);font-size:12px}
+  .acc{padding:12px 14px;border:1px solid var(--line);background:var(--panel);border-radius:4px;margin-bottom:10px}
+  .acc h4{margin-bottom:2px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px}
+  .badge{font-size:10.5px;letter-spacing:.5px;padding:1px 8px;border-radius:999px;border:1px solid var(--dim);color:var(--dim)}
+  .badge.ok{border-color:var(--green);color:var(--green);background:transparent;box-shadow:none}
+  .badge.warn{border-color:var(--amber);color:var(--amber);background:transparent;box-shadow:none}
+  .badge.bad{border-color:var(--red);color:var(--red);background:transparent;box-shadow:none}
+  .scopes{font-family:var(--mono);font-size:11px;color:var(--dim);word-break:break-all;margin:4px 0 8px}
+  .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  button{border:1px solid var(--blue);color:var(--blue);background:transparent;padding:5px 12px;border-radius:4px;font-size:12px;cursor:pointer}
+  button:hover:not(:disabled){background:#16233a}
+  button:disabled{border-color:var(--dim);color:var(--dim);cursor:not-allowed}
+  button.danger{border-color:var(--red);color:var(--red)}
+  button.primary{border-color:var(--amber);color:var(--amber)}
+  a{color:var(--blue);text-decoration:none}
+  details{margin-top:8px;font-size:12px;color:var(--dim)}
+  details summary{cursor:pointer;color:var(--blue)}
+  details ol{padding-left:20px;margin-top:6px}
+  details li{margin-bottom:3px;word-break:break-word}
+  section h2{font-size:13px;text-transform:uppercase;letter-spacing:.9px;color:var(--dim);margin:18px 0 10px}
+  footer{border-top:1px solid var(--line);margin-top:22px;padding-top:12px;color:var(--dim);font-size:11.5px}
+  .skill{padding:6px 0;border-bottom:1px solid #16233a}
+  .skill b{color:var(--text)}
+  .run{display:grid;grid-template-columns:1fr;gap:10px}
+  .run label{font-size:12px;color:var(--dim);display:block;margin-bottom:3px}
+  .run input[type=text],.run input[type=search],.run select,.run textarea{width:100%;background:#0d1626;border:1px solid var(--line);color:var(--text);padding:8px 10px;border-radius:4px;font-size:13px;font-family:inherit}
+  .run input[type=text]:focus,.run input[type=search]:focus,.run select:focus,.run textarea:focus{outline:1px solid var(--blue)}
+  .agent-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:10px}
+  .agent-card{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:12px 14px;cursor:pointer;transition:border-color .15s}
+  .agent-card:hover{border-color:var(--blue)}
+  .agent-card.selected{border-color:var(--amber);box-shadow:inset 0 0 0 1px rgba(232,163,61,.25)}
+  .agent-card h4{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;margin-bottom:4px}
+  .agent-card .detail{color:var(--dim);font-size:12px;margin-top:4px;word-break:break-word}
+  .agent-meta{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:12px;color:var(--dim);padding:8px 10px;background:#0d1626;border:1px solid var(--line);border-radius:4px}
+  .agent-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+  .agent-stream{background:#070c16;border:1px solid var(--line);border-radius:4px;padding:10px 12px;min-height:140px;max-height:360px;overflow:auto;display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.5}
+  .msg{padding:6px 10px;border-radius:4px;white-space:pre-wrap;word-break:break-word}
+  .msg.user{background:#122138;border-left:3px solid var(--blue);color:#d7e2f5}
+  .msg.assistant{background:#0f1829;border-left:3px solid var(--green);color:#d7e2f5}
+  .msg.thought{background:#101522;border-left:3px solid var(--dim);color:var(--dim);font-size:12px}
+  .msg.status{color:var(--dim);font-size:12px;padding:2px 4px}
+  .msg.error{background:#231418;border-left:3px solid var(--red);color:#f0a8a8;font-size:12.5px}
+  .perm-box{border:1px solid var(--amber);border-left:4px solid var(--amber);background:#1b1812;border-radius:4px;padding:10px 12px;margin-top:8px}
+  .perm-box h4{font-size:12.5px;color:var(--amber);margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px}
+  .perm-item{border-top:1px solid #2e291d;padding-top:8px;margin-top:8px}
+  .perm-item:first-of-type{border-top:none;padding-top:0;margin-top:4px}
+  .tool-list{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto;margin-top:6px}
+  .tool-item{background:#0a111f;border:1px solid var(--line);border-radius:4px;padding:8px 10px;font-size:12px}
+  .tool-item .tool-head{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;justify-content:space-between}
+  .tool-item pre{font-family:var(--mono);font-size:11px;color:#b9c7de;white-space:pre-wrap;word-break:break-word;margin-top:6px;max-height:140px;overflow:auto}
+  .diff-block{margin-top:6px;border:1px solid var(--line);border-radius:4px;overflow:hidden;font-family:var(--mono);font-size:11px}
+  .diff-path{background:#121e33;padding:3px 8px;color:var(--blue)}
+  .diff-old{background:#211216;color:#eba1a1;padding:4px 8px;white-space:pre-wrap;word-break:break-word}
+  .diff-new{background:#112117;color:#a5deb0;padding:4px 8px;white-space:pre-wrap;word-break:break-word}
+  .notice-line{font-size:12px;color:var(--dim);border-left:3px solid var(--blue);background:#0f192b;padding:8px 12px;margin-bottom:10px}
+  .inline{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+  .inline label{display:flex;gap:6px;align-items:center;color:var(--text);font-size:13px;margin:0}
+  .confirm{display:none;border-left:3px solid var(--red);padding:8px 12px;background:#1a1420}
+  .confirm.show{display:block}
+  #log{background:#070c16;border:1px solid var(--line);border-radius:4px;padding:10px 12px;font-family:var(--mono);font-size:11.5px;line-height:1.45;height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:#b9c7de}
+  #job-state{font-size:12px;color:var(--dim)}
+  @media (max-width:360px){body{padding:10px}.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>BolBhai</h1><div class="sub">Voice + screen agent hub · Freefall brain · REA skills</div></div>
+  <span class="pill" id="mode-pill">DRY-RUN DEFAULT — nothing clicks until you type live</span>
+</header>
+<div class="safety" id="safety">Esc twice stops everything. Touching mouse or keyboard pauses a live session. Secrets are never shown on this page.</div>
+
+<section>
+  <h2>Status</h2>
+  <div class="grid" id="status-grid"><div class="card"><h3>loading…</h3></div></div>
+</section>
+
+<section>
+  <h2>Provider chain (free first)</h2>
+  <table><thead><tr><th>Provider</th><th>Spec</th><th>Cost</th><th>Key</th></tr></thead><tbody id="prov-rows"></tbody></table>
+  <div class="dim" style="margin-top:8px;font-size:12px" id="default-live"></div>
+</section>
+
+<section>
+  <h2>Provider access — Google &amp; Microsoft (OAuth 2.0 + PKCE, loopback only)</h2>
+  <div id="oauth-cards"><div class="acc dim">loading…</div></div>
+</section>
+
+<section>
+  <h2>Agents (OpenCode &amp; Google Antigravity — ACP)</h2>
+  <div class="notice-line" id="agent-internet-note">Uses your signed-in official CLI via ACP stdio — no API keys or Ollama required. Model service requires internet access; free-tier usage may have rate or quota limits. ACP agent actions do not trigger Freefall live mouse/keyboard input.</div>
+  <div class="agent-grid" id="agent-cards"><div class="acc dim">loading agents…</div></div>
+  <div class="acc">
+    <div class="run">
+      <div class="agent-meta">
+        <span>Active agent: <b id="ag-active-name">none</b></span>
+        <span>Model: <b class="mono" id="ag-active-model">—</b></span>
+        <span id="ag-active-tier" class="badge" style="display:none"></span>
+        <span>Session: <b id="ag-session-state">not started</b></span>
+        <span id="ag-usage" class="mono dim" style="display:none"></span>
+      </div>
+      <div class="actions">
+        <button class="primary" id="ag-start-btn">Start session</button>
+        <button class="danger" id="ag-close-btn" disabled>Close session</button>
+        <button id="ag-refresh-btn">Refresh status</button>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--dim);margin:0"><input type="checkbox" id="ag-ff-mcp"> Attach Freefall HTTP MCP (opt-in)</label>
+        <span id="ag-status-msg" class="dim" style="font-size:12px"></span>
+      </div>
+      <div class="agent-controls">
+        <div>
+          <label for="ag-model-filter">Filter advertised models</label>
+          <input type="search" id="ag-model-filter" placeholder="e.g. free, deepseek, gemini" autocomplete="off" spellcheck="false">
+        </div>
+        <div>
+          <label for="ag-model-select">Model (advertised by ACP)</label>
+          <select id="ag-model-select" disabled><option value="">Start a session to load models…</option></select>
+        </div>
+        <div id="ag-extra-options" style="display:contents"></div>
+      </div>
+      <div id="ag-mcp-note" class="dim" style="font-size:11.5px"></div>
+      <div id="ag-perm-area"></div>
+      <div>
+        <label for="ag-prompt">Prompt</label>
+        <textarea id="ag-prompt" rows="3" placeholder="Ask the selected ACP agent…"></textarea>
+      </div>
+      <div class="actions">
+        <button class="primary" id="ag-send-btn" disabled>Send prompt</button>
+        <button class="danger" id="ag-cancel-btn" disabled>Cancel prompt</button>
+        <span id="ag-run-state" class="dim" style="font-size:12px"></span>
+      </div>
+      <div class="agent-stream" id="ag-stream"><div class="msg status">Select OpenCode or Google Antigravity and start a session.</div></div>
+      <div id="ag-tools-wrap" style="display:none">
+        <label>Tool calls &amp; file diffs</label>
+        <div class="tool-list" id="ag-tools"></div>
+      </div>
+      <div id="ag-plan-wrap" style="display:none">
+        <label>Agent plan</label>
+        <div class="tool-list" id="ag-plan"></div>
+      </div>
+      <div id="ag-perm-history-wrap" style="display:none">
+        <label>Permission decisions</label>
+        <div class="tool-list" id="ag-perm-history"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Run — Freefall (screen + mouse/keyboard)</h2>
+  <div class="acc">
+    <div class="run">
+      <div class="inline">
+        <label><input type="radio" name="mode" value="dry" checked> Dry run (plans only, nothing is injected)</label>
+        <label><input type="radio" name="mode" value="live"> Live (real mouse/keyboard input)</label>
+      </div>
+      <div><label for="task">Task</label><input type="text" id="task" placeholder="e.g. scroll down" autocomplete="off" spellcheck="false"></div>
+      <div><label for="provider">Provider</label><select id="provider"></select></div>
+      <div class="inline">
+        <label><input type="checkbox" id="voice"> Voice input (microphone)</label>
+        <label>Language <select id="stt-lang" style="width:auto;padding:4px 8px">
+          <option value="auto">auto</option><option value="en">en</option><option value="hi">hi</option>
+          <option value="es">es</option><option value="fr">fr</option><option value="de">de</option>
+          <option value="ja">ja</option><option value="zh">zh</option>
+        </select></label>
+        <label>Decider <select id="decider" style="width:auto;padding:4px 8px">
+          <option value="local">local (free heuristics)</option>
+          <option value="jev">jev</option>
+          <option value="nemotron">nemotron</option>
+        </select></label>
+        <label>FPS <input type="number" id="fps" min="0.5" max="10" step="0.5" placeholder="auto" style="width:72px;background:#0d1626;border:1px solid var(--line);color:var(--text);padding:3px 6px;border-radius:4px"></label>
+        <label><input type="checkbox" id="max-turns-on"> Max turns <input type="number" id="max-turns" min="1" max="30" value="8" style="width:64px;background:#0d1626;border:1px solid var(--line);color:var(--text);padding:3px 6px;border-radius:4px"></label>
+      </div>
+      <div class="confirm" id="confirm-box">
+        <label for="confirm-input">Live mode captures your screen and injects real input. Type <b class="mono">live</b> to arm the Run button:</label>
+        <input type="text" id="confirm-input" placeholder="live" autocomplete="off" spellcheck="false" style="max-width:200px;margin-top:6px">
+      </div>
+      <div class="actions">
+        <button class="primary" id="run-btn">Run</button>
+        <button class="danger" id="stop-btn" disabled>Stop</button>
+        <span id="job-state"></span>
+      </div>
+      <pre id="log">No job yet.</pre>
+    </div>
+  </div>
+  <div class="dim" style="font-size:12px">The dashboard asks you to type <code>live</code> first. Confirmations stay on for sends, deletes, payments and credentials. CLI equivalent: <span class="mono">python -m bolbhai live --text "open Notepad" --provider &lt;spec&gt;</span></div>
+</section>
+
+<section>
+  <h2>On-device voice, per-app notes &amp; 6-clock replay</h2>
+  <div class="agent-grid">
+    <div class="card">
+      <h3>On-device Speech-to-Text (no key, private)</h3>
+      <div class="detail">SHA-256 verified ONNX models run locally on CPU via Freefall's <span class="mono">local-stt</span> runtime.</div>
+      <div id="speech-list" style="margin-top:8px" class="dim">loading…</div>
+      <div id="speech-msg" class="detail" style="margin-top:6px"></div>
+    </div>
+    <div class="card">
+      <h3>Per-app Notes (Freefall instructions)</h3>
+      <div class="detail">Instructions followed only while that app is targeted/frontmost. Never weakens safety rules.</div>
+      <div style="display:grid;gap:6px;margin-top:8px">
+        <input type="text" id="note-app" placeholder="App name (e.g. Notepad, Chrome)" style="width:100%;background:#0d1626;border:1px solid var(--line);color:var(--text);padding:6px 8px;border-radius:4px;font-size:12px">
+        <input type="text" id="note-text" placeholder="Short instruction (max 200 chars)" style="width:100%;background:#0d1626;border:1px solid var(--line);color:var(--text);padding:6px 8px;border-radius:4px;font-size:12px">
+        <div class="actions" style="margin-top:2px">
+          <button id="note-add-btn">Add note</button>
+          <button class="danger" id="note-clear-btn">Clear all</button>
+          <span id="note-msg" class="dim" style="font-size:11.5px"></span>
+        </div>
+      </div>
+      <div id="notes-list" style="margin-top:8px" class="dim">loading…</div>
+    </div>
+  </div>
+  <div class="acc">
+    <div class="actions" style="margin-top:0;margin-bottom:8px;align-items:center">
+      <button id="runs-refresh-btn">Refresh runs</button>
+      <button id="bench-btn" class="primary">Run capture benchmark</button>
+      <span id="bench-out" class="mono dim" style="font-size:12px"></span>
+    </div>
+    <div id="runs-list" class="dim" style="font-size:12px;margin-bottom:8px">loading…</div>
+    <pre id="replay-out" style="background:#070c16;border:1px solid var(--line);border-radius:4px;padding:10px 12px;font-family:var(--mono);font-size:11.5px;max-height:220px;overflow:auto;white-space:pre-wrap;color:#b9c7de;display:none"></pre>
+  </div>
+</section>
+
+<section>
+  <h2>REA skills</h2>
+  <div id="skills" class="dim">loading…</div>
+</section>
+
+<footer id="footer"></footer>
+<script>
+(function(){
+  var TOKEN = "__BOLBHAI_TOKEN__";
+  var $ = function(id){ return document.getElementById(id); };
+
+  function el(tag, cls, text){
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+  function api(path, opts){
+    opts = opts || {};
+    opts.headers = opts.headers || {};
+    if (opts.method === "POST") {
+      opts.headers["Content-Type"] = "application/json";
+      opts.headers["X-Bolbhai-Token"] = TOKEN;
+    }
+    return fetch(path, opts).then(function(r){
+      return r.json().catch(function(){ return {}; }).then(function(body){
+        if (!r.ok) throw new Error((body && body.error) || ("HTTP " + r.status));
+        return body;
+      });
+    });
+  }
+  function unknown(v){ return (v === undefined || v === null || v === "") ? "Unknown" : v; }
+  function fmtTime(ts){
+    if (!ts) return "";
+    try { return new Date(ts * 1000).toLocaleString(); } catch (e) { return ""; }
+  }
+
+  // ---------- status grid
+  var STATUS_ITEMS = [
+    ["freefall","Freefall brain"],["agent_opencode","OpenCode (ACP)"],["agent_antigravity","Antigravity (ACP)"],
+    ["rea_cli","REA CLI"],["rea_mcp","REA MCP"],["rea_skill","REA skills"],
+    ["node24","Node 24 portable"],["screen","Screen capture"],["input","Input injection"],["mic","Microphone"],
+    ["stt","Speech-to-text"],["ollama","Ollama (local)"],["oauth_google","Google account"],["oauth_microsoft","Microsoft account"]
+  ];
+  function renderStatus(d){
+    var grid = $("status-grid");
+    grid.innerHTML = "";
+    if (!d) { grid.appendChild(el("div","card","Server unreachable")); return; }
+    STATUS_ITEMS.forEach(function(it){
+      var v;
+      if (it[0].indexOf("oauth_") === 0) v = (d.oauth || {})[it[0].slice(6)];
+      else if (it[0].indexOf("agent_") === 0) v = (d.agents || {})[it[0].slice(6)];
+      else v = d[it[0]];
+      var cls = "warn", label = "Unknown", detail = "";
+      if (v && typeof v === "object") { cls = v.ok ? "ok" : "bad"; label = unknown(v.label || (v.ok ? "Ready" : "Down")); detail = v.detail || ""; }
+      else if (v === true) { cls = "ok"; label = "Ready"; }
+      else if (v === false) { cls = "bad"; label = "Down"; }
+      var c = el("div","card");
+      c.appendChild(el("h3", null, it[1]));
+      var r = el("div","row");
+      var s = el("span"); s.appendChild(el("span","dot " + cls)); s.appendChild(document.createTextNode(label));
+      r.appendChild(s);
+      c.appendChild(r);
+      if (detail) c.appendChild(el("div","detail", detail));
+      grid.appendChild(c);
+    });
+  }
+  function loadStatus(deep){
+    api("/api/status" + (deep ? "?deep=1" : "")).then(renderStatus).catch(function(){ renderStatus(null); });
+  }
+
+  // ---------- provider chain
+  var providerCache = [];
+  function loadProviders(){
+    api("/api/providers").then(function(d){
+      var t = $("prov-rows"); t.innerHTML = "";
+      providerCache = (d && d.providers) || [];
+      providerCache.forEach(function(p){
+        var tr = el("tr");
+        [p.name, p.spec, p.cost].forEach(function(x){ tr.appendChild(el("td", null, unknown(x))); });
+        var td = el("td", p.key_status === "SET" ? "green" : "red", unknown(p.key_status));
+        tr.appendChild(td); t.appendChild(tr);
+      });
+      $("default-live").textContent = "Default live provider right now: " + unknown(d && d.default_live);
+      var sel = $("provider"); var cur = sel.value;
+      sel.innerHTML = "";
+      var demo = el("option", null, "Auto (best ready free provider)"); demo.value = ""; sel.appendChild(demo);
+      providerCache.forEach(function(p){
+        var o = el("option", null, p.name + " — " + p.spec + (p.key_status === "SET" ? "" : " (key missing)")); o.value = p.spec; sel.appendChild(o);
+      });
+      if (cur) sel.value = cur;
+    }).catch(function(){});
+  }
+
+  // ---------- oauth cards
+  var pendingFlows = {};
+  function badgeFor(c){
+    if (c.status === "CONNECTED") return "ok";
+    if (c.status === "READY") return "warn";
+    return "bad";
+  }
+  function renderOauth(d){
+    var wrap = $("oauth-cards"); wrap.innerHTML = "";
+    var cards = (d && d.cards) || [];
+    if (!cards.length) { wrap.appendChild(el("div","acc dim","Unknown")); return; }
+    cards.forEach(function(c){
+      var box = el("div","acc");
+      var h = el("h4");
+      h.appendChild(document.createTextNode(c.label));
+      h.appendChild(el("span","badge " + badgeFor(c), c.status));
+      h.appendChild(el("span","dim", "client ID: " + (c.client_id_set ? "set" : "missing") + (c.secret_set ? " · secret set" : " · no secret (PKCE only)")));
+      box.appendChild(h);
+      if (c.connected) {
+        var acct = c.account || {};
+        box.appendChild(el("div","detail", (acct.email || acct.name || "(identity hidden)") + (c.expires_at ? " · token expires " + fmtTime(c.expires_at) + (c.expired ? " (expired, refreshable: " + (c.can_refresh ? "yes" : "no") + ")" : "") : "")));
+      }
+      box.appendChild(el("div","detail", c.note || ""));
+      box.appendChild(el("div","scopes", "default scopes: " + (c.scopes || []).join(" ")));
+      var actions = el("div","actions");
+      var connectBtn = el("button", null, c.ready ? (c.connected ? "Reconnect" : "Connect") : "Connect (needs client ID)");
+      connectBtn.disabled = !c.ready;
+      var statusLine = el("span","dim","");
+      statusLine.style.fontSize = "12px";
+      connectBtn.onclick = function(){
+        connectBtn.disabled = true; statusLine.textContent = "starting…";
+        api("/api/oauth/" + c.provider + "/start", {method:"POST", body: JSON.stringify({capabilities: []})}).then(function(flow){
+          window.open(flow.url, "_blank", "noopener");
+          statusLine.textContent = "waiting for the browser callback on " + flow.redirect_uri + " …";
+          pendingFlows[flow.state] = true;
+          pollFlow(c.provider, flow.state, statusLine, connectBtn);
+        }).catch(function(e){ statusLine.textContent = e.message; connectBtn.disabled = false; });
+      };
+      actions.appendChild(connectBtn);
+      if (c.connected) {
+        var disc = el("button","danger","Disconnect");
+        disc.onclick = function(){ api("/api/oauth/" + c.provider + "/disconnect", {method:"POST", body:"{}"}).then(refreshOauth).catch(function(e){ statusLine.textContent = e.message; }); };
+        actions.appendChild(disc);
+        if (c.expired && c.can_refresh) {
+          var rf = el("button",null,"Refresh token");
+          rf.onclick = function(){ api("/api/oauth/" + c.provider + "/refresh", {method:"POST", body:"{}"}).then(refreshOauth).catch(function(e){ statusLine.textContent = e.message; }); };
+          actions.appendChild(rf);
+        }
+      }
+      actions.appendChild(statusLine);
+      box.appendChild(actions);
+      var det = el("details");
+      det.appendChild(el("summary", null, "One-time registration steps (free account works)"));
+      var ol = el("ol");
+      (c.register_steps || []).forEach(function(s){ ol.appendChild(el("li", null, s)); });
+      det.appendChild(ol);
+      box.appendChild(det);
+      wrap.appendChild(box);
+    });
+  }
+  function refreshOauth(){ api("/api/oauth").then(renderOauth).catch(function(){}); loadStatus(false); }
+  function pollFlow(provider, state, statusLine, btn){
+    var tries = 0;
+    var timer = setInterval(function(){
+      tries++;
+      api("/api/oauth/flow/" + encodeURIComponent(state)).then(function(r){
+        if (r.state === "connected") {
+          clearInterval(timer); delete pendingFlows[state];
+          statusLine.textContent = "connected" + (r.result && r.result.account && r.result.account.email ? " as " + r.result.account.email : "");
+          refreshOauth();
+        } else if (r.state === "error" || r.state === "unknown" || tries > 90) {
+          clearInterval(timer); delete pendingFlows[state];
+          statusLine.textContent = r.error || "timed out";
+          btn.disabled = false;
+        }
+      }).catch(function(){ if (tries > 90) clearInterval(timer); });
+    }, 1000);
+  }
+
+  // ---------- run / jobs
+  var currentJob = null, pollTimer = null;
+  function mode(){ var m = document.querySelector('input[name="mode"]:checked'); return m ? m.value : "dry"; }
+  function syncMode(){
+    var live = mode() === "live";
+    $("confirm-box").className = live ? "confirm show" : "confirm";
+    $("mode-pill").textContent = live ? "LIVE ARMED — real input after you type live" : "DRY-RUN DEFAULT — nothing clicks until you type live";
+    syncRunBtn();
+  }
+  function syncRunBtn(){
+    var live = mode() === "live";
+    var ok = !live || $("confirm-input").value.trim() === "live";
+    $("run-btn").disabled = !ok || !!currentJob;
+  }
+  function appendLog(lines){
+    var log = $("log");
+    log.textContent = lines.length ? lines.join("\n") : "(no output yet)";
+    log.scrollTop = log.scrollHeight;
+  }
+  function setJob(job){
+    currentJob = (job && job.status === "running") ? job : null;
+    $("stop-btn").disabled = !currentJob;
+    syncRunBtn();
+    if (!job) return;
+    $("job-state").textContent = job.status + (job.exit_code !== null && job.exit_code !== undefined ? " (exit " + job.exit_code + ")" : "") + " · " + job.provider + " · " + job.mode;
+    appendLog(job.lines || []);
+    if (job.status === "running") {
+      if (!pollTimer) pollTimer = setInterval(pollJob, 600);
+    } else {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      loadStatus(false);
+    }
+  }
+  function pollJob(){
+    if (!currentJob) { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } return; }
+    api("/api/jobs/" + currentJob.id).then(function(j){ if (j && !j.error) setJob(j); }).catch(function(){});
+  }
+  $("run-btn").onclick = function(){
+    var text = $("task").value.trim();
+    if (!text) { $("job-state").textContent = "enter a task first"; return; }
+    var body = {
+      mode: mode(), text: text, provider: $("provider").value || null,
+      voice: $("voice").checked, confirm: $("confirm-input").value.trim(),
+      stt_language: $("stt-lang").value || "auto",
+      decider: $("decider").value || "local"
+    };
+    if ($("fps").value) body.fps = parseFloat($("fps").value);
+    if ($("max-turns-on").checked) body.max_turns = parseInt($("max-turns").value, 10) || null;
+    $("run-btn").disabled = true;
+    api("/api/run", {method:"POST", body: JSON.stringify(body)}).then(function(job){
+      $("log").textContent = ""; setJob(job);
+    }).catch(function(e){ $("job-state").textContent = e.message; syncRunBtn(); });
+  };
+  $("stop-btn").onclick = function(){
+    if (!currentJob) return;
+    api("/api/jobs/" + currentJob.id + "/stop", {method:"POST", body:"{}"}).catch(function(){});
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="mode"]'), function(r){ r.onchange = syncMode; });
+  $("confirm-input").oninput = syncRunBtn;
+  $("confirm-input").onkeydown = function(e){ if (e.key === "Enter" && !$("run-btn").disabled) $("run-btn").click(); };
+
+  // ---------- ACP agents (OpenCode + Google Antigravity)
+  var agentList = [];
+  var agentPrefs = {selected_agent: "opencode", models: {}, options: {}};
+  var selectedAgentId = "opencode";
+  var activeSession = null;
+  var agSeq = 0;
+  var agPollTimer = null;
+  var agStreamEl = $("ag-stream");
+  var agAssistantNode = null;
+  var agThoughtNode = null;
+  var agModelOptionsCache = [];
+
+  function findAgent(id){
+    return agentList.find(function(a){ return a.id === id; }) || null;
+  }
+  function renderAgentCards(){
+    var wrap = $("agent-cards");
+    wrap.innerHTML = "";
+    if (!agentList.length) { wrap.appendChild(el("div","acc dim","No ACP agents reported.")); return; }
+    agentList.forEach(function(a){
+      var card = el("div", "agent-card" + (a.id === selectedAgentId ? " selected" : ""));
+      var h = el("h4");
+      h.appendChild(el("span", "dot " + (a.ok ? "ok" : "bad")));
+      h.appendChild(document.createTextNode(a.label));
+      h.appendChild(el("span", "badge " + (a.ok ? "ok" : "bad"), a.status_label || (a.ok ? "ready" : "unavailable")));
+      card.appendChild(h);
+      card.appendChild(el("div", "detail", a.description || ""));
+      if (a.error) {
+        var e = el("div", "detail red", a.error);
+        card.appendChild(e);
+      } else if (a.preferred_free_models && a.preferred_free_models.length) {
+        card.appendChild(el("div", "detail", "Known free IDs: " + a.preferred_free_models.join(", ")));
+      }
+      if (a.mcp_note) card.appendChild(el("div", "detail", a.mcp_note));
+      card.appendChild(el("div", "detail", "CLI auth: " + (a.login_hint || "") + (a.bin_env ? " · override: " + a.bin_env : "")));
+      card.onclick = function(){
+        if (activeSession && activeSession.status === "running") return;
+        selectedAgentId = a.id;
+        renderAgentCards();
+        syncAgentHeader();
+      };
+      wrap.appendChild(card);
+    });
+  }
+  function syncAgentHeader(){
+    var ag = findAgent(selectedAgentId);
+    $("ag-active-name").textContent = (activeSession ? activeSession.label : (ag ? ag.label : selectedAgentId));
+    var curModel = activeSession ? (activeSession.current_model || "(default)") : ((agentPrefs.models || {})[selectedAgentId] || "—");
+    $("ag-active-model").textContent = curModel;
+    var tierEl = $("ag-active-tier");
+    if (activeSession && activeSession.tier_name) {
+      tierEl.textContent = activeSession.tier_name;
+      tierEl.style.display = "inline-block";
+    } else {
+      tierEl.style.display = "none";
+    }
+    var st = activeSession ? activeSession.status : "not started";
+    $("ag-session-state").textContent = st;
+    var usageEl = $("ag-usage");
+    var u = activeSession && activeSession.usage;
+    if (u && (u.used !== undefined || u.cost || (u.last_turn && u.last_turn.totalTokens !== undefined))) {
+      var parts = [];
+      if (u.last_turn && u.last_turn.totalTokens !== undefined) parts.push(u.last_turn.totalTokens + " tok");
+      else if (u.used !== undefined) parts.push(u.used + (u.size ? "/" + u.size : "") + " ctx");
+      if (u.cost && u.cost.amount !== undefined) parts.push(u.cost.amount === 0 ? "free ($0)" : (u.cost.amount + " " + (u.cost.currency || "")));
+      usageEl.textContent = parts.join(" · ");
+      usageEl.style.display = parts.length ? "inline" : "none";
+    } else {
+      usageEl.style.display = "none";
+    }
+    var live = activeSession && (activeSession.status === "ready" || activeSession.status === "running");
+    var running = activeSession && activeSession.status === "running";
+    var startBtn = $("ag-start-btn");
+    var canStart = !!(ag && ag.ok) && !running;
+    if (live && activeSession.agent === selectedAgentId) {
+      canStart = false;
+      startBtn.textContent = "Session active";
+    } else if (live) {
+      startBtn.textContent = "Switch agent (new session)";
+    } else {
+      startBtn.textContent = "Start session";
+    }
+    startBtn.disabled = !canStart;
+    $("ag-close-btn").disabled = !live;
+    $("ag-send-btn").disabled = !activeSession || activeSession.status !== "ready";
+    $("ag-cancel-btn").disabled = !running;
+    $("ag-model-select").disabled = !activeSession || activeSession.status !== "ready" || !agModelOptionsCache.length;
+    $("ag-mcp-note").textContent = activeSession
+      ? ((activeSession.freefall_mcp ? "Freefall HTTP MCP: ACTIVE (loopback bearer auth; safety gate enforced). " : "") + (activeSession.mcp_note || ""))
+      : "";
+  }
+  function populateModelSelect(){
+    var sel = $("ag-model-select");
+    var filter = ($("ag-model-filter").value || "").trim().toLowerCase();
+    var currentVal = activeSession ? (activeSession.current_model || "") : "";
+    sel.innerHTML = "";
+    var filtered = agModelOptionsCache.filter(function(o){
+      if (!filter) return true;
+      return (o.value || "").toLowerCase().indexOf(filter) >= 0 || (o.name || "").toLowerCase().indexOf(filter) >= 0;
+    });
+    if (!filtered.length) {
+      var empty = el("option", null, agModelOptionsCache.length ? "No models match filter" : "No models advertised");
+      empty.value = "";
+      sel.appendChild(empty);
+      return;
+    }
+    var groups = [
+      ["recommended_free", "Known free models"],
+      ["free", "Other free models"],
+      ["other", "Advertised models"]
+    ];
+    groups.forEach(function(g){
+      var items = filtered.filter(function(o){ return (o.group || "other") === g[0]; });
+      if (!items.length) return;
+      var og = document.createElement("optgroup");
+      og.label = g[1];
+      items.forEach(function(o){
+        var opt = document.createElement("option");
+        opt.value = o.value;
+        opt.textContent = (o.name && o.name !== o.value) ? (o.name + " (" + o.value + ")") : o.value;
+        if (o.value === currentVal) opt.selected = true;
+        og.appendChild(opt);
+      });
+      sel.appendChild(og);
+    });
+    if (currentVal) sel.value = currentVal;
+  }
+  function renderExtraConfigOptions(){
+    var wrap = $("ag-extra-options");
+    wrap.innerHTML = "";
+    if (!activeSession || !activeSession.config_options) return;
+    activeSession.config_options.forEach(function(co){
+      if (co.id === "model" || co.category === "model") return;
+      var div = el("div");
+      var lbl = el("label", null, co.name || co.id);
+      var sel = el("select");
+      sel.disabled = activeSession.status !== "ready";
+      (co.options || []).forEach(function(o){
+        var opt = document.createElement("option");
+        opt.value = o.value;
+        opt.textContent = o.name || o.value;
+        if (o.value === co.currentValue) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.onchange = function(){
+        var val = sel.value;
+        if (!activeSession) return;
+        var sid = activeSession.id;
+        $("ag-status-msg").textContent = "updating " + (co.name || co.id) + "…";
+        api("/api/agents/sessions/" + encodeURIComponent(sid) + "/config", {
+          method: "POST", body: JSON.stringify({config_id: co.id, value: val})
+        }).then(function(snap){
+          if (!activeSession || activeSession.id !== sid) return;
+          applySessionSnapshot(snap, false);
+          $("ag-status-msg").textContent = "";
+        }).catch(function(e){ $("ag-status-msg").textContent = e.message; });
+      };
+      div.appendChild(lbl);
+      div.appendChild(sel);
+      wrap.appendChild(div);
+    });
+  }
+  function resetStream(){
+    agStreamEl.innerHTML = "";
+    agAssistantNode = null;
+    agThoughtNode = null;
+    agSeq = 0;
+  }
+  function appendStreamEvents(events){
+    if (!events || !events.length) return;
+    events.forEach(function(ev){
+      if (ev.seq > agSeq) agSeq = ev.seq;
+      if (ev.kind === "text") {
+        agThoughtNode = null;
+        if (!agAssistantNode) {
+          agAssistantNode = el("div", "msg assistant", "");
+          agStreamEl.appendChild(agAssistantNode);
+        }
+        agAssistantNode.textContent += ev.text || "";
+      } else if (ev.kind === "thought") {
+        if (!agThoughtNode) {
+          agThoughtNode = el("div", "msg thought", "Thinking: ");
+          agStreamEl.appendChild(agThoughtNode);
+        }
+        agThoughtNode.textContent += ev.text || "";
+      } else if (ev.kind === "user") {
+        agAssistantNode = null; agThoughtNode = null;
+        agStreamEl.appendChild(el("div", "msg user", ev.text || ""));
+      } else if (ev.kind === "error") {
+        agAssistantNode = null; agThoughtNode = null;
+        agStreamEl.appendChild(el("div", "msg error", (ev.error_code ? "[" + ev.error_code + "] " : "") + (ev.error || "error")));
+      } else if (ev.kind === "status") {
+        agAssistantNode = null; agThoughtNode = null;
+        if (ev.text || ev.error) agStreamEl.appendChild(el("div", "msg status", ev.text || ev.error));
+      } else if (ev.kind === "turn_end") {
+        agAssistantNode = null; agThoughtNode = null;
+        agStreamEl.appendChild(el("div", "msg status", "Turn finished (" + (ev.stop_reason || "end_turn") + ")."));
+      }
+    });
+    agStreamEl.scrollTop = agStreamEl.scrollHeight;
+  }
+  function renderPermissions(pending, allPerms){
+    var area = $("ag-perm-area");
+    area.innerHTML = "";
+    if (pending && pending.length) {
+      var box = el("div", "perm-box");
+      box.appendChild(el("h4", null, "Permission requested — manual decision required"));
+      pending.forEach(function(p){
+        var item = el("div", "perm-item");
+        var tc = p.tool_call || {};
+        item.appendChild(el("div", null, (tc.title || tc.kind || "Tool action") + (tc.kind ? " [" + tc.kind + "]" : "")));
+        if (tc.input) {
+          var pre = el("pre", "mono", tc.input);
+          pre.style.marginTop = "4px";
+          pre.style.whiteSpace = "pre-wrap";
+          pre.style.wordBreak = "break-word";
+          pre.style.color = "#e6d8b5";
+          item.appendChild(pre);
+        }
+        var actions = el("div", "actions");
+        (p.options || []).forEach(function(opt){
+          var cls = (opt.kind === "reject_once" || opt.kind === "reject_always") ? "danger" : (opt.kind === "allow_always" ? "primary" : "");
+          var btn = el("button", cls, opt.name || opt.optionId);
+          btn.onclick = function(){
+            btn.disabled = true;
+            api("/api/agents/sessions/" + encodeURIComponent(activeSession.id) + "/permission", {
+              method: "POST", body: JSON.stringify({request_id: p.request_id, option_id: opt.optionId})
+            }).then(function(){ pollAgentSession(); }).catch(function(e){ $("ag-run-state").textContent = e.message; });
+          };
+          actions.appendChild(btn);
+        });
+        var cancelBtn = el("button", "danger", "Cancel request");
+        cancelBtn.onclick = function(){
+          cancelBtn.disabled = true;
+          api("/api/agents/sessions/" + encodeURIComponent(activeSession.id) + "/permission", {
+            method: "POST", body: JSON.stringify({request_id: p.request_id, cancelled: true})
+          }).then(function(){ pollAgentSession(); }).catch(function(e){ $("ag-run-state").textContent = e.message; });
+        };
+        actions.appendChild(cancelBtn);
+        item.appendChild(actions);
+        box.appendChild(item);
+      });
+      area.appendChild(box);
+    }
+    var resolved = (allPerms || []).filter(function(p){ return p.status !== "pending"; });
+    var hWrap = $("ag-perm-history-wrap");
+    var hList = $("ag-perm-history");
+    hList.innerHTML = "";
+    if (!resolved.length) { hWrap.style.display = "none"; return; }
+    hWrap.style.display = "block";
+    resolved.forEach(function(p){
+      var row = el("div", "tool-item");
+      var tc = p.tool_call || {};
+      var chosen = p.chosen ? (p.chosen.name || p.chosen.optionId) : p.status;
+      row.appendChild(el("div", null, (tc.title || tc.kind || "tool") + " → " + chosen));
+      hList.appendChild(row);
+    });
+  }
+  function renderToolsAndPlan(tools, plan){
+    var tw = $("ag-tools-wrap"), tl = $("ag-tools");
+    tl.innerHTML = "";
+    if (!tools || !tools.length) {
+      tw.style.display = "none";
+    } else {
+      tw.style.display = "block";
+      tools.forEach(function(t){
+        var item = el("div", "tool-item");
+        var head = el("div", "tool-head");
+        head.appendChild(el("b", null, t.title || t.kind || t.id || "tool"));
+        head.appendChild(el("span", "badge", t.status || "updated"));
+        item.appendChild(head);
+        if (t.locations && t.locations.length) item.appendChild(el("div", "dim mono", t.locations.join(", ")));
+        if (t.input) item.appendChild(el("pre", null, "in: " + t.input));
+        if (t.output) item.appendChild(el("pre", null, "out: " + t.output));
+        if (t.text) item.appendChild(el("pre", null, t.text));
+        (t.diffs || []).forEach(function(df){
+          var db = el("div", "diff-block");
+          db.appendChild(el("div", "diff-path", df.path || "(file diff)"));
+          if (df.oldText) db.appendChild(el("div", "diff-old", "- " + df.oldText.split("\n").join("\n- ")));
+          if (df.newText) db.appendChild(el("div", "diff-new", "+ " + df.newText.split("\n").join("\n+ ")));
+          item.appendChild(db);
+        });
+        tl.appendChild(item);
+      });
+    }
+    var pw = $("ag-plan-wrap"), pl = $("ag-plan");
+    pl.innerHTML = "";
+    if (!plan || !plan.length) {
+      pw.style.display = "none";
+    } else {
+      pw.style.display = "block";
+      plan.forEach(function(e){
+        var row = el("div", "tool-item", "[" + (e.status || "pending") + "] " + (e.content || ""));
+        pl.appendChild(row);
+      });
+    }
+  }
+  function applySessionSnapshot(snap, fullReset){
+    if (!snap) return;
+    activeSession = snap;
+    if (fullReset) resetStream();
+    agModelOptionsCache = snap.model_options || [];
+    populateModelSelect();
+    renderExtraConfigOptions();
+    appendStreamEvents(snap.events || []);
+    renderPermissions(snap.pending_permissions || [], snap.permissions || []);
+    renderToolsAndPlan(snap.tool_calls || [], snap.plan || []);
+    $("ag-run-state").textContent = snap.error ? (snap.error_code ? "[" + snap.error_code + "] " + snap.error : snap.error) : (snap.status === "running" ? "streaming…" : "");
+    syncAgentHeader();
+    if (snap.status === "ready" || snap.status === "running") {
+      if (!agPollTimer) agPollTimer = setInterval(pollAgentSession, 350);
+    } else if (agPollTimer) {
+      clearInterval(agPollTimer); agPollTimer = null;
+    }
+  }
+  function pollAgentSession(){
+    if (!activeSession) { if (agPollTimer) { clearInterval(agPollTimer); agPollTimer = null; } return; }
+    var sid = activeSession.id;
+    api("/api/agents/sessions/" + encodeURIComponent(sid) + "?after=" + agSeq).then(function(snap){
+      // Ignore a stale response from a previous session (e.g. an in-flight poll while switching agents).
+      if (!activeSession || activeSession.id !== sid) return;
+      applySessionSnapshot(snap, false);
+    }).catch(function(){});
+  }
+  function loadAgents(refresh){
+    api("/api/agents" + (refresh ? "?refresh=1" : "")).then(function(d){
+      agentList = (d && d.agents) || [];
+      agentPrefs = (d && d.prefs) || agentPrefs;
+      if (!activeSession && agentPrefs.selected_agent && findAgent(agentPrefs.selected_agent)) selectedAgentId = agentPrefs.selected_agent;
+      if (d && d.internet_note) $("agent-internet-note").textContent = "Uses your signed-in official CLI via ACP stdio — no API keys or Ollama required. " + d.internet_note + " ACP agent actions do not trigger Freefall live mouse/keyboard input.";
+      renderAgentCards();
+      syncAgentHeader();
+      if (!activeSession && d && d.sessions) {
+        var liveSessions = d.sessions.filter(function(s){ return s.status === "ready" || s.status === "running"; });
+        var latest = liveSessions[liveSessions.length - 1];
+        if (latest) {
+          selectedAgentId = latest.agent;
+          renderAgentCards();
+          api("/api/agents/sessions/" + encodeURIComponent(latest.id)).then(function(snap){
+            applySessionSnapshot(snap, true);
+          }).catch(function(){});
+        }
+      }
+    }).catch(function(e){
+      $("agent-cards").innerHTML = "";
+      $("agent-cards").appendChild(el("div", "acc red", "Failed to load agents: " + e.message));
+    });
+  }
+  $("ag-model-filter").oninput = populateModelSelect;
+  $("ag-model-select").onchange = function(){
+    if (!activeSession || !this.value) return;
+    var val = this.value;
+    var sid = activeSession.id;
+    $("ag-status-msg").textContent = "setting model " + val + "…";
+    api("/api/agents/sessions/" + encodeURIComponent(sid) + "/config", {
+      method: "POST", body: JSON.stringify({model: val})
+    }).then(function(snap){
+      if (!activeSession || activeSession.id !== sid) return;
+      applySessionSnapshot(snap, false);
+      $("ag-status-msg").textContent = "model set to " + (snap.current_model || val);
+    }).catch(function(e){
+      $("ag-status-msg").textContent = e.message;
+      populateModelSelect();
+    });
+  };
+  $("ag-start-btn").onclick = function(){
+    var btn = $("ag-start-btn");
+    btn.disabled = true;
+    $("ag-status-msg").textContent = "starting " + selectedAgentId + " ACP session…";
+    api("/api/agents/sessions", {
+      method: "POST", body: JSON.stringify({agent: selectedAgentId, with_freefall_mcp: !!$("ag-ff-mcp").checked})
+    }).then(function(snap){
+      applySessionSnapshot(snap, true);
+      $("ag-status-msg").textContent = "session started with " + (snap.current_model || "default model");
+    }).catch(function(e){
+      $("ag-status-msg").textContent = e.message;
+      syncAgentHeader();
+    });
+  };
+  $("ag-close-btn").onclick = function(){
+    if (!activeSession) return;
+    var sid = activeSession.id;
+    api("/api/agents/sessions/" + encodeURIComponent(sid) + "/close", {method:"POST", body:"{}"}).then(function(){
+      if (agPollTimer) { clearInterval(agPollTimer); agPollTimer = null; }
+      activeSession = null;
+      agModelOptionsCache = [];
+      populateModelSelect();
+      renderExtraConfigOptions();
+      renderPermissions([], []);
+      $("ag-status-msg").textContent = "session closed";
+      syncAgentHeader();
+    }).catch(function(e){ $("ag-status-msg").textContent = e.message; });
+  };
+  $("ag-refresh-btn").onclick = function(){
+    $("ag-status-msg").textContent = "checking CLIs…";
+    loadAgents(true);
+    loadStatus(false);
+    setTimeout(function(){ if ($("ag-status-msg").textContent === "checking CLIs…") $("ag-status-msg").textContent = ""; }, 4000);
+  };
+  $("ag-send-btn").onclick = function(){
+    if (!activeSession) return;
+    var text = ($("ag-prompt").value || "").trim();
+    if (!text) { $("ag-run-state").textContent = "enter a prompt first"; return; }
+    var sid = activeSession.id;
+    $("ag-send-btn").disabled = true;
+    $("ag-run-state").textContent = "sending…";
+    api("/api/agents/sessions/" + encodeURIComponent(sid) + "/prompt", {
+      method: "POST", body: JSON.stringify({text: text})
+    }).then(function(snap){
+      $("ag-prompt").value = "";
+      if (!activeSession || activeSession.id !== sid) return;
+      applySessionSnapshot(snap, false);
+    }).catch(function(e){
+      $("ag-run-state").textContent = e.message;
+      syncAgentHeader();
+    });
+  };
+  $("ag-cancel-btn").onclick = function(){
+    if (!activeSession) return;
+    api("/api/agents/sessions/" + encodeURIComponent(activeSession.id) + "/cancel", {method:"POST", body:"{}"}).then(function(){
+      pollAgentSession();
+    }).catch(function(e){ $("ag-run-state").textContent = e.message; });
+  };
+
+  // ---------- on-device speech, per-app notes, runs & benchmark
+  function renderSpeech(d){
+    var wrap = $("speech-list"); wrap.innerHTML = "";
+    var models = (d && d.models) || [];
+    if (!models.length) { wrap.textContent = "No speech model status available."; return; }
+    models.forEach(function(m){
+      var row = el("div", "row");
+      row.style.marginBottom = "6px";
+      var left = el("span", "mono", m.spec + " ");
+      left.appendChild(el("span", "badge " + (m.installed ? "ok" : "warn"), m.status));
+      row.appendChild(left);
+      var btn = el("button", m.installed ? "danger" : "", m.installed ? "Remove" : "Install");
+      btn.onclick = function(){
+        btn.disabled = true;
+        $("speech-msg").textContent = (m.installed ? "removing " : "downloading & verifying ") + m.spec + "…";
+        api("/api/speech/" + (m.installed ? "remove" : "install"), {method:"POST", body: JSON.stringify({model: m.spec})})
+          .then(function(res){ $("speech-msg").textContent = m.spec + " updated."; renderSpeech(res); loadStatus(false); })
+          .catch(function(e){ $("speech-msg").textContent = e.message; btn.disabled = false; });
+      };
+      row.appendChild(btn);
+      wrap.appendChild(row);
+    });
+  }
+  function loadSpeech(){ api("/api/speech").then(renderSpeech).catch(function(){ $("speech-list").textContent = "Unavailable"; }); }
+
+  function renderNotes(d){
+    var wrap = $("notes-list"); wrap.innerHTML = "";
+    var apps = (d && d.apps) || {};
+    var names = Object.keys(apps);
+    if (!names.length) { wrap.textContent = "No per-app notes yet."; return; }
+    names.forEach(function(app){
+      var box = el("div", "tool-item");
+      box.style.marginBottom = "6px";
+      var head = el("div", "tool-head");
+      head.appendChild(el("b", null, app));
+      var rm = el("button", "danger", "Remove");
+      rm.onclick = function(){
+        api("/api/notes/remove", {method:"POST", body: JSON.stringify({app: app})})
+          .then(function(){ loadNotes(); }).catch(function(e){ $("note-msg").textContent = e.message; });
+      };
+      head.appendChild(rm);
+      box.appendChild(head);
+      (apps[app] || []).forEach(function(line){ box.appendChild(el("div", "detail", "• " + line)); });
+      wrap.appendChild(box);
+    });
+  }
+  function loadNotes(){ api("/api/notes").then(renderNotes).catch(function(){ $("notes-list").textContent = "Unavailable"; }); }
+  $("note-add-btn").onclick = function(){
+    var app = ($("note-app").value || "").trim(), note = ($("note-text").value || "").trim();
+    if (!app || !note) { $("note-msg").textContent = "app and note required"; return; }
+    api("/api/notes/add", {method:"POST", body: JSON.stringify({app: app, note: note})})
+      .then(function(){ $("note-text").value = ""; $("note-msg").textContent = "saved"; loadNotes(); })
+      .catch(function(e){ $("note-msg").textContent = e.message; });
+  };
+  $("note-clear-btn").onclick = function(){
+    api("/api/notes/clear", {method:"POST", body:"{}"})
+      .then(function(){ $("note-msg").textContent = "cleared"; loadNotes(); })
+      .catch(function(e){ $("note-msg").textContent = e.message; });
+  };
+
+  function loadRuns(){
+    api("/api/runs").then(function(d){
+      var wrap = $("runs-list"); wrap.innerHTML = "";
+      var runs = (d && d.runs) || [];
+      if (!runs.length) { wrap.textContent = "No recorded Freefall runs in runs/freefall/ yet. Run a dry or live task above."; return; }
+      runs.forEach(function(r){
+        var row = el("div", "row");
+        row.style.marginBottom = "4px";
+        row.appendChild(el("span", "mono", r.name + " (" + r.size + " B)"));
+        var btn = el("button", null, "Replay timing");
+        btn.onclick = function(){
+          api("/api/runs/" + encodeURIComponent(r.name)).then(function(res){
+            var pre = $("replay-out"); pre.style.display = "block";
+            pre.textContent = res.output || "(empty replay)";
+          }).catch(function(e){ $("bench-out").textContent = e.message; });
+        };
+        row.appendChild(btn);
+        wrap.appendChild(row);
+      });
+    }).catch(function(){ $("runs-list").textContent = "Unavailable"; });
+  }
+  $("runs-refresh-btn").onclick = loadRuns;
+  $("bench-btn").onclick = function(){
+    $("bench-btn").disabled = true; $("bench-out").textContent = "measuring screen capture…";
+    api("/api/bench", {method:"POST", body: JSON.stringify({n: 5})})
+      .then(function(res){ $("bench-out").textContent = res.output || "done"; $("bench-btn").disabled = false; })
+      .catch(function(e){ $("bench-out").textContent = e.message; $("bench-btn").disabled = false; });
+  };
+
+  // ---------- skills + footer
+  function loadSkills(){
+    api("/api/skills").then(function(d){
+      var s = $("skills"); s.innerHTML = ""; s.className = "";
+      var skills = (d && d.skills) || [];
+      if (!skills.length) { s.textContent = "No REA skills found in vendor/rea"; s.className = "dim"; return; }
+      skills.forEach(function(sk){
+        var div = el("div","skill");
+        div.appendChild(el("b", null, unknown(sk.name)));
+        div.appendChild(el("span", sk.installed ? "green" : "dim", sk.installed ? "  · installed" : "  · available"));
+        div.appendChild(el("div","dim", unknown(sk.description)));
+        s.appendChild(div);
+      });
+    }).catch(function(){ $("skills").textContent = "Unknown"; });
+  }
+  function loadFooter(){
+    api("/api/footer").then(function(d){ $("footer").textContent = (d && d.text) || ""; }).catch(function(){});
+  }
+
+  loadStatus(false);
+  loadAgents(false);
+  loadProviders();
+  refreshOauth();
+  loadSpeech();
+  loadNotes();
+  loadRuns();
+  loadSkills();
+  loadFooter();
+  syncMode();
+  setInterval(function(){ if (!currentJob) loadStatus(false); }, 15000);
+})();
+</script>
+</body>
+</html>
