@@ -298,7 +298,14 @@
 </section>
 
 <section>
-  <h2>REA skills</h2>
+  <h2>REA skills &amp; target-type readiness</h2>
+  <div class="acc" style="margin-bottom:10px">
+    <div class="actions" style="margin-top:0;margin-bottom:8px;align-items:center">
+      <button id="rea-audit-btn">Check REA engines</button>
+      <span id="rea-audit-summary" class="dim" style="font-size:12px">Click to measure Ghidra, IDA, JADX &amp; Kuna readiness.</span>
+    </div>
+    <table><thead><tr><th>Target Type</th><th>Starting Tool</th><th>Status</th><th>Detail</th></tr></thead><tbody id="rea-route-rows"></tbody></table>
+  </div>
   <div id="skills" class="dim">loading…</div>
 </section>
 
@@ -1138,6 +1145,26 @@
       .then(function(res){ $("bench-out").textContent = res.output || "done"; $("bench-btn").disabled = false; })
       .catch(function(e){ $("bench-out").textContent = e.message; $("bench-btn").disabled = false; });
   };
+
+  function renderReaDoctor(d){
+    var sum = $("rea-audit-summary");
+    sum.textContent = (d && d.detail) || "Unavailable";
+    var tbody = $("rea-route-rows"); tbody.innerHTML = "";
+    ((d && d.target_routes) || []).forEach(function(r){
+      var tr = el("tr");
+      tr.appendChild(el("td", null, r.target));
+      tr.appendChild(el("td", "mono", r.tool));
+      var cls = r.status === "ready" ? "ok" : (r.status === "partial" ? "warn" : "bad");
+      var td = el("td"); td.appendChild(el("span", "badge " + cls, r.status)); tr.appendChild(td);
+      tr.appendChild(el("td", "dim", r.detail || ""));
+      tbody.appendChild(tr);
+    });
+  }
+  function loadReaDoctor(refresh){
+    if (refresh) $("rea-audit-summary").textContent = "running rea doctor…";
+    api("/api/rea/doctor" + (refresh ? "?refresh=1" : "")).then(renderReaDoctor).catch(function(e){ $("rea-audit-summary").textContent = e.message; });
+  }
+  $("rea-audit-btn").onclick = function(){ loadReaDoctor(true); };
 
   // ---------- skills + footer
   function loadSkills(){

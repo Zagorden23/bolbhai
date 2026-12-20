@@ -36,6 +36,29 @@ class VendoredReaTests(unittest.TestCase):
         self.assertEqual(rea.node_exe(), str(config.NODE24_EXE))
         self.assertTrue(config.NODE24_EXE.is_file())
 
+    def test_parse_doctor_json_and_target_routes(self):
+        sample = """{
+          "healthy": false,
+          "providerInspections": [
+            {"id": "ghidra", "configured": false, "available": false, "providerVersion": null,
+             "checks": [{"name": "configuration", "ok": false, "code": "not_configured", "detail": "GHIDRA_INSTALL_DIR is not set", "remediation": "Install Ghidra"}]},
+            {"id": "jadx", "configured": true, "available": true, "providerVersion": "1.5.1", "checks": []}
+          ]
+        }"""
+        parsed = rea.parse_doctor_json(sample)
+        self.assertTrue(parsed["ok"])
+        self.assertFalse(parsed["healthy"])
+        self.assertFalse(parsed["providers"]["ghidra"])
+        self.assertTrue(parsed["providers"]["jadx"])
+        routes = {r["target"]: r for r in parsed["target_routes"]}
+        self.assertEqual(routes["Native binaries (ELF, PE, Mach-O)"]["status"], "missing_engine")
+        self.assertEqual(routes["Android APKs"]["status"], "ready")
+        self.assertEqual(routes["JavaScript/Electron apps (ASAR, extracted trees)"]["status"], "ready")
+
+    def test_parse_doctor_json_rejects_bad_shape(self):
+        with self.assertRaises(ValueError):
+            rea.parse_doctor_json("[]")
+
 
 if __name__ == "__main__":
     unittest.main()

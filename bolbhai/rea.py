@@ -60,28 +60,114 @@ def version(max_age: float = 300.0) -> str | None:
     return val
 
 
-def doctor(max_age: float = 300.0) -> dict:
-    """Run `rea doctor` and summarize the facts BolBhai cares about."""
-    code, out = _run(rea_cmd("doctor"), timeout=90)
-    healthy = None
-    for line in out.splitlines()[:10]:
-        if line.strip().startswith("healthy:"):
-            healthy = line.split(":", 1)[1].strip() == "true"
-            break
-    providers = {}
-    current = None
-    for line in out.splitlines():
-        s = line.strip()
-        if s.startswith("- id:"):
-            current = s.split(":", 1)[1].strip()
-        elif current and s.startswith("available:"):
-            providers[current] = s.split(":", 1)[1].strip() == "true"
-            current = None
-    if code != 0 and healthy is None:
-        return {"ok": False, "healthy": False, "providers": {}, "detail": out.strip()[:200] or "rea doctor failed"}
+TARGET_ROUTES: tuple[dict, ...] = (
+    {"target": "Native binaries (ELF, PE, Mach-O)", "tool": "open_binary → Ghidra/IDA/Kuna analysis", "engines": ("ghidra", "ida", "kuna")},
+    {"target": "JavaScript/Electron apps (ASAR, extracted trees)", "tool": "analyze_javascript_application", "engines": ()},
+    {"target": "Android APKs", "tool": "inspect_android_package", "engines": ("jadx",), "partial_builtin": True},
+    {"target": "Archives (ZIP, APK, IPA, MSIX, DMG, PyInstaller)", "tool": "open_binary → inspect_artifact", "engines": ()},
+    {"target": ".NET assemblies", "tool": "inspect_managed_artifact", "engines": ()},
+    {"target": "UEFI firmware", "tool": "inspect_uefi_firmware", "engines": ()},
+    {"target": "WebAssembly", "tool": "inspect_wasm_artifact", "engines": ()},
+    {"target": "Go/Rust binaries", "tool": "inspect_go_binary / inspect_rust_binary", "engines": ()},
+    {"target": "Traffic captures (HAR, SAZ, PCAP)", "tool": "inspect_web_network_capture", "engines": ()},
+    {"target": "Browser pages (live)", "tool": "list_browser_targets", "engines": ()},
+    {"target": "Electron apps (live)", "tool": "list_electron_targets", "engines": ()},
+)
+
+
+def _route_status(route: dict, provider_map: dict[str, dict]) -> dict:
+    needed = route["engines"]
+    if not needed:
+        return {"target": route["target"], "tool": route["tool"], "status": "ready", "detail": "built-in (no native engine required)"}
+    ready_names = [e for e in needed if provider_map.get(e, {}).get("available")]
+    if ready_names:
+        return {"target": route["target"], "tool": route["tool"], "status": "ready", "detail": "engine ready: " + ", ".join(ready_names)}
+    if route.get("partial_builtin"):
+        reason = provider_map.get(needed[0], {}).get("code") or "unavailable"
+        return {"target": route["target"], "tool": route["tool"], "status": "partial", "detail": f"ZIP/manifest inspection built-in; {needed[0]} decompiler {reason}"}
+    codes = [f"{e}={provider_map.get(e, {}).get('code') or 'unknown'}" for e in needed]
+    return {"target": route["target"], "tool": route["tool"], "status": "missing_engine", "detail": ", ".join(codes)}
+
+
+def parse_doctor_json(raw: str) -> dict:
+    """Parse `rea doctor --format json` output into measured engine and route readiness."""
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("rea doctor JSON must be an object")
+    healthy = bool(data.get("healthy"))
+    provider_details: list[dict] = []
+    providers: dict[str, bool] = {}
+    provider_map: dict[str, dict] = {}
+    for item in data.get("providerInspections") or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        pid = str(item["id"])
+        available = bool(item.get("available"))
+        configured = bool(item.get("configured"))
+        checks = item.get("checks") if isinstance(item.get("checks"), list) else []
+        first_fail = next((c for c in checks if isinstance(c, dict) and not c.get("ok")), None)
+        code = str(first_fail.get("code") or first_fail.get("classification") or "unavailable") if first_fail else "ready"
+        detail = str(first_fail.get("detail") or "") if first_fail else str(item.get("providerVersion") or "ready")
+        remediation = str(first_fail.get("remediation") or "") if first_fail else ""
+        rec = {
+            "id": pid,
+            "configured": configured,
+            "available": available,
+            "version": item.get("providerVersion"),
+            "code": code,
+            "detail": detail,
+            "remediation": remediation,
+        }
+        provider_details.append(rec)
+        providers[pid] = available
+        provider_map[pid] = rec
+    routes = [_route_status(r, provider_map) for r in TARGET_ROUTES]
     engines = [k for k, v in providers.items() if v]
-    detail = "engines: " + (", ".join(engines) if engines else "none configured (JS/Electron/web analysis still works)")
-    return {"ok": True, "healthy": bool(healthy), "providers": providers, "detail": detail}
+    summary = "engines: " + (", ".join(engines) if engines else "none configured (JS/Electron/web/archive analysis still works)")
+    return {
+        "ok": True,
+        "healthy": healthy,
+        "providers": providers,
+        "provider_details": provider_details,
+        "target_routes": routes,
+        "detail": summary,
+    }
+
+
+_doctor_cache: tuple[float, dict] | None = None
+
+
+def doctor(max_age: float = 120.0, refresh: bool = False) -> dict:
+    """Run `rea doctor --format json` and summarize measured engine and target-route readiness."""
+    global _doctor_cache
+    now = time.time()
+    if not refresh and _doctor_cache and now - _doctor_cache[0] < max_age:
+        return _doctor_cache[1]
+    code, out = _run(rea_cmd("doctor", "--format", "json"), timeout=90)
+    try:
+        parsed = parse_doctor_json(out.strip())
+    except Exception:
+        # Preserve explicit failure provenance rather than guessing engine state.
+        if code != 0:
+            parsed = {
+                "ok": False,
+                "healthy": False,
+                "providers": {},
+                "provider_details": [],
+                "target_routes": [_route_status(r, {}) for r in TARGET_ROUTES],
+                "detail": out.strip()[:200] or "rea doctor failed",
+            }
+        else:
+            parsed = {
+                "ok": False,
+                "healthy": False,
+                "providers": {},
+                "provider_details": [],
+                "target_routes": [_route_status(r, {}) for r in TARGET_ROUTES],
+                "detail": "could not parse rea doctor JSON output",
+            }
+    _doctor_cache = (now, parsed)
+    return parsed
 
 
 # --------------------------------------------------------------------------- skills

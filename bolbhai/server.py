@@ -288,6 +288,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, ms.snapshot(after_seq=after))
             elif path == "/api/skills":
                 self._json(200, {"skills": rea.skills(), "rea_version": rea.version()})
+            elif path == "/api/rea/doctor":
+                self._json(200, rea.doctor(refresh=query.get("refresh", ["0"])[0] == "1"))
             elif path == "/api/notes":
                 self._json(200, freefall.notes_list())
             elif path == "/api/speech":
