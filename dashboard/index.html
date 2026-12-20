@@ -334,7 +334,11 @@
   <div class="agent-grid">
     <div class="card">
       <h3>On-device Speech-to-Text (no key, private)</h3>
-      <div class="detail">SHA-256 verified ONNX models run locally on CPU via Freefall's <span class="mono">local-stt</span> runtime.</div>
+      <div class="detail">SHA-256 verified ONNX models run locally on CPU via a persistent warm worker.</div>
+      <div class="actions" style="margin-top:6px;align-items:center">
+        <button id="stt-warm-btn" type="button">Pre-warm local STT</button>
+        <span id="stt-worker-badge" class="badge">cold</span>
+      </div>
       <div id="speech-list" style="margin-top:8px" class="dim">loading…</div>
       <div id="speech-msg" class="detail" style="margin-top:6px"></div>
     </div>
@@ -1152,6 +1156,12 @@
 
   // ---------- on-device speech, per-app notes, runs & benchmark
   function renderSpeech(d){
+    var wb = $("stt-worker-badge");
+    var wk = d && d.worker;
+    if (wb && wk) {
+      wb.className = "badge " + (wk.warm ? "ok" : "warn");
+      wb.textContent = wk.warm ? ("warm · " + (wk.model || "")) : "cold";
+    }
     var wrap = $("speech-list"); wrap.innerHTML = "";
     var models = (d && d.models) || [];
     if (!models.length) { wrap.textContent = "No speech model status available."; return; }
@@ -1174,6 +1184,13 @@
     });
   }
   function loadSpeech(){ api("/api/speech").then(renderSpeech).catch(function(){ $("speech-list").textContent = "Unavailable"; }); }
+  $("stt-warm-btn").onclick = function(){
+    $("stt-warm-btn").disabled = true; $("speech-msg").textContent = "warming ONNX speech worker…";
+    api("/api/voice/warm", {method:"POST", body:"{}"})
+      .then(function(res){ $("speech-msg").textContent = "warm: " + (res.model || "") + " (" + (res.duration_ms || 0) + " ms)"; loadSpeech(); loadAudit(); })
+      .catch(function(e){ $("speech-msg").textContent = e.message; })
+      .then(function(){ $("stt-warm-btn").disabled = false; });
+  };
 
   function renderNotes(d){
     var wrap = $("notes-list"); wrap.innerHTML = "";

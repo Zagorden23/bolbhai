@@ -170,6 +170,11 @@ class NovelRoutesTests(unittest.TestCase):
         self.assertEqual(code, 403)
         code, _ = self._req("POST", "/api/voice/transcribe", {}, token=False)
         self.assertEqual(code, 403)
+        code, _ = self._req("POST", "/api/voice/warm", {}, token=False)
+        self.assertEqual(code, 403)
+        code, vst = self._req("GET", "/api/voice/status")
+        self.assertEqual(code, 200)
+        self.assertFalse(vst["warm"])
         code, pdata = self._req("GET", "/api/pipelines")
         self.assertEqual(code, 200)
         self.assertTrue(any(p["id"] == "re-and-explain" for p in pdata["pipelines"]))
@@ -241,6 +246,47 @@ class AuditAndPipelineTests(unittest.TestCase):
             freefall.transcribe_wav(b"x" * (freefall.MAX_WAV_BYTES + 1))
         with self.assertRaises(ValueError):
             freefall.transcribe_wav(b"RIFF", model="evil:model")
+
+    def test_persistent_stt_worker_reuses_process_and_shuts_down(self):
+        import io
+        import wave
+
+        fake_worker = (
+            "import json, os, pathlib, sys\n"
+            "for line in sys.stdin:\n"
+            "    req = json.loads(line)\n"
+            "    if req.get('op') == 'warm':\n"
+            "        out = {'ok': True, 'model': 'whisper:small', 'warm': True, 'pid': os.getpid()}\n"
+            "    else:\n"
+            "        n = len(pathlib.Path(req['pcm_path']).read_bytes())\n"
+            "        out = {'ok': True, 'model': 'whisper:small', 'text': f'bytes={n}', 'pid': os.getpid()}\n"
+            "    sys.stdout.write(json.dumps(out) + '\\n'); sys.stdout.flush()\n"
+        )
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes(b"\x00\x00" * 1600)
+        wav = buf.getvalue()
+
+        worker = freefall.LocalSttWorker(python_exe=Path(sys.executable), script=fake_worker)
+        try:
+            self.assertFalse(worker.status()["warm"])
+            r0 = worker.warm()
+            self.assertTrue(worker.status()["warm"])
+            r1 = worker.transcribe_wav(wav)
+            r2 = worker.transcribe_wav(wav)
+            # Same persistent worker PID reused across all calls
+            self.assertEqual(r0["pid"], r1["pid"])
+            self.assertEqual(r1["pid"], r2["pid"])
+            self.assertEqual(r1["text"], "bytes=3200")
+            proc = worker._proc
+        finally:
+            worker.shutdown()
+        self.assertFalse(worker.status()["running"])
+        assert proc is not None
+        self.assertIsNotNone(proc.poll())
 
 
 if __name__ == "__main__":

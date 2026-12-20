@@ -42,6 +42,21 @@ BUILTIN_PIPELINES: tuple[dict[str, Any], ...] = (
         ],
     },
     {
+        "id": "re-and-explain-ag",
+        "name": "REA Triage → Antigravity Analysis Plan",
+        "description": "Identifies a local binary/app/archive read-only with REA, then asks Google Antigravity for a focused reverse-engineering plan.",
+        "input_placeholder": r"D:\bolbhai\vendor\freefall\.venv\Scripts\freefall.exe",
+        "builtin": True,
+        "steps": [
+            {"kind": "rea_triage", "template": "{{input}}"},
+            {
+                "kind": "antigravity",
+                "model": "",
+                "template": "Based on this REA target triage, propose a concise 4-step reverse-engineering plan (reply in text only, do not edit files or run commands):\n\n{{prev}}",
+            },
+        ],
+    },
+    {
         "id": "plan-then-review",
         "name": "OpenCode Plan → Antigravity Security Review",
         "description": "OpenCode (free model) drafts a concise plan, then Google Antigravity critiques edge cases and security risks.",

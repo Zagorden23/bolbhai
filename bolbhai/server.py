@@ -53,6 +53,7 @@ class App:
         self.lock = threading.Lock()
         self._counter = 0
         self.agents = acp.AgentManager(external_busy_fn=lambda: self.running_job() is not None)
+        self.stt_worker = freefall.LocalSttWorker()
 
     # ---- jobs
     def running_job(self) -> Job | None:
@@ -156,6 +157,10 @@ class App:
                 job.stop_event.set()
         try:
             self.agents.shutdown_all()
+        except Exception:
+            pass
+        try:
+            self.stt_worker.shutdown()
         except Exception:
             pass
 
@@ -306,7 +311,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/notes":
                 self._json(200, freefall.notes_list())
             elif path == "/api/speech":
-                self._json(200, {"models": freefall.speech_models()})
+                self._json(200, {"models": freefall.speech_models(), "worker": self.app.stt_worker.status()})
+            elif path == "/api/voice/status":
+                self._json(200, self.app.stt_worker.status())
             elif path == "/api/runs":
                 self._json(200, {"runs": freefall.list_runs()})
             elif path.startswith("/api/runs/"):
@@ -372,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
                 wav_bytes = self.rfile.read(length)
                 lang = query.get("language", [""])[0]
                 model = query.get("model", [""])[0] or None
-                res = freefall.transcribe_wav(wav_bytes, model=model, language=lang)
+                res = self.app.stt_worker.transcribe_wav(wav_bytes, model=model, language=lang)
                 audit.record("voice", "transcribe", {"model": res.get("model"), "duration_ms": res.get("duration_ms"), "chars": len(res.get("text") or "")})
                 self._json(200, res)
             except ValueError as exc:
@@ -455,6 +462,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, freefall.manage_speech_model("install", str(body.get("model") or "")))
             elif path == "/api/speech/remove":
                 self._json(200, freefall.manage_speech_model("remove", str(body.get("model") or "")))
+            elif path == "/api/voice/warm":
+                res = self.app.stt_worker.warm(model=(str(body.get("model")) if body.get("model") else None))
+                audit.record("voice", "warm", {"model": res.get("model"), "duration_ms": res.get("duration_ms")})
+                self._json(200, res)
             elif path == "/api/bench":
                 self._json(200, freefall.bench_capture(int(body.get("n") or 5)))
             elif path == "/api/agents/sessions":

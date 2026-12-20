@@ -477,19 +477,50 @@ def capture_preview(max_width: int = 640) -> dict:
 
 MAX_WAV_BYTES = 5 * 1024 * 1024
 
+_STT_WORKER_SCRIPT = (
+    "import json, pathlib, sys\n"
+    "from freefall.audio import local_speech as ls\n"
+    "loaded_spec, loaded_model = None, None\n"
+    "for raw in sys.stdin:\n"
+    "    raw = raw.strip()\n"
+    "    if not raw:\n"
+    "        continue\n"
+    "    try:\n"
+    "        req = json.loads(raw)\n"
+    "        op = req.get('op', 'transcribe')\n"
+    "        spec = req.get('model') or ls.downloaded()\n"
+    "        if not spec:\n"
+    "            out = {'ok': False, 'error': 'No on-device speech model installed. Run: python -m bolbhai speech install whisper:small'}\n"
+    "        else:\n"
+    "            why = ls.problem(spec)\n"
+    "            if why:\n"
+    "                out = {'ok': False, 'error': why}\n"
+    "            else:\n"
+    "                if loaded_model is None or loaded_spec != spec:\n"
+    "                    loaded_model = None\n"
+    "                    loaded_model = ls.Model(spec)\n"
+    "                    loaded_spec = spec\n"
+    "                if op == 'warm':\n"
+    "                    out = {'ok': True, 'model': loaded_spec, 'warm': True}\n"
+    "                else:\n"
+    "                    pcm = pathlib.Path(req['pcm_path']).read_bytes()\n"
+    "                    text = loaded_model.transcribe(pcm, int(req['rate']), str(req.get('language') or ''))\n"
+    "                    out = {'ok': True, 'model': loaded_spec, 'text': text}\n"
+    "    except Exception as exc:\n"
+    "        out = {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}\n"
+    "    sys.stdout.write(json.dumps(out) + '\\n')\n"
+    "    sys.stdout.flush()\n"
+)
 
-def transcribe_wav(wav_bytes: bytes, *, model: str | None = None, language: str = "") -> dict:
-    """Transcribe a 16-bit PCM WAV buffer 100% locally via Freefall's ONNX speech runtime."""
+
+def _decode_wav_pcm(wav_bytes: bytes, *, model: str | None = None, language: str = "") -> tuple[bytes, int, str]:
     import io
-    import tempfile
     import wave
 
     if not wav_bytes or len(wav_bytes) > MAX_WAV_BYTES:
         raise ValueError(f"WAV audio must be between 1 byte and {MAX_WAV_BYTES // (1024 * 1024)} MiB")
     if model and model not in config.SPEECH_MODELS:
         raise ValueError(f"unknown speech model '{model}'")
-    if not config.FREEFALL_PY.is_file():
-        raise FileNotFoundError("Freefall Python runtime is missing")
     try:
         with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
             channels = wf.getnchannels()
@@ -501,57 +532,133 @@ def transcribe_wav(wav_bytes: bytes, *, model: str | None = None, language: str 
     if sampwidth != 2 or channels not in (1, 2) or not (8000 <= rate <= 48000):
         raise ValueError("audio must be 16-bit PCM mono/stereo WAV (8-48 kHz)")
     if channels == 2:
-        # Downmix stereo int16 to mono int16 in pure stdlib.
         import struct
 
         samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
         mono = [((samples[i] + samples[i + 1]) // 2) for i in range(0, len(samples) - 1, 2)]
         pcm = struct.pack(f"<{len(mono)}h", *mono)
-
     lang = (language or "").strip().lower()
     if lang == "auto":
         lang = ""
     if len(lang) > 12 or not all(c.isalpha() or c == "-" for c in lang):
         raise ValueError("invalid language code")
+    return pcm, rate, lang
 
-    t0 = time.monotonic()
-    with tempfile.NamedTemporaryFile(prefix="bolbhai_stt_", suffix=".pcm", delete=False) as tf:
-        tf.write(pcm)
-        pcm_path = Path(tf.name)
-    script = (
-        "import json, pathlib, sys\n"
-        "from freefall.audio import local_speech as ls\n"
-        "pcm_path, rate, spec, lang = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]\n"
-        "chosen = spec or ls.downloaded()\n"
-        "if not chosen:\n"
-        "    print(json.dumps({'ok': False, 'error': 'No on-device speech model installed. Run: python -m bolbhai speech install whisper:small'}))\n"
-        "    raise SystemExit(0)\n"
-        "why = ls.problem(chosen)\n"
-        "if why:\n"
-        "    print(json.dumps({'ok': False, 'error': why}))\n"
-        "    raise SystemExit(0)\n"
-        "text = ls.Model(chosen).transcribe(pathlib.Path(pcm_path).read_bytes(), rate, lang)\n"
-        "print(json.dumps({'ok': True, 'model': chosen, 'text': text}))\n"
-    )
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    try:
-        out = subprocess.run(
-            [str(config.FREEFALL_PY), "-c", script, str(pcm_path), str(rate), model or "", lang],
-            capture_output=True,
+
+class LocalSttWorker:
+    """Persistent warm ONNX speech-to-text worker (eliminates cold model load per utterance)."""
+
+    def __init__(self, python_exe: Path | None = None, script: str = _STT_WORKER_SCRIPT):
+        import threading
+
+        self._python_exe = python_exe
+        self._script = script
+        self._proc: subprocess.Popen | None = None
+        self._lock = threading.Lock()
+        self.loaded_model: str | None = None
+
+    def _ensure_started(self) -> subprocess.Popen:
+        if self._proc is not None and self._proc.poll() is None:
+            return self._proc
+        exe = self._python_exe or config.FREEFALL_PY
+        if not exe.is_file():
+            raise FileNotFoundError("Freefall Python runtime is missing")
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self._proc = subprocess.Popen(
+            [str(exe), "-u", "-c", self._script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
-            timeout=90.0,
             encoding="utf-8",
             errors="replace",
-            stdin=subprocess.DEVNULL,
             shell=False,
             creationflags=creationflags,
         )
+        return self._proc
+
+    def _rpc(self, payload: dict) -> dict:
+        proc = self._ensure_started()
+        assert proc.stdin is not None and proc.stdout is not None
+        try:
+            proc.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
+            proc.stdin.flush()
+            line = proc.stdout.readline()
+        except OSError as exc:
+            self.shutdown()
+            raise RuntimeError(f"local STT worker stopped: {exc}") from exc
+        if not line:
+            self.shutdown()
+            raise RuntimeError("local STT worker exited unexpectedly")
+        res = json.loads(line)
+        if not res.get("ok"):
+            raise RuntimeError(str(res.get("error") or "local STT worker error"))
+        if res.get("model"):
+            self.loaded_model = str(res["model"])
+        return res
+
+    def status(self) -> dict:
+        alive = self._proc is not None and self._proc.poll() is None
+        return {"warm": bool(alive and self.loaded_model), "running": alive, "model": self.loaded_model if alive else None}
+
+    def warm(self, *, model: str | None = None) -> dict:
+        if model and model not in config.SPEECH_MODELS:
+            raise ValueError(f"unknown speech model '{model}'")
+        t0 = time.monotonic()
+        with self._lock:
+            res = self._rpc({"op": "warm", "model": model or ""})
+        res["duration_ms"] = int((time.monotonic() - t0) * 1000)
+        return res
+
+    def transcribe_wav(self, wav_bytes: bytes, *, model: str | None = None, language: str = "") -> dict:
+        import tempfile
+
+        pcm, rate, lang = _decode_wav_pcm(wav_bytes, model=model, language=language)
+        t0 = time.monotonic()
+        with tempfile.NamedTemporaryFile(prefix="bolbhai_stt_", suffix=".pcm", delete=False) as tf:
+            tf.write(pcm)
+            pcm_path = Path(tf.name)
+        try:
+            with self._lock:
+                res = self._rpc({"op": "transcribe", "pcm_path": str(pcm_path), "rate": rate, "model": model or "", "language": lang})
+        finally:
+            pcm_path.unlink(missing_ok=True)
+        res["duration_ms"] = int((time.monotonic() - t0) * 1000)
+        return res
+
+    def shutdown(self) -> None:
+        proc = self._proc
+        self._proc = None
+        self.loaded_model = None
+        if proc is None:
+            return
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            if proc.stdout:
+                proc.stdout.close()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+
+def transcribe_wav(wav_bytes: bytes, *, model: str | None = None, language: str = "") -> dict:
+    """One-shot local WAV transcription helper (CLI use; server uses persistent LocalSttWorker)."""
+    worker = LocalSttWorker()
+    try:
+        return worker.transcribe_wav(wav_bytes, model=model, language=language)
     finally:
-        pcm_path.unlink(missing_ok=True)
-    if out.returncode != 0:
-        raise RuntimeError((out.stderr or out.stdout or "local transcription failed").strip()[:400])
-    res = json.loads(out.stdout.strip().splitlines()[-1])
-    if not res.get("ok"):
-        raise RuntimeError(str(res.get("error") or "local transcription failed"))
-    res["duration_ms"] = int((time.monotonic() - t0) * 1000)
-    return res
+        worker.shutdown()

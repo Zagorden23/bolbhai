@@ -260,7 +260,7 @@ bolbhai/
   doctor.py       measured health report
   server.py       dashboard API + job runner + CSRF guard
 dashboard/index.html   single-page dashboard
-tests/                 offline unittest suite (99 tests, stdlib only)
+tests/                 offline unittest suite (100 tests, stdlib only)
 vendor/rea/            REA checkout (rea-agents 7.1.0)
 vendor/freefall/       Freefall checkout + .venv (freefall 0.3.0)
 vendor/node-v24.24.0-win-x64/
