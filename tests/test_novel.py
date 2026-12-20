@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-from bolbhai import acp, config, macros, rea, server
+from bolbhai import acp, audit, config, freefall, macros, pipelines, rea, server
 from tests.test_acp import MOCK_ACP_SCRIPT
 
 
@@ -166,6 +166,81 @@ class NovelRoutesTests(unittest.TestCase):
         code, data = self._req("GET", "/api/macros")
         self.assertEqual(code, 200)
         self.assertGreaterEqual(len(data["macros"]), 3)
+        code, _ = self._req("POST", "/api/pipelines/run", {"id": "re-and-explain", "input": "x"}, token=False)
+        self.assertEqual(code, 403)
+        code, _ = self._req("POST", "/api/voice/transcribe", {}, token=False)
+        self.assertEqual(code, 403)
+        code, pdata = self._req("GET", "/api/pipelines")
+        self.assertEqual(code, 200)
+        self.assertTrue(any(p["id"] == "re-and-explain" for p in pdata["pipelines"]))
+        code, adata = self._req("GET", "/api/audit")
+        self.assertEqual(code, 200)
+        self.assertIsInstance(adata["entries"], list)
+
+
+class AuditAndPipelineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.script = self.root / "mock_acp.py"
+        self.script.write_text(MOCK_ACP_SCRIPT, encoding="utf-8")
+        self._p1 = mock.patch.object(config, "AUDIT_LOG", self.root / "audit.jsonl")
+        self._p2 = mock.patch.object(config, "PIPELINES_FILE", self.root / "pipelines.json")
+        self._p3 = mock.patch.object(config, "AGENT_STATE_FILE", self.root / "agents.json")
+        self._p4 = mock.patch.object(config, "AGENT_LOGS_DIR", self.root / "logs")
+        for p in (self._p1, self._p2, self._p3, self._p4):
+            p.start()
+
+    def tearDown(self):
+        for p in (self._p4, self._p3, self._p2, self._p1):
+            p.stop()
+        self.tmp.cleanup()
+
+    def test_audit_redacts_secrets_and_filters_category(self):
+        audit.record("auth", "signin", {"email": "a@b.com", "password": "plain-password", "note": "Bearer tok_1234567890"})
+        audit.record("agent", "session_start", {"agent": "opencode"})
+        rows = audit.recent(10)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["category"], "agent")
+        auth_row = audit.recent(10, category="auth")[0]
+        self.assertEqual(auth_row["detail"]["password"], "[REDACTED]")
+        self.assertNotIn("tok_1234567890", auth_row["detail"]["note"])
+        raw = (self.root / "audit.jsonl").read_text(encoding="utf-8")
+        self.assertNotIn("plain-password", raw)
+        self.assertNotIn("tok_1234567890", raw)
+
+    def test_pipeline_rejects_live_and_chains_triage_to_agent(self):
+        with self.assertRaises(ValueError):
+            pipelines.add_pipeline("Unsafe", [{"kind": "freefall_live", "template": "click"}])
+
+        custom = pipelines.add_pipeline("Quick", [{"kind": "rea_triage", "template": "{{input}}"}])
+        self.assertTrue(any(p["id"] == custom["id"] for p in pipelines.list_pipelines()))
+        self.assertTrue(pipelines.remove_pipeline(custom["id"]))
+
+        sample_elf = self.root / "demo.elf"
+        sample_elf.write_bytes(b"\x7fELF" + b"\x00" * 32)
+        fake_doc = {"target_routes": [{"target": "Native binaries (ELF, PE, Mach-O)", "tool": "open_binary", "status": "ready", "detail": "engine ready: ghidra"}]}
+        with mock.patch.object(rea, "doctor", return_value=fake_doc), mock.patch.object(
+            acp, "resolve_binary", return_value=(sys.executable, None)
+        ), mock.patch.dict(
+            acp.AGENTS,
+            {
+                "opencode": acp.AgentSpec("opencode", "OpenCode", sys.executable, config.OPENCODE_BIN_ENV, (str(self.script), "opencode"), "opencode auth login", ("opencode/deepseek-v4.1-flash-free",)),
+            },
+        ):
+            res = pipelines.run_pipeline("re-and-explain", str(sample_elf))
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(res["steps"]), 2)
+        self.assertIn("Native ELF binary", res["steps"][0]["output"])
+        self.assertIn("Hello from opencode", res["steps"][1]["output"])
+
+    def test_transcribe_wav_validation_guards(self):
+        with self.assertRaises(ValueError):
+            freefall.transcribe_wav(b"not a wav")
+        with self.assertRaises(ValueError):
+            freefall.transcribe_wav(b"x" * (freefall.MAX_WAV_BYTES + 1))
+        with self.assertRaises(ValueError):
+            freefall.transcribe_wav(b"RIFF", model="evil:model")
 
 
 if __name__ == "__main__":

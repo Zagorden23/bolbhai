@@ -11,7 +11,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import acp, auth, config, doctor, freefall, macros, oauth, providers, rea
+from . import acp, audit, auth, config, doctor, freefall, macros, oauth, pipelines, providers, rea
 
 MAX_BODY = 64 * 1024
 MAX_LINES = 600
@@ -292,6 +292,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, rea.doctor(refresh=query.get("refresh", ["0"])[0] == "1"))
             elif path == "/api/macros":
                 self._json(200, {"macros": macros.list_macros()})
+            elif path == "/api/pipelines":
+                self._json(200, {"pipelines": pipelines.list_pipelines(), "valid_kinds": list(pipelines.VALID_STEP_KINDS)})
+            elif path == "/api/audit":
+                try:
+                    lim = int(query.get("limit", ["50"])[0])
+                except ValueError:
+                    lim = 50
+                cat = query.get("category", [""])[0] or None
+                self._json(200, {"entries": audit.recent(lim, category=cat)})
+            elif path == "/api/screen/preview":
+                self._json(200, freefall.capture_preview())
             elif path == "/api/notes":
                 self._json(200, freefall.notes_list())
             elif path == "/api/speech":
@@ -348,26 +359,53 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+        if path == "/api/voice/transcribe":
+            try:
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = 0
+                if length <= 0 or length > freefall.MAX_WAV_BYTES:
+                    self._json(400, {"error": f"WAV body must be 1..{freefall.MAX_WAV_BYTES} bytes"})
+                    return
+                wav_bytes = self.rfile.read(length)
+                lang = query.get("language", [""])[0]
+                model = query.get("model", [""])[0] or None
+                res = freefall.transcribe_wav(wav_bytes, model=model, language=lang)
+                audit.record("voice", "transcribe", {"model": res.get("model"), "duration_ms": res.get("duration_ms"), "chars": len(res.get("text") or "")})
+                self._json(200, res)
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception as exc:
+                audit.record("voice", "transcribe", {"error": str(exc)}, ok=False)
+                self._json(500, {"error": str(exc)})
+            return
         body = self._read_json()
         try:
             if path == "/api/auth/signup":
                 res = auth.signup_password(str(body.get("email") or ""), str(body.get("password") or ""))
                 tok = res.pop("session_token", None)
+                audit.record("auth", "signup", {"email": res["user"]["email"], "otp_sent": res.get("otp_sent")})
                 self._json(200, res, extra_headers=self._set_session_header(tok))
             elif path == "/api/auth/signin":
                 res = auth.signin_password(str(body.get("email") or ""), str(body.get("password") or ""))
                 tok = res.pop("session_token", None)
+                audit.record("auth", "signin", {"email": res["user"]["email"]})
                 self._json(200, res, extra_headers=self._set_session_header(tok))
             elif path == "/api/auth/otp/request":
                 res = auth.request_otp(str(body.get("email") or ""), str(body.get("purpose") or "signin"))
+                audit.record("auth", "otp_request", {"email": res["email"], "purpose": res["purpose"]})
                 self._json(200, res)
             elif path == "/api/auth/otp/verify":
                 pw = str(body["password"]) if body.get("password") else None
                 res = auth.verify_otp(str(body.get("email") or ""), str(body.get("code") or ""), str(body.get("purpose") or "signin"), password=pw)
                 tok = res.pop("session_token", None)
+                audit.record("auth", "otp_verify", {"email": res["user"]["email"]})
                 self._json(200, res, extra_headers=self._set_session_header(tok))
             elif path == "/api/auth/signout":
                 auth.signout(self._session_cookie())
+                audit.record("auth", "signout", {})
                 self._json(200, {"ok": True}, extra_headers=self._set_session_header(None))
             elif path.startswith("/api/oauth/") and path.endswith("/start"):
                 pid = path.split("/")[3]
@@ -405,6 +443,7 @@ class Handler(BaseHTTPRequestHandler):
                     max_turns=(int(body["max_turns"]) if body.get("max_turns") else None),
                     confirm=str(body.get("confirm") or ""),
                 )
+                audit.record("freefall", "start", {"id": job.id, "mode": mode, "provider": job.provider})
                 self._json(200, job.to_dict())
             elif path == "/api/notes/add":
                 self._json(200, freefall.notes_add(str(body.get("app") or ""), str(body.get("note") or "")))
@@ -424,6 +463,7 @@ class Handler(BaseHTTPRequestHandler):
                 cwd = str(body.get("cwd")).strip() if body.get("cwd") else None
                 with_ff_mcp = bool(body.get("with_freefall_mcp"))
                 ms = self.app.agents.start_session(agent_id, model=model, cwd=cwd, with_freefall_mcp=with_ff_mcp)
+                audit.record("agent", "session_start", {"id": ms.id, "agent": ms.agent_id, "model": ms.meta.get("current_model"), "freefall_mcp": with_ff_mcp})
                 self._json(200, ms.snapshot())
             elif path == "/api/agents/compare":
                 if self.app.running_job() is not None or self.app.agents.has_running_prompt():
@@ -433,9 +473,23 @@ class Handler(BaseHTTPRequestHandler):
                     models["opencode"] = str(body["opencode_model"]).strip()
                 if body.get("antigravity_model"):
                     models["antigravity"] = str(body["antigravity_model"]).strip()
-                self._json(200, acp.compare_agents(str(body.get("text") or ""), models=models))
+                res = acp.compare_agents(str(body.get("text") or ""), models=models)
+                audit.record("agent", "compare", {"agents": [r["agent"] for r in res["results"]], "ok": [r["ok"] for r in res["results"]]})
+                self._json(200, res)
+            elif path == "/api/pipelines/run":
+                if self.app.running_job() is not None or self.app.agents.has_running_prompt():
+                    raise RuntimeError("another job or prompt is already running; stop/cancel it first")
+                self._json(200, pipelines.run_pipeline(str(body.get("id") or ""), str(body.get("input") or "")))
+            elif path == "/api/pipelines/add":
+                item = pipelines.add_pipeline(str(body.get("name") or ""), body.get("steps") or [], description=str(body.get("description") or ""))
+                self._json(200, {"pipeline": item, "pipelines": pipelines.list_pipelines()})
+            elif path == "/api/pipelines/remove":
+                removed = pipelines.remove_pipeline(str(body.get("id") or ""))
+                self._json(200, {"removed": removed, "pipelines": pipelines.list_pipelines()})
             elif path == "/api/rea/triage":
-                self._json(200, rea.triage_target(str(body.get("path") or "")))
+                tr = rea.triage_target(str(body.get("path") or ""))
+                audit.record("rea", "triage", {"detected": tr["detected"], "status": tr["status"]})
+                self._json(200, tr)
             elif path == "/api/macros/add":
                 item = macros.add_macro(
                     str(body.get("name") or ""),
@@ -471,6 +525,7 @@ class Handler(BaseHTTPRequestHandler):
                     option_id=(str(body.get("option_id")) if body.get("option_id") else None),
                     cancelled=bool(body.get("cancelled")),
                 )
+                audit.record("agent", "permission", {"session": sid, "status": rec["status"], "chosen": (rec.get("chosen") or {}).get("kind")})
                 self._json(200, {"permission": rec})
             elif path.startswith("/api/agents/sessions/") and path.endswith("/close"):
                 sid = path.split("/")[4]

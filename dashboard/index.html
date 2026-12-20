@@ -212,6 +212,7 @@
       <div class="actions">
         <button class="primary" id="ag-send-btn" disabled>Send prompt</button>
         <button class="danger" id="ag-cancel-btn" disabled>Cancel prompt</button>
+        <button id="ag-dictate-btn" type="button">Dictate (local STT)</button>
         <button id="ag-export-btn" disabled>Export session (.md)</button>
         <span id="ag-run-state" class="dim" style="font-size:12px"></span>
       </div>
@@ -263,15 +264,40 @@
   </div>
 </section>
 
+<section id="sec-pipelines">
+  <h2>Multi-step pipelines (chained safe workflows — never triggers Freefall live)</h2>
+  <div class="acc">
+    <div class="run">
+      <div class="agent-controls">
+        <div><label for="pipe-select">Pipeline</label><select id="pipe-select"></select></div>
+        <div><label for="pipe-input">Input (path or task text for <span class="mono">{{input}}</span>)</label><input type="text" id="pipe-input" autocomplete="off" spellcheck="false"></div>
+      </div>
+      <div id="pipe-desc" class="detail dim"></div>
+      <div class="actions">
+        <button class="primary" id="pipe-run-btn">Run pipeline</button>
+        <span id="pipe-state" class="dim" style="font-size:12px"></span>
+      </div>
+      <div id="pipe-results" class="tool-list"></div>
+    </div>
+  </div>
+</section>
+
 <section>
   <h2>Run — Freefall (screen + mouse/keyboard)</h2>
   <div class="acc">
     <div class="run">
+      <div style="border:1px solid var(--line);border-radius:4px;padding:8px 10px;background:#0a1222">
+        <div class="row" style="align-items:center;flex-wrap:wrap;gap:8px">
+          <span class="dim" style="font-size:12px">Desktop context (on-demand, local only): <b id="preview-meta" class="mono">not captured</b></span>
+          <button id="preview-btn" type="button">Refresh screen preview</button>
+        </div>
+        <img id="preview-img" alt="Local screen preview" style="display:none;max-width:100%;max-height:240px;margin-top:8px;border:1px solid var(--line);border-radius:4px">
+      </div>
       <div class="inline">
         <label><input type="radio" name="mode" value="dry" checked> Dry run (plans only, nothing is injected)</label>
         <label><input type="radio" name="mode" value="live"> Live (real mouse/keyboard input)</label>
       </div>
-      <div><label for="task">Task</label><input type="text" id="task" placeholder="e.g. scroll down" autocomplete="off" spellcheck="false"></div>
+      <div><label for="task">Task</label><div class="inline" style="gap:8px"><input type="text" id="task" placeholder="e.g. scroll down" autocomplete="off" spellcheck="false" style="flex:1"><button id="ff-dictate-btn" type="button">Dictate (local STT)</button></div></div>
       <div><label for="provider">Provider</label><select id="provider"></select></div>
       <div class="inline">
         <label><input type="checkbox" id="voice"> Voice input (microphone)</label>
@@ -353,6 +379,20 @@
     <table><thead><tr><th>Target Type</th><th>Starting Tool</th><th>Status</th><th>Detail</th></tr></thead><tbody id="rea-route-rows"></tbody></table>
   </div>
   <div id="skills" class="dim">loading…</div>
+</section>
+
+<section id="sec-audit">
+  <h2>Safety &amp; activity audit trail (local, secret-redacted)</h2>
+  <div class="acc">
+    <div class="actions" style="margin-top:0;margin-bottom:8px;align-items:center">
+      <select id="audit-cat" style="width:auto;background:#0d1626;border:1px solid var(--line);color:var(--text);padding:5px 8px;border-radius:4px;font-size:12px">
+        <option value="">All categories</option><option value="agent">agent</option><option value="freefall">freefall</option>
+        <option value="pipeline">pipeline</option><option value="auth">auth</option><option value="rea">rea</option><option value="voice">voice</option>
+      </select>
+      <button id="audit-refresh-btn" type="button">Refresh audit</button>
+    </div>
+    <div id="audit-list" class="tool-list"><div class="dim">loading…</div></div>
+  </div>
 </section>
 
 <footer id="footer"></footer>
@@ -1353,6 +1393,9 @@
     var acts = [
       {label: "Jump to Agents (OpenCode / Antigravity)", hint: "section", fn: function(){ $("ag-prompt").scrollIntoView({behavior:"smooth", block:"center"}); }},
       {label: "Jump to Multi-Agent Compare", hint: "council", fn: function(){ $("sec-compare").scrollIntoView({behavior:"smooth"}); }},
+      {label: "Jump to Multi-Step Pipelines", hint: "chain", fn: function(){ $("sec-pipelines").scrollIntoView({behavior:"smooth"}); }},
+      {label: "Jump to Audit Trail", hint: "safety", fn: function(){ loadAudit(); $("sec-audit").scrollIntoView({behavior:"smooth"}); }},
+      {label: "Capture On-Demand Screen Preview", hint: "screen", fn: function(){ $("preview-btn").click(); $("preview-btn").scrollIntoView({behavior:"smooth"}); }},
       {label: "Jump to Freefall Run", hint: "dry/live", fn: function(){ $("task").scrollIntoView({behavior:"smooth", block:"center"}); }},
       {label: "Refresh REA Engine Audit", hint: "doctor", fn: function(){ loadReaDoctor(true); $("rea-audit-btn").scrollIntoView({behavior:"smooth"}); }},
       {label: "Run Screen Capture Benchmark", hint: "bench", fn: function(){ $("bench-btn").click(); $("bench-btn").scrollIntoView({behavior:"smooth"}); }},
@@ -1386,6 +1429,143 @@
     else if (e.key === "Escape" && paletteBack.className.indexOf("open") >= 0) closePalette();
   });
 
+  // ---------- on-device voice dictation (Web Audio -> 16 kHz PCM WAV -> local whisper:small)
+  var activeRecorder = null;
+  function encodeWav16k(chunks, srcRate){
+    var total = 0; chunks.forEach(function(c){ total += c.length; });
+    var merged = new Float32Array(total);
+    var off = 0; chunks.forEach(function(c){ merged.set(c, off); off += c.length; });
+    var ratio = srcRate / 16000;
+    var outLen = Math.max(1, Math.floor(merged.length / ratio));
+    var pcm = new Int16Array(outLen);
+    for (var i = 0; i < outLen; i++) {
+      var s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
+      pcm[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+    }
+    var buf = new ArrayBuffer(44 + pcm.byteLength), v = new DataView(buf);
+    function wStr(o, s){ for (var j = 0; j < s.length; j++) v.setUint8(o + j, s.charCodeAt(j)); }
+    wStr(0, "RIFF"); v.setUint32(4, 36 + pcm.byteLength, true); wStr(8, "WAVE");
+    wStr(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    wStr(36, "data"); v.setUint32(40, pcm.byteLength, true);
+    new Uint8Array(buf, 44).set(new Uint8Array(pcm.buffer));
+    return new Blob([buf], {type: "audio/wav"});
+  }
+  function bindDictateButton(btn, targetInput, statusEl){
+    btn.onclick = function(){
+      if (activeRecorder) { activeRecorder.stop(); return; }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { statusEl.textContent = "Microphone API unavailable in this browser."; return; }
+      navigator.mediaDevices.getUserMedia({audio: true}).then(function(stream){
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        var ctx = new Ctx(), src = ctx.createMediaStreamSource(stream);
+        var proc = ctx.createScriptProcessor(4096, 1, 1);
+        var chunks = [];
+        proc.onaudioprocess = function(ev){ chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0))); };
+        src.connect(proc); proc.connect(ctx.destination);
+        btn.className = "danger"; btn.textContent = "Stop & transcribe";
+        statusEl.textContent = "recording locally… click again to transcribe";
+        activeRecorder = {
+          stop: function(){
+            activeRecorder = null;
+            try { proc.disconnect(); src.disconnect(); stream.getTracks().forEach(function(t){ t.stop(); }); ctx.close(); } catch (e) {}
+            btn.className = ""; btn.textContent = "Dictate (local STT)"; btn.disabled = true;
+            statusEl.textContent = "transcribing on-device…";
+            var wav = encodeWav16k(chunks, ctx.sampleRate || 48000);
+            var lang = ($("stt-lang") && $("stt-lang").value) || "auto";
+            fetch("/api/voice/transcribe?language=" + encodeURIComponent(lang), {
+              method: "POST", headers: {"Content-Type": "audio/wav", "X-Bolbhai-Token": TOKEN}, body: wav
+            }).then(function(r){ return r.json().then(function(b){ if (!r.ok) throw new Error(b.error || ("HTTP " + r.status)); return b; }); })
+              .then(function(res){
+                var cur = (targetInput.value || "").trim();
+                targetInput.value = cur ? (cur + " " + (res.text || "")) : (res.text || "");
+                statusEl.textContent = "transcribed via " + (res.model || "local STT") + " (" + (res.duration_ms || 0) + " ms)";
+                loadAudit();
+              }).catch(function(e){ statusEl.textContent = e.message; })
+              .then(function(){ btn.disabled = false; });
+          }
+        };
+      }).catch(function(e){ statusEl.textContent = "Mic denied: " + e.message; });
+    };
+  }
+  bindDictateButton($("ag-dictate-btn"), $("ag-prompt"), $("ag-run-state"));
+  bindDictateButton($("ff-dictate-btn"), $("task"), $("job-state"));
+
+  // ---------- multi-step pipelines
+  var pipelinesCache = [];
+  function syncPipelineMeta(){
+    var sel = $("pipe-select"), pid = sel.value;
+    var p = pipelinesCache.find(function(x){ return x.id === pid; });
+    if (!p) return;
+    var chain = (p.steps || []).map(function(s){ return s.kind; }).join(" → ");
+    $("pipe-desc").textContent = (p.description || "") + " [" + chain + "]";
+    $("pipe-input").placeholder = p.input_placeholder || "Enter input…";
+  }
+  function loadPipelines(){
+    api("/api/pipelines").then(function(d){
+      pipelinesCache = (d && d.pipelines) || [];
+      var sel = $("pipe-select"); sel.innerHTML = "";
+      pipelinesCache.forEach(function(p){
+        var o = document.createElement("option"); o.value = p.id; o.textContent = p.name; sel.appendChild(o);
+      });
+      syncPipelineMeta();
+    }).catch(function(){});
+  }
+  $("pipe-select").onchange = syncPipelineMeta;
+  $("pipe-run-btn").onclick = function(){
+    var pid = $("pipe-select").value, inp = ($("pipe-input").value || "").trim();
+    if (!pid) return;
+    $("pipe-run-btn").disabled = true; $("pipe-state").textContent = "running steps sequentially…";
+    var wrap = $("pipe-results"); wrap.innerHTML = "";
+    api("/api/pipelines/run", {method:"POST", body: JSON.stringify({id: pid, input: inp})}).then(function(res){
+      ((res && res.steps) || []).forEach(function(s){
+        var box = el("div", "tool-item");
+        var head = el("div", "tool-head");
+        head.appendChild(el("b", null, "Step " + s.index + " · " + s.kind));
+        head.appendChild(el("span", "badge " + (s.ok ? "ok" : "bad"), (s.ok ? "ok" : "failed") + " · " + (s.duration_ms || 0) + " ms"));
+        box.appendChild(head);
+        box.appendChild(el("pre", null, s.ok ? (s.output || "(empty)") : ("ERROR: " + (s.error || "failed"))));
+        wrap.appendChild(box);
+      });
+      $("pipe-state").textContent = (res.ok ? "completed" : "stopped on error") + " (" + (res.total_ms || 0) + " ms)";
+      loadAudit();
+    }).catch(function(e){ $("pipe-state").textContent = e.message; })
+      .then(function(){ $("pipe-run-btn").disabled = false; });
+  };
+
+  // ---------- on-demand local desktop screen preview
+  $("preview-btn").onclick = function(){
+    $("preview-btn").disabled = true; $("preview-meta").textContent = "capturing…";
+    api("/api/screen/preview").then(function(d){
+      var img = $("preview-img");
+      if (d && d.data_url) { img.src = d.data_url; img.style.display = "block"; }
+      var disp = (d.display || []).join("x");
+      $("preview-meta").textContent = disp + (d.foreground_window ? " · active: " + d.foreground_window : "") + " (" + Math.round((d.bytes || 0) / 1024) + " KB)";
+    }).catch(function(e){ $("preview-meta").textContent = e.message; })
+      .then(function(){ $("preview-btn").disabled = false; });
+  };
+
+  // ---------- safety & activity audit trail
+  function loadAudit(){
+    var cat = ($("audit-cat") && $("audit-cat").value) || "";
+    api("/api/audit?limit=40" + (cat ? "&category=" + encodeURIComponent(cat) : "")).then(function(d){
+      var wrap = $("audit-list"); wrap.innerHTML = "";
+      var rows = (d && d.entries) || [];
+      if (!rows.length) { wrap.appendChild(el("div", "dim", "No audit events recorded yet.")); return; }
+      rows.forEach(function(e){
+        var item = el("div", "tool-item");
+        var head = el("div", "tool-head");
+        head.appendChild(el("span", "mono", fmtTime(e.ts) + " · " + (e.category || "") + "/" + (e.action || "")));
+        head.appendChild(el("span", "badge " + (e.ok ? "ok" : "bad"), e.ok ? "ok" : "fail"));
+        item.appendChild(head);
+        var det = e.detail && Object.keys(e.detail).length ? JSON.stringify(e.detail) : "";
+        if (det) item.appendChild(el("div", "dim mono", det));
+        wrap.appendChild(item);
+      });
+    }).catch(function(){});
+  }
+  $("audit-refresh-btn").onclick = loadAudit;
+  $("audit-cat").onchange = loadAudit;
+
   // ---------- skills + footer
   function loadSkills(){
     api("/api/skills").then(function(d){
@@ -1413,6 +1593,8 @@
   loadNotes();
   loadRuns();
   loadMacros();
+  loadPipelines();
+  loadAudit();
   loadSkills();
   loadFooter();
   syncMode();

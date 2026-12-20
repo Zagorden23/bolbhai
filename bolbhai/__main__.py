@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import time
 
-from . import acp, auth, config, doctor, freefall, macros, oauth, providers, rea, server
+from . import acp, audit, auth, config, doctor, freefall, macros, oauth, pipelines, providers, rea, server
 
 
 def _cmd_doctor(args) -> int:
@@ -482,6 +483,59 @@ def _cmd_macros(args) -> int:
     return 2
 
 
+def _cmd_pipelines(args) -> int:
+    action = args.pipe_action or "list"
+    try:
+        if action == "list":
+            for p in pipelines.list_pipelines():
+                tag = "builtin" if p.get("builtin") else "custom"
+                kinds = " -> ".join(s["kind"] for s in p.get("steps") or [])
+                print(f"  [{tag:<7}] {p['id']:<20} {p['name']}  ({kinds})")
+            return 0
+        if action == "run":
+            res = pipelines.run_pipeline(args.id, args.input or "", cwd=args.cwd)
+            for s in res["steps"]:
+                mark = "ok" if s["ok"] else "FAIL"
+                print(f"=== Step {s['index']} [{s['kind']}] {mark} ({s['duration_ms']} ms) ===")
+                print(s["output"] if s["ok"] else f"ERROR: {s['error']}")
+                print()
+            return 0 if res["ok"] else 1
+        if action == "remove":
+            ok = pipelines.remove_pipeline(args.id)
+            print("removed" if ok else "not found")
+            return 0 if ok else 1
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 2
+
+
+def _cmd_audit(args) -> int:
+    entries = audit.recent(args.n, category=args.category)
+    if not entries:
+        print("No audit entries yet.")
+        return 0
+    for e in entries:
+        ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e.get("ts") or 0))
+        mark = "ok  " if e.get("ok", True) else "FAIL"
+        print(f"  {ts}  {mark}  {e.get('category', ''):<10} {e.get('action', ''):<16} {e.get('detail') or ''}")
+    return 0
+
+
+def _cmd_voice_transcribe(args) -> int:
+    from pathlib import Path
+
+    try:
+        wav_bytes = Path(args.wav).read_bytes()
+        res = freefall.transcribe_wav(wav_bytes, model=args.model, language=args.language or "")
+        print(res["text"])
+        print(f"[model={res['model']} · {res['duration_ms']} ms]", file=sys.stderr)
+        return 0
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
 def _cmd_hotkey(args) -> int:
     """Register a Windows global hotkey (pure ctypes, no extra deps) to open the BolBhai dashboard."""
     if sys.platform != "win32":
@@ -671,6 +725,28 @@ def build_parser() -> argparse.ArgumentParser:
     mr = msub.add_parser("remove", help="delete a custom macro by id")
     mr.add_argument("id")
     s.set_defaults(fn=_cmd_macros)
+
+    s = sub.add_parser("pipelines", help="run or manage multi-step chained workflows (no live Freefall)")
+    psub = s.add_subparsers(dest="pipe_action")
+    psub.add_parser("list", help="list built-in and custom pipelines")
+    pr = psub.add_parser("run", help="run a pipeline sequentially")
+    pr.add_argument("id")
+    pr.add_argument("--input", default="")
+    pr.add_argument("--cwd", default=None)
+    prm = psub.add_parser("remove", help="delete a custom pipeline")
+    prm.add_argument("id")
+    s.set_defaults(fn=_cmd_pipelines)
+
+    s = sub.add_parser("audit", help="view the local redacted safety & activity audit log")
+    s.add_argument("-n", type=int, default=30, help="number of recent entries")
+    s.add_argument("--category", default=None, help="filter by auth, agent, freefall, pipeline, rea, voice")
+    s.set_defaults(fn=_cmd_audit)
+
+    s = sub.add_parser("voice-transcribe", help="transcribe a 16-bit PCM WAV file 100% locally via whisper:small")
+    s.add_argument("wav", help="path to WAV file")
+    s.add_argument("--language", default="auto", help="ISO 639-1 code (e.g. hi, en) or auto")
+    s.add_argument("--model", default=None, choices=list(config.SPEECH_MODELS))
+    s.set_defaults(fn=_cmd_voice_transcribe)
 
     s = sub.add_parser("hotkey", help="Windows global hotkey launcher that opens the local dashboard")
     s.add_argument("--combo", default="ctrl+shift+space", help="e.g. ctrl+shift+space or ctrl+alt+b")

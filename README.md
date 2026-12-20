@@ -37,7 +37,14 @@ python -m bolbhai notes list                       # per-app instructions for Fr
 python -m bolbhai notes add Notepad "Prefer plain text"
 python -m bolbhai bench -n 5                       # real screen capture latency on this PC
 python -m bolbhai replay list                      # list recorded Freefall runs in runs/freefall/
-python -m bolbhai replay                           # 6-clock timing table for latest run
+# 7. Novel workflows: multi-agent compare, macros, pipelines, local voice STT, target triage, audit
+python -m bolbhai agents compare --text "compare error handling in server.py"
+python -m bolbhai macros list
+python -m bolbhai pipelines list
+python -m bolbhai pipelines run re-and-explain --input D:\bolbhai\vendor\freefall\.venv\Scripts\freefall.exe
+python -m bolbhai rea triage D:\bolbhai\vendor\freefall\.venv\Scripts\freefall.exe
+python -m bolbhai voice-transcribe clip.wav --language auto
+python -m bolbhai audit -n 20
 ```
 
 `live` needs an interactive terminal to type the confirmation. `--yes-live` exists only for scripted use and still goes through the same argv builder.
@@ -245,12 +252,15 @@ bolbhai/
   acp.py          ACP v1 stdio client, OpenCode & Antigravity manager, error classifier
   freefall.py     argv builder (safety rules) + streaming runner
   auth.py         email+password (scrypt) and Brevo email OTP auth + hashed sessions
+  macros.py       safe reusable workflow macros (no live Freefall macros)
+  pipelines.py    multi-step chained workflows (REA triage -> ACP -> Freefall dry-run)
+  audit.py        secret-redacted local safety & activity audit log (runs/audit.jsonl)
   oauth.py        PKCE loopback OAuth for Google/Microsoft (deferred in UI)
   rea.py          REA CLI/skills/MCP bridge
   doctor.py       measured health report
   server.py       dashboard API + job runner + CSRF guard
 dashboard/index.html   single-page dashboard
-tests/                 offline unittest suite (96 tests, stdlib only)
+tests/                 offline unittest suite (99 tests, stdlib only)
 vendor/rea/            REA checkout (rea-agents 7.1.0)
 vendor/freefall/       Freefall checkout + .venv (freefall 0.3.0)
 vendor/node-v24.24.0-win-x64/

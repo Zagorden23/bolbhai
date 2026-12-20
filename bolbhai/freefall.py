@@ -414,3 +414,144 @@ class FreefallMcpBridge:
                 proc.kill()
             except Exception:
                 pass
+
+
+def _foreground_window_title() -> str:
+    if os.name != "nt":
+        return ""
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        return buf.value.strip()[:200]
+    except Exception:
+        return ""
+
+
+def capture_preview(max_width: int = 640) -> dict:
+    """On-demand local desktop snapshot (read-only) using Freefall's mss/PIL runtime."""
+    if not config.FREEFALL_PY.is_file():
+        raise FileNotFoundError("Freefall Python runtime is missing")
+    width_cap = max(240, min(int(max_width), 1280))
+    code = (
+        "import base64, io, json, mss; from PIL import Image\n"
+        "with mss.mss() as sct:\n"
+        "    mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]\n"
+        "    raw = sct.grab(mon)\n"
+        "    img = Image.frombytes('RGB', raw.size, raw.rgb)\n"
+        "    orig = list(img.size)\n"
+        f"    cap = {width_cap}\n"
+        "    if img.width > cap:\n"
+        "        img = img.resize((cap, max(1, int(img.height * cap / img.width))), Image.Resampling.BILINEAR)\n"
+        "    buf = io.BytesIO(); img.save(buf, format='JPEG', quality=65)\n"
+        "    b64 = base64.b64encode(buf.getvalue()).decode('ascii')\n"
+        "    print(json.dumps({'display': orig, 'preview': list(img.size), 'bytes': len(buf.getvalue()), 'data_url': 'data:image/jpeg;base64,' + b64}))\n"
+    )
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    out = subprocess.run(
+        [str(config.FREEFALL_PY), "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=20.0,
+        encoding="utf-8",
+        errors="replace",
+        stdin=subprocess.DEVNULL,
+        shell=False,
+        creationflags=creationflags,
+    )
+    if out.returncode != 0:
+        raise RuntimeError((out.stderr or out.stdout or "capture failed").strip()[:400])
+    data = json.loads(out.stdout.strip().splitlines()[-1])
+    data["foreground_window"] = _foreground_window_title()
+    data["captured_at"] = time.time()
+    return data
+
+
+MAX_WAV_BYTES = 5 * 1024 * 1024
+
+
+def transcribe_wav(wav_bytes: bytes, *, model: str | None = None, language: str = "") -> dict:
+    """Transcribe a 16-bit PCM WAV buffer 100% locally via Freefall's ONNX speech runtime."""
+    import io
+    import tempfile
+    import wave
+
+    if not wav_bytes or len(wav_bytes) > MAX_WAV_BYTES:
+        raise ValueError(f"WAV audio must be between 1 byte and {MAX_WAV_BYTES // (1024 * 1024)} MiB")
+    if model and model not in config.SPEECH_MODELS:
+        raise ValueError(f"unknown speech model '{model}'")
+    if not config.FREEFALL_PY.is_file():
+        raise FileNotFoundError("Freefall Python runtime is missing")
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            channels = wf.getnchannels()
+            sampwidth = wf.getsampwidth()
+            rate = wf.getframerate()
+            pcm = wf.readframes(wf.getnframes())
+    except Exception as exc:
+        raise ValueError(f"invalid WAV audio: {exc}") from exc
+    if sampwidth != 2 or channels not in (1, 2) or not (8000 <= rate <= 48000):
+        raise ValueError("audio must be 16-bit PCM mono/stereo WAV (8-48 kHz)")
+    if channels == 2:
+        # Downmix stereo int16 to mono int16 in pure stdlib.
+        import struct
+
+        samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
+        mono = [((samples[i] + samples[i + 1]) // 2) for i in range(0, len(samples) - 1, 2)]
+        pcm = struct.pack(f"<{len(mono)}h", *mono)
+
+    lang = (language or "").strip().lower()
+    if lang == "auto":
+        lang = ""
+    if len(lang) > 12 or not all(c.isalpha() or c == "-" for c in lang):
+        raise ValueError("invalid language code")
+
+    t0 = time.monotonic()
+    with tempfile.NamedTemporaryFile(prefix="bolbhai_stt_", suffix=".pcm", delete=False) as tf:
+        tf.write(pcm)
+        pcm_path = Path(tf.name)
+    script = (
+        "import json, pathlib, sys\n"
+        "from freefall.audio import local_speech as ls\n"
+        "pcm_path, rate, spec, lang = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]\n"
+        "chosen = spec or ls.downloaded()\n"
+        "if not chosen:\n"
+        "    print(json.dumps({'ok': False, 'error': 'No on-device speech model installed. Run: python -m bolbhai speech install whisper:small'}))\n"
+        "    raise SystemExit(0)\n"
+        "why = ls.problem(chosen)\n"
+        "if why:\n"
+        "    print(json.dumps({'ok': False, 'error': why}))\n"
+        "    raise SystemExit(0)\n"
+        "text = ls.Model(chosen).transcribe(pathlib.Path(pcm_path).read_bytes(), rate, lang)\n"
+        "print(json.dumps({'ok': True, 'model': chosen, 'text': text}))\n"
+    )
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        out = subprocess.run(
+            [str(config.FREEFALL_PY), "-c", script, str(pcm_path), str(rate), model or "", lang],
+            capture_output=True,
+            text=True,
+            timeout=90.0,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            shell=False,
+            creationflags=creationflags,
+        )
+    finally:
+        pcm_path.unlink(missing_ok=True)
+    if out.returncode != 0:
+        raise RuntimeError((out.stderr or out.stdout or "local transcription failed").strip()[:400])
+    res = json.loads(out.stdout.strip().splitlines()[-1])
+    if not res.get("ok"):
+        raise RuntimeError(str(res.get("error") or "local transcription failed"))
+    res["duration_ms"] = int((time.monotonic() - t0) * 1000)
+    return res
