@@ -6,7 +6,7 @@ import argparse
 import subprocess
 import sys
 
-from . import acp, auth, config, doctor, freefall, oauth, providers, rea, server
+from . import acp, auth, config, doctor, freefall, macros, oauth, providers, rea, server
 
 
 def _cmd_doctor(args) -> int:
@@ -265,11 +265,29 @@ def _cmd_rea(args) -> int:
         print(f"wrote {path}")
         return 0
     if rest[0] == "doctor":
-        d = rea.doctor()
+        d = rea.doctor(refresh=True)
         print(f"healthy={d['healthy']} {d['detail']}")
+        for p in d.get("provider_details") or []:
+            mark = "ok  " if p.get("available") else "MISS"
+            print(f"  {mark}  {p['id']:<8} {p.get('version') or p.get('code') or ''}")
         return 0 if d.get("ok") else 1
+    if rest[0] == "triage":
+        if len(rest) < 2:
+            print("usage: python -m bolbhai rea triage <path>", file=sys.stderr)
+            return 2
+        try:
+            res = rea.triage_target(rest[1])
+        except Exception as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"Target:        {res['path']}")
+        print(f"Detected:      {res['detected']}")
+        print(f"Route status:  {res['status']} ({res['detail']})")
+        print(f"Starting tool: {res['starting_tool']}")
+        print(f"Command:       {res['command']}")
+        return 0
     argv = rea.rea_cmd(*rest)
-    return subprocess.call(argv)
+    return subprocess.call(argv, env=rea.rea_env())
 
 
 def _prompt_permission_cli(req: dict, mode: str) -> tuple[str | None, bool]:
@@ -418,7 +436,49 @@ def _cmd_agents(args) -> int:
                 ff_bridge.stop()
         return 0
 
+    if action == "compare":
+        models = {}
+        if args.opencode_model:
+            models["opencode"] = args.opencode_model
+        if args.antigravity_model:
+            models["antigravity"] = args.antigravity_model
+        try:
+            out = acp.compare_agents(args.text, models=models, cwd=args.cwd)
+        except Exception as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        for r in out["results"]:
+            print(f"=== {r['label']} | model={r['model'] or '?'} | {r['duration_ms']} ms ===")
+            if r["ok"]:
+                print(r["text"].strip())
+            else:
+                print(f"ERROR ({r['error_code']}): {r['error']}")
+            print()
+        return 0 if any(r["ok"] for r in out["results"]) else 1
+
     print(f"unknown agents action: {action}", file=sys.stderr)
+    return 2
+
+
+def _cmd_macros(args) -> int:
+    action = args.macro_action or "list"
+    try:
+        if action == "list":
+            for m in macros.list_macros():
+                tag = "builtin" if m.get("builtin") else "custom"
+                print(f"  [{tag:<7}] {m['id']:<20} {m['target']:<13} {m['name']}")
+            return 0
+        if action == "add":
+            item = macros.add_macro(args.name, args.target, args.text, model=args.model or "")
+            print(f"added macro {item['id']} ({item['target']})")
+            return 0
+        if action == "remove":
+            ok = macros.remove_macro(args.id)
+            print("removed" if ok else "not found")
+            return 0 if ok else 1
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 2
 
 
@@ -593,7 +653,24 @@ def build_parser() -> argparse.ArgumentParser:
     ar.add_argument("--cwd", default=None)
     ar.add_argument("--permission-mode", choices=["prompt", "reject"], default="prompt", help="ask interactively (default) or reject all permission requests")
     ar.add_argument("--with-freefall-mcp", action="store_true", help="opt-in: attach authenticated loopback Freefall HTTP MCP server to the ACP session")
+    acmp = asub.add_parser("compare", help="run one prompt sequentially on OpenCode and Antigravity side-by-side")
+    acmp.add_argument("--text", required=True)
+    acmp.add_argument("--opencode-model", default=None)
+    acmp.add_argument("--antigravity-model", default=None)
+    acmp.add_argument("--cwd", default=None)
     s.set_defaults(fn=_cmd_agents)
+
+    s = sub.add_parser("macros", help="manage reusable safe workflow macros (no live Freefall macros)")
+    msub = s.add_subparsers(dest="macro_action")
+    msub.add_parser("list", help="list built-in and custom macros")
+    ma = msub.add_parser("add", help="save a custom workflow macro")
+    ma.add_argument("name")
+    ma.add_argument("target", choices=list(macros.VALID_TARGETS))
+    ma.add_argument("text")
+    ma.add_argument("--model", default=None)
+    mr = msub.add_parser("remove", help="delete a custom macro by id")
+    mr.add_argument("id")
+    s.set_defaults(fn=_cmd_macros)
 
     s = sub.add_parser("hotkey", help="Windows global hotkey launcher that opens the local dashboard")
     s.add_argument("--combo", default="ctrl+shift+space", help="e.g. ctrl+shift+space or ctrl+alt+b")

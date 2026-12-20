@@ -90,13 +90,22 @@
   .confirm.show{display:block}
   #log{background:#070c16;border:1px solid var(--line);border-radius:4px;padding:10px 12px;font-family:var(--mono);font-size:11.5px;line-height:1.45;height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:#b9c7de}
   #job-state{font-size:12px;color:var(--dim)}
+  .palette-backdrop{display:none;position:fixed;inset:0;background:rgba(4,8,16,.72);z-index:100;align-items:flex-start;justify-content:center;padding-top:12vh}
+  .palette-backdrop.open{display:flex}
+  .palette{width:min(560px,92vw);background:var(--panel);border:1px solid var(--blue);border-radius:6px;padding:12px;box-shadow:0 16px 40px rgba(0,0,0,.6)}
+  .palette input{width:100%;background:#070c16;border:1px solid var(--line);color:var(--text);padding:9px 12px;border-radius:4px;font-size:13px;margin-bottom:8px}
+  .palette-item{padding:7px 10px;border-radius:4px;cursor:pointer;display:flex;justify-content:space-between;font-size:12.5px}
+  .palette-item:hover{background:#16233a}
   @media (max-width:360px){body{padding:10px}.grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <header>
-  <div><h1>BolBhai</h1><div class="sub">Voice + screen agent hub · Freefall brain · REA skills</div></div>
-  <span class="pill" id="mode-pill">DRY-RUN DEFAULT — nothing clicks until you type live</span>
+  <div><h1>BolBhai</h1><div class="sub">Voice + screen agent hub · Freefall brain · REA skills · <span class="mono">Ctrl+K</span> command palette</div></div>
+  <div class="inline" style="gap:8px">
+    <button id="palette-open-btn" type="button" style="font-size:11px;padding:3px 9px">Ctrl+K</button>
+    <span class="pill" id="mode-pill">DRY-RUN DEFAULT — nothing clicks until you type live</span>
+  </div>
 </header>
 <div class="safety" id="safety">Esc twice stops everything. Touching mouse or keyboard pauses a live session. Secrets are never shown on this page.</div>
 
@@ -203,6 +212,7 @@
       <div class="actions">
         <button class="primary" id="ag-send-btn" disabled>Send prompt</button>
         <button class="danger" id="ag-cancel-btn" disabled>Cancel prompt</button>
+        <button id="ag-export-btn" disabled>Export session (.md)</button>
         <span id="ag-run-state" class="dim" style="font-size:12px"></span>
       </div>
       <div class="agent-stream" id="ag-stream"><div class="msg status">Select OpenCode or Google Antigravity and start a session.</div></div>
@@ -218,6 +228,37 @@
         <label>Permission decisions</label>
         <div class="tool-list" id="ag-perm-history"></div>
       </div>
+    </div>
+  </div>
+</section>
+
+<section id="sec-compare">
+  <h2>Multi-agent compare (Council — OpenCode free vs Google Antigravity)</h2>
+  <div class="acc">
+    <div class="run">
+      <div class="detail dim">Runs one prompt sequentially on both agents (respects one-prompt-at-a-time safety; never auto-approves permissions; no silent paid fallback).</div>
+      <textarea id="cmp-prompt" rows="2" placeholder="Ask both OpenCode (free model) and Google Antigravity side-by-side…"></textarea>
+      <div class="actions">
+        <button class="primary" id="cmp-run-btn">Compare both agents</button>
+        <span id="cmp-state" class="dim" style="font-size:12px"></span>
+      </div>
+      <div class="agent-grid" id="cmp-results"></div>
+    </div>
+  </div>
+</section>
+
+<section id="sec-macros">
+  <h2>Workflow macros (safe presets — no live Freefall macros)</h2>
+  <div class="acc">
+    <div class="agent-grid" id="macros-list" style="margin-bottom:10px"><div class="dim">loading…</div></div>
+    <div class="agent-controls">
+      <div><label for="mac-name">Name</label><input type="text" id="mac-name" placeholder="e.g. Audit server.py"></div>
+      <div><label for="mac-target">Target</label><select id="mac-target"><option value="opencode">OpenCode (ACP)</option><option value="antigravity">Google Antigravity (ACP)</option><option value="freefall_dry">Freefall (dry-run only)</option></select></div>
+      <div><label for="mac-text">Prompt / Task</label><input type="text" id="mac-text" placeholder="Task text…"></div>
+    </div>
+    <div class="actions">
+      <button id="mac-add-btn">Save macro</button>
+      <span id="mac-msg" class="dim" style="font-size:12px"></span>
     </div>
   </div>
 </section>
@@ -304,12 +345,23 @@
       <button id="rea-audit-btn">Check REA engines</button>
       <span id="rea-audit-summary" class="dim" style="font-size:12px">Click to measure Ghidra, IDA, JADX &amp; Kuna readiness.</span>
     </div>
+    <div class="inline" style="margin-bottom:10px;gap:8px">
+      <input type="text" id="rea-triage-path" placeholder="Paste local file or folder path to triage (e.g. D:\bolbhai\dashboard)" style="flex:1;min-width:220px;background:#0d1626;border:1px solid var(--line);color:var(--text);padding:6px 10px;border-radius:4px;font-size:12px">
+      <button id="rea-triage-btn">Triage target</button>
+    </div>
+    <div id="rea-triage-out" class="detail" style="margin-bottom:10px;display:none"></div>
     <table><thead><tr><th>Target Type</th><th>Starting Tool</th><th>Status</th><th>Detail</th></tr></thead><tbody id="rea-route-rows"></tbody></table>
   </div>
   <div id="skills" class="dim">loading…</div>
 </section>
 
 <footer id="footer"></footer>
+<div class="palette-backdrop" id="palette-backdrop">
+  <div class="palette">
+    <input type="search" id="palette-input" placeholder="Type a command, section, or macro… (Esc to close)" autocomplete="off" spellcheck="false">
+    <div id="palette-list"></div>
+  </div>
+</div>
 <script>
 (function(){
   var TOKEN = "__BOLBHAI_TOKEN__";
@@ -719,6 +771,7 @@
     $("ag-close-btn").disabled = !live;
     $("ag-send-btn").disabled = !activeSession || activeSession.status !== "ready";
     $("ag-cancel-btn").disabled = !running;
+    $("ag-export-btn").disabled = !activeSession;
     $("ag-model-select").disabled = !activeSession || activeSession.status !== "ready" || !agModelOptionsCache.length;
     $("ag-mcp-note").textContent = activeSession
       ? ((activeSession.freefall_mcp ? "Freefall HTTP MCP: ACTIVE (loopback bearer auth; safety gate enforced). " : "") + (activeSession.mcp_note || ""))
@@ -1166,6 +1219,173 @@
   }
   $("rea-audit-btn").onclick = function(){ loadReaDoctor(true); };
 
+  // ---------- export active ACP session as Markdown
+  $("ag-export-btn").onclick = function(){
+    if (!activeSession) return;
+    var lines = [
+      "# BolBhai ACP Session Report",
+      "",
+      "- **Agent:** " + (activeSession.label || activeSession.agent),
+      "- **Model:** " + (activeSession.current_model || "default"),
+      "- **Status:** " + activeSession.status,
+      ""
+    ];
+    var kids = agStreamEl.children || [];
+    lines.push("## Transcript", "");
+    Array.prototype.forEach.call(kids, function(node){
+      lines.push(node.textContent || "", "");
+    });
+    if (activeSession.tool_calls && activeSession.tool_calls.length) {
+      lines.push("## Tool Calls & Diffs", "");
+      activeSession.tool_calls.forEach(function(t){
+        lines.push("### " + (t.title || t.kind || t.id) + " (" + (t.status || "") + ")");
+        if (t.input) lines.push("```\n" + t.input + "\n```");
+        if (t.output) lines.push("```\n" + t.output + "\n```");
+        (t.diffs || []).forEach(function(df){
+          lines.push("Diff `" + (df.path || "") + "`:");
+          if (df.oldText) lines.push("```diff\n- " + df.oldText.split("\n").join("\n- ") + "\n```");
+          if (df.newText) lines.push("```diff\n+ " + df.newText.split("\n").join("\n+ ") + "\n```");
+        });
+        lines.push("");
+      });
+    }
+    var blob = new Blob([lines.join("\n")], {type: "text/markdown;charset=utf-8"});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "bolbhai-" + (activeSession.agent || "session") + "-" + (activeSession.id || "report") + ".md";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+  };
+
+  // ---------- multi-agent compare (Council)
+  $("cmp-run-btn").onclick = function(){
+    var text = ($("cmp-prompt").value || "").trim();
+    if (!text) { $("cmp-state").textContent = "enter a prompt first"; return; }
+    $("cmp-run-btn").disabled = true; $("cmp-state").textContent = "running OpenCode then Antigravity sequentially…";
+    var wrap = $("cmp-results"); wrap.innerHTML = "";
+    api("/api/agents/compare", {method:"POST", body: JSON.stringify({text: text})}).then(function(res){
+      ((res && res.results) || []).forEach(function(r){
+        var card = el("div", "card");
+        var h = el("h3", null, (r.label || r.agent) + " · " + (r.duration_ms || 0) + " ms");
+        card.appendChild(h);
+        var meta = el("div", "detail mono", (r.model || "?") + (r.tier_name ? " · " + r.tier_name : "") + (r.usage && r.usage.totalTokens ? " · " + r.usage.totalTokens + " tok" : ""));
+        card.appendChild(meta);
+        var body = el("pre", "mono", r.ok ? (r.text || "(empty)") : ("ERROR (" + r.error_code + "): " + r.error));
+        body.style.whiteSpace = "pre-wrap"; body.style.wordBreak = "break-word"; body.style.marginTop = "8px";
+        body.style.color = r.ok ? "#d7e2f5" : "#f0a8a8";
+        card.appendChild(body);
+        wrap.appendChild(card);
+      });
+      $("cmp-state").textContent = "done";
+    }).catch(function(e){ $("cmp-state").textContent = e.message; })
+      .then(function(){ $("cmp-run-btn").disabled = false; });
+  };
+
+  // ---------- workflow macros
+  var macrosCache = [];
+  function applyMacro(m){
+    if (m.target === "freefall_dry") {
+      var dryRadio = document.querySelector('input[name="mode"][value="dry"]');
+      if (dryRadio) { dryRadio.checked = true; syncMode(); }
+      $("task").value = m.text || "";
+      if (m.model) $("provider").value = m.model;
+      $("task").scrollIntoView({behavior: "smooth", block: "center"});
+      $("task").focus();
+    } else {
+      selectedAgentId = m.target;
+      renderAgentCards(); syncAgentHeader();
+      $("ag-prompt").value = m.text || "";
+      $("ag-prompt").scrollIntoView({behavior: "smooth", block: "center"});
+      $("ag-prompt").focus();
+    }
+  }
+  function renderMacros(d){
+    macrosCache = (d && d.macros) || [];
+    var wrap = $("macros-list"); wrap.innerHTML = "";
+    if (!macrosCache.length) { wrap.textContent = "No macros."; return; }
+    macrosCache.forEach(function(m){
+      var card = el("div", "card");
+      var h = el("h3", null, m.target + (m.builtin ? " · built-in" : " · custom"));
+      card.appendChild(h);
+      card.appendChild(el("div", null, m.name));
+      card.appendChild(el("div", "detail", (m.text || "").slice(0, 110)));
+      var acts = el("div", "actions");
+      var loadBtn = el("button", "primary", "Load");
+      loadBtn.onclick = function(){ applyMacro(m); };
+      acts.appendChild(loadBtn);
+      if (!m.builtin) {
+        var rm = el("button", "danger", "Delete");
+        rm.onclick = function(){
+          api("/api/macros/remove", {method:"POST", body: JSON.stringify({id: m.id})}).then(renderMacros).catch(function(e){ $("mac-msg").textContent = e.message; });
+        };
+        acts.appendChild(rm);
+      }
+      card.appendChild(acts);
+      wrap.appendChild(card);
+    });
+  }
+  function loadMacros(){ api("/api/macros").then(renderMacros).catch(function(){}); }
+  $("mac-add-btn").onclick = function(){
+    var name = ($("mac-name").value || "").trim(), target = $("mac-target").value, text = ($("mac-text").value || "").trim();
+    api("/api/macros/add", {method:"POST", body: JSON.stringify({name: name, target: target, text: text})})
+      .then(function(res){ $("mac-name").value = ""; $("mac-text").value = ""; $("mac-msg").textContent = "saved"; renderMacros(res); })
+      .catch(function(e){ $("mac-msg").textContent = e.message; });
+  };
+
+  // ---------- REA target triage
+  $("rea-triage-btn").onclick = function(){
+    var p = ($("rea-triage-path").value || "").trim();
+    var out = $("rea-triage-out");
+    if (!p) { out.style.display = "block"; out.textContent = "Enter a file or directory path first."; return; }
+    out.style.display = "block"; out.textContent = "inspecting…";
+    api("/api/rea/triage", {method:"POST", body: JSON.stringify({path: p})}).then(function(r){
+      out.innerHTML = "";
+      out.appendChild(el("div", null, "Detected: " + r.detected + "  [" + r.status + "]"));
+      out.appendChild(el("div", "dim", "Starting tool: " + r.starting_tool + " · " + r.detail));
+      out.appendChild(el("div", "mono", r.command));
+    }).catch(function(e){ out.textContent = e.message; });
+  };
+
+  // ---------- Ctrl+K command palette
+  var paletteBack = $("palette-backdrop"), paletteInput = $("palette-input"), paletteList = $("palette-list");
+  function paletteActions(){
+    var acts = [
+      {label: "Jump to Agents (OpenCode / Antigravity)", hint: "section", fn: function(){ $("ag-prompt").scrollIntoView({behavior:"smooth", block:"center"}); }},
+      {label: "Jump to Multi-Agent Compare", hint: "council", fn: function(){ $("sec-compare").scrollIntoView({behavior:"smooth"}); }},
+      {label: "Jump to Freefall Run", hint: "dry/live", fn: function(){ $("task").scrollIntoView({behavior:"smooth", block:"center"}); }},
+      {label: "Refresh REA Engine Audit", hint: "doctor", fn: function(){ loadReaDoctor(true); $("rea-audit-btn").scrollIntoView({behavior:"smooth"}); }},
+      {label: "Run Screen Capture Benchmark", hint: "bench", fn: function(){ $("bench-btn").click(); $("bench-btn").scrollIntoView({behavior:"smooth"}); }},
+      {label: "Export Active ACP Session (.md)", hint: "export", fn: function(){ if (!$("ag-export-btn").disabled) $("ag-export-btn").click(); }},
+      {label: "Select OpenCode Agent", hint: "acp", fn: function(){ selectedAgentId = "opencode"; renderAgentCards(); syncAgentHeader(); }},
+      {label: "Select Google Antigravity Agent", hint: "acp", fn: function(){ selectedAgentId = "antigravity"; renderAgentCards(); syncAgentHeader(); }}
+    ];
+    macrosCache.forEach(function(m){
+      acts.push({label: "Macro: " + m.name, hint: m.target, fn: function(){ applyMacro(m); }});
+    });
+    return acts;
+  }
+  function renderPalette(){
+    var q = (paletteInput.value || "").trim().toLowerCase();
+    paletteList.innerHTML = "";
+    paletteActions().filter(function(a){ return !q || a.label.toLowerCase().indexOf(q) >= 0 || a.hint.indexOf(q) >= 0; }).slice(0, 10).forEach(function(a){
+      var row = el("div", "palette-item");
+      row.appendChild(el("span", null, a.label));
+      row.appendChild(el("span", "dim mono", a.hint));
+      row.onclick = function(){ closePalette(); a.fn(); };
+      paletteList.appendChild(row);
+    });
+  }
+  function openPalette(){ paletteBack.className = "palette-backdrop open"; paletteInput.value = ""; renderPalette(); paletteInput.focus(); }
+  function closePalette(){ paletteBack.className = "palette-backdrop"; }
+  $("palette-open-btn").onclick = openPalette;
+  paletteInput.oninput = renderPalette;
+  paletteBack.onclick = function(e){ if (e.target === paletteBack) closePalette(); };
+  document.addEventListener("keydown", function(e){
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if (paletteBack.className.indexOf("open") >= 0) closePalette(); else openPalette(); }
+    else if (e.key === "Escape" && paletteBack.className.indexOf("open") >= 0) closePalette();
+  });
+
   // ---------- skills + footer
   function loadSkills(){
     api("/api/skills").then(function(d){
@@ -1192,6 +1412,7 @@
   loadSpeech();
   loadNotes();
   loadRuns();
+  loadMacros();
   loadSkills();
   loadFooter();
   syncMode();

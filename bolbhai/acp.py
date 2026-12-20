@@ -1518,3 +1518,79 @@ class AgentManager:
                 self.close_session(ms.id)
             except Exception:
                 pass
+
+
+def compare_agents(
+    text: str,
+    *,
+    models: dict[str, str] | None = None,
+    cwd: str | None = None,
+    timeout: float = 90.0,
+) -> dict[str, Any]:
+    """Run the same prompt sequentially on OpenCode and Antigravity (never parallel, never auto-approves).
+
+    Respects free-first defaults and reports real per-agent errors with zero cross-agent fallback.
+    """
+    prompt_text = (text or "").strip()
+    if not prompt_text:
+        raise ValueError("prompt text is required")
+    wanted_models = models or {}
+    results: list[dict[str, Any]] = []
+    for aid in AGENT_ORDER:
+        spec = AGENTS[aid]
+        t0 = time.monotonic()
+        rec: dict[str, Any] = {
+            "agent": aid,
+            "label": spec.label,
+            "ok": False,
+            "model": None,
+            "tier_name": None,
+            "text": "",
+            "stop_reason": None,
+            "usage": None,
+            "duration_ms": 0,
+            "error_code": None,
+            "error": None,
+        }
+        exe, err = resolve_binary(aid)
+        if not exe:
+            rec["error_code"] = "cli_missing"
+            rec["error"] = err
+            results.append(rec)
+            continue
+        chunks: list[str] = []
+
+        def _on_upd(params: dict[str, Any], _chunks: list[str] = chunks) -> None:
+            upd = params.get("update") if isinstance(params.get("update"), dict) else {}
+            if upd.get("sessionUpdate") == "agent_message_chunk":
+                c = upd.get("content") or {}
+                if isinstance(c, dict) and c.get("type") == "text":
+                    _chunks.append(str(c.get("text") or ""))
+
+        try:
+            with AcpClient(aid, [exe, *spec.acp_args], cwd=cwd or str(config.ROOT), on_update=_on_upd, on_permission=None) as client:
+                client.initialize(timeout=25.0)
+                meta = client.new_session(cwd=cwd or str(config.ROOT), timeout=35.0)
+                chosen = (wanted_models.get(aid) or "").strip() or default_model_for(aid, meta)
+                if chosen:
+                    client.set_model(meta["session_id"], chosen, timeout=20.0)
+                    meta = client.session_meta
+                rec["model"] = meta.get("current_model")
+                rec["tier_name"] = meta.get("tier_name")
+                res = client.prompt(meta["session_id"], prompt_text, timeout=timeout)
+                rec["ok"] = True
+                rec["text"] = "".join(chunks)
+                rec["stop_reason"] = str(res.get("stopReason") or "end_turn")
+                if isinstance(res.get("usage"), dict):
+                    rec["usage"] = res["usage"]
+        except AgentError as exc:
+            rec["error_code"] = exc.code
+            rec["error"] = exc.message
+        except Exception as exc:
+            code, msg = classify_error(exc, aid)
+            rec["error_code"] = code
+            rec["error"] = msg
+        finally:
+            rec["duration_ms"] = int((time.monotonic() - t0) * 1000)
+        results.append(rec)
+    return {"prompt": prompt_text, "results": results, "created_at": time.time()}

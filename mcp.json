@@ -5,7 +5,12 @@
       "args": [
         "D:\\bolbhai\\vendor\\rea\\scripts\\rea.mjs",
         "mcp"
-      ]
+      ],
+      "env": {
+        "JAVA_HOME": "D:\\bolbhai\\vendor\\jdk-25",
+        "GHIDRA_INSTALL_DIR": "D:\\bolbhai\\vendor\\ghidra",
+        "REA_JADX_MCP_JAR": "D:\\bolbhai\\vendor\\jadx\\jadx-headless-mcp-0.8.0-all.jar"
+      }
     }
   }
 }

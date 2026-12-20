@@ -11,7 +11,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import acp, auth, config, doctor, freefall, oauth, providers, rea
+from . import acp, auth, config, doctor, freefall, macros, oauth, providers, rea
 
 MAX_BODY = 64 * 1024
 MAX_LINES = 600
@@ -290,6 +290,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"skills": rea.skills(), "rea_version": rea.version()})
             elif path == "/api/rea/doctor":
                 self._json(200, rea.doctor(refresh=query.get("refresh", ["0"])[0] == "1"))
+            elif path == "/api/macros":
+                self._json(200, {"macros": macros.list_macros()})
             elif path == "/api/notes":
                 self._json(200, freefall.notes_list())
             elif path == "/api/speech":
@@ -423,6 +425,28 @@ class Handler(BaseHTTPRequestHandler):
                 with_ff_mcp = bool(body.get("with_freefall_mcp"))
                 ms = self.app.agents.start_session(agent_id, model=model, cwd=cwd, with_freefall_mcp=with_ff_mcp)
                 self._json(200, ms.snapshot())
+            elif path == "/api/agents/compare":
+                if self.app.running_job() is not None or self.app.agents.has_running_prompt():
+                    raise RuntimeError("another job or prompt is already running; stop/cancel it first")
+                models = {}
+                if body.get("opencode_model"):
+                    models["opencode"] = str(body["opencode_model"]).strip()
+                if body.get("antigravity_model"):
+                    models["antigravity"] = str(body["antigravity_model"]).strip()
+                self._json(200, acp.compare_agents(str(body.get("text") or ""), models=models))
+            elif path == "/api/rea/triage":
+                self._json(200, rea.triage_target(str(body.get("path") or "")))
+            elif path == "/api/macros/add":
+                item = macros.add_macro(
+                    str(body.get("name") or ""),
+                    str(body.get("target") or ""),
+                    str(body.get("text") or ""),
+                    model=str(body.get("model") or ""),
+                )
+                self._json(200, {"macro": item, "macros": macros.list_macros()})
+            elif path == "/api/macros/remove":
+                removed = macros.remove_macro(str(body.get("id") or ""))
+                self._json(200, {"removed": removed, "macros": macros.list_macros()})
             elif path.startswith("/api/agents/sessions/") and path.endswith("/config"):
                 sid = path.split("/")[4]
                 ms = self.app.agents.select_option(

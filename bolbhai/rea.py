@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -28,6 +29,27 @@ def rea_cmd(*args: str) -> list[str]:
     raise FileNotFoundError("neither vendored REA nor npx is available")
 
 
+def vendor_engine_env() -> dict[str, str]:
+    """Return portable vendor engine env vars for installed REA backends (never mutates global env)."""
+    env: dict[str, str] = {}
+    if (config.JDK25_DIR / "bin" / "java.exe").is_file():
+        env["JAVA_HOME"] = str(config.JDK25_DIR)
+    if (config.GHIDRA_DIR / "Ghidra" / "application.properties").is_file():
+        env["GHIDRA_INSTALL_DIR"] = str(config.GHIDRA_DIR)
+    if config.JADX_JAR.is_file():
+        env["REA_JADX_MCP_JAR"] = str(config.JADX_JAR)
+    return env
+
+
+def rea_env() -> dict[str, str]:
+    """Process env supplemented with portable vendor engines (explicit caller env wins)."""
+    env = dict(os.environ)
+    for k, v in vendor_engine_env().items():
+        if not env.get(k):
+            env[k] = v
+    return env
+
+
 def _run(args: list[str], timeout: float = 60.0) -> tuple[int, str]:
     try:
         out = subprocess.run(
@@ -38,6 +60,7 @@ def _run(args: list[str], timeout: float = 60.0) -> tuple[int, str]:
             encoding="utf-8",
             errors="replace",
             stdin=subprocess.DEVNULL,
+            env=rea_env(),
         )
         return out.returncode, (out.stdout or "") + (out.stderr or "")
     except subprocess.TimeoutExpired:
@@ -240,13 +263,120 @@ def install_skills() -> list[str]:
 
 
 def mcp_config() -> dict:
-    """Registration snippet for any MCP client (stdio)."""
+    """Registration snippet for any MCP client (stdio), including portable engine env when present."""
     node = node_exe()
     if node and config.REA_ENTRY.is_file():
         command, args = node, [str(config.REA_ENTRY), "mcp"]
     else:
         command, args = "npx", ["-y", config.REA_NPM_PIN, "mcp"]
-    return {"mcpServers": {"rea": {"command": command, "args": args}}}
+    entry: dict = {"command": command, "args": args}
+    eng_env = vendor_engine_env()
+    if eng_env:
+        entry["env"] = eng_env
+    return {"mcpServers": {"rea": entry}}
+
+
+def triage_target(raw_path: str, *, doctor_info: dict | None = None) -> dict:
+    """Read-only magic-byte/extension triage mapping a local path to its REA starting tool."""
+    clean = (raw_path or "").strip().strip('"')
+    if not clean:
+        raise ValueError("target path is required")
+    target = Path(clean)
+    if not target.exists():
+        raise FileNotFoundError(f"target does not exist: {clean}")
+
+    name_low = target.name.lower()
+    detected = "unknown"
+    route_idx = 3  # Archives / generic inspect_artifact fallback
+    cmd_hint = f'python -m bolbhai rea inspect-artifact "{target}"'
+
+    if target.is_dir():
+        if (target / "package.json").is_file() or any(target.glob("*.js")) or any(target.glob("*.mjs")):
+            detected = "JavaScript / Electron source tree"
+            route_idx = 1
+            cmd_hint = f'python -m bolbhai rea analyze-javascript-application "{target}" --detail summary --json'
+        else:
+            detected = "Directory (inspect contents / JS tree)"
+            route_idx = 1
+            cmd_hint = f'python -m bolbhai rea analyze-javascript-application "{target}" --detail summary --json'
+    else:
+        head = b""
+        try:
+            with target.open("rb") as f:
+                head = f.read(64)
+        except OSError as exc:
+            raise ValueError(f"cannot read target: {exc}") from exc
+
+        if name_low.endswith(".asar"):
+            detected = "Electron ASAR package"
+            route_idx = 1
+            cmd_hint = f'python -m bolbhai rea analyze-javascript-application "{target}" --detail summary --json'
+        elif name_low.endswith(".apk"):
+            detected = "Android APK package"
+            route_idx = 2
+            cmd_hint = f'python -m bolbhai rea inspect-android-package "{target}"'
+        elif name_low.endswith(".wasm") or head.startswith(b"\x00asm"):
+            detected = "WebAssembly module"
+            route_idx = 6
+            cmd_hint = f'python -m bolbhai rea inspect-wasm-artifact "{target}"'
+        elif name_low.endswith((".har", ".saz", ".pcap", ".pcapng")):
+            detected = "Web / network traffic capture"
+            route_idx = 8
+            cmd_hint = f'python -m bolbhai rea inspect-web-network-capture "{target}"'
+        elif name_low.endswith((".rom", ".fd", ".bin", ".uefi")):
+            detected = "Firmware / UEFI image candidate"
+            route_idx = 5
+            cmd_hint = f'python -m bolbhai rea inspect-uefi-firmware "{target}"'
+        elif name_low.endswith((".zip", ".ipa", ".msix", ".appx", ".dmg", ".jar")):
+            detected = "Archive / package"
+            route_idx = 3
+            cmd_hint = f'python -m bolbhai rea inspect-artifact "{target}"'
+        elif head.startswith(b"\x7fELF"):
+            detected = "Native ELF binary"
+            route_idx = 0
+            cmd_hint = f'python -m bolbhai rea open-binary "{target}"'
+        elif head.startswith((b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")):
+            detected = "Native Mach-O binary"
+            route_idx = 0
+            cmd_hint = f'python -m bolbhai rea open-binary "{target}"'
+        elif head.startswith(b"MZ"):
+            # Quick heuristic: .NET assemblies usually contain BSJB metadata marker in the file
+            is_dotnet = False
+            try:
+                if target.stat().st_size <= 8 * 1024 * 1024:
+                    is_dotnet = b"BSJB" in target.read_bytes()
+            except OSError:
+                is_dotnet = False
+            if is_dotnet:
+                detected = ".NET managed PE assembly"
+                route_idx = 4
+                cmd_hint = f'python -m bolbhai rea inspect-managed-artifact "{target}"'
+            else:
+                detected = "Native Windows PE binary"
+                route_idx = 0
+                cmd_hint = f'python -m bolbhai rea open-binary "{target}"'
+        elif name_low.endswith((".js", ".mjs", ".cjs")):
+            detected = "JavaScript file"
+            route_idx = 1
+            cmd_hint = f'python -m bolbhai rea analyze-javascript-application "{target.parent}" --detail summary --json'
+        else:
+            detected = f"Generic file ({target.suffix or 'no extension'})"
+            route_idx = 3
+
+    info = doctor_info if doctor_info is not None else doctor(refresh=False)
+    routes = info.get("target_routes") or [_route_status(r, {}) for r in TARGET_ROUTES]
+    route = routes[route_idx] if route_idx < len(routes) else {"status": "unknown", "tool": "inspect_artifact", "detail": ""}
+    return {
+        "path": str(target),
+        "is_dir": target.is_dir(),
+        "size": None if target.is_dir() else target.stat().st_size,
+        "detected": detected,
+        "target_type": route.get("target", ""),
+        "starting_tool": route.get("tool", ""),
+        "status": route.get("status", "unknown"),
+        "detail": route.get("detail", ""),
+        "command": cmd_hint,
+    }
 
 
 def write_mcp_json(path: Path | None = None) -> Path:

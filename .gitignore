@@ -12,6 +12,7 @@
 .bolbhai-tokens.json
 .bolbhai-agents.json
 .bolbhai-users.json
+.bolbhai-macros.json
 runs/
 vendor/
 rea/
