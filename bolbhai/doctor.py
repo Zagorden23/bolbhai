@@ -6,7 +6,7 @@ import re
 import subprocess
 import time
 
-from . import acp, config, freefall, oauth, providers, rea
+from . import acp, auth, config, freefall, oauth, providers, rea
 
 _cache: dict[str, tuple[float, object]] = {}
 
@@ -127,6 +127,8 @@ def status(deep: bool = False) -> dict:
         out["rea_engine"] = {"ok": rd.get("healthy", False), "label": "ready" if rd.get("healthy") else "partial", "detail": rd.get("detail", "")}
 
     out["oauth"] = {c["provider"]: {"ok": c["connected"] and not c["expired"], "label": c["status"], "detail": (c.get("account") or {}).get("email", "")} for c in oauth.cards()}
+    br = _cached("brevo_status", 120.0, lambda: auth.brevo_status(probe_senders=True))
+    out["brevo"] = {"ok": br["configured"], "label": "ready" if br["configured"] else ("no sender" if br["api_key_set"] else "missing key"), "detail": br["note"]}
     agent_probes = _cached("acp_agents", 60.0, acp.probe_all)
     out["agents"] = {
         a["id"]: {
@@ -188,7 +190,11 @@ def report(deep: bool = False, ping: bool = False) -> str:
                 lines.append(f"    mcp: {mcp_note}")
 
     lines.append("")
-    lines.append("Provider access")
+    lines.append("Account auth (Email + Password & Brevo Email OTP; Google/MS OAuth deferred)")
+    br = st.get("brevo") or {}
+    lines.append(f"  Brevo Email OTP          {'ok  ' if br.get('ok') else 'MISS'}  {str(br.get('label', 'unknown')):<22} {br.get('detail', '')}".rstrip())
+    lines.append("")
+    lines.append("Provider access (deferred)")
     for c in oauth.cards():
         acct = (c.get("account") or {}).get("email") or ""
         lines.append(f"  {c['label']:<10} {c['status']:<14} client_id={'set' if c['client_id_set'] else 'missing'}  {acct}".rstrip())

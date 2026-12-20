@@ -112,8 +112,55 @@
 </section>
 
 <section>
-  <h2>Provider access — Google &amp; Microsoft (OAuth 2.0 + PKCE, loopback only)</h2>
-  <div id="oauth-cards"><div class="acc dim">loading…</div></div>
+  <h2>Account — Sign in / Sign up (Email + Password &amp; Brevo Email OTP)</h2>
+  <div class="acc" id="auth-panel">
+    <div id="auth-signed-in" style="display:none">
+      <div class="row" style="align-items:center;flex-wrap:wrap;gap:8px">
+        <span>Signed in as <b id="auth-user-email"></b> <span id="auth-verified-badge" class="badge"></span></span>
+        <span class="actions" style="margin:0">
+          <button id="auth-verify-btn" style="display:none">Send verification OTP</button>
+          <button class="danger" id="auth-signout-btn">Sign out</button>
+        </span>
+      </div>
+      <div id="auth-verify-box" class="inline" style="margin-top:10px;display:none">
+        <input type="text" id="auth-verify-code" placeholder="6-digit OTP" maxlength="6" autocomplete="one-time-code" style="max-width:140px;background:#0d1626;border:1px solid var(--line);color:var(--text);padding:6px 10px;border-radius:4px;font-family:var(--mono)">
+        <button class="primary" id="auth-verify-submit">Verify email</button>
+      </div>
+    </div>
+    <div id="auth-forms" class="run">
+      <div class="inline" style="justify-content:space-between">
+        <div class="inline">
+          <button class="primary" id="auth-tab-signin" type="button">Sign in</button>
+          <button id="auth-tab-signup" type="button">Sign up</button>
+          <span class="dim" style="margin-left:6px">|</span>
+          <label><input type="radio" name="auth-method" value="password" checked> Email + Password</label>
+          <label><input type="radio" name="auth-method" value="otp"> Email OTP (Brevo)</label>
+        </div>
+        <span id="brevo-badge" class="badge">checking Brevo…</span>
+      </div>
+      <div class="agent-controls">
+        <div>
+          <label for="auth-email">Email</label>
+          <input type="text" id="auth-email" placeholder="you@example.com" autocomplete="email" spellcheck="false">
+        </div>
+        <div id="auth-password-wrap">
+          <label for="auth-password">Password <span class="dim" id="auth-pw-hint">(min 8 chars)</span></label>
+          <input type="password" id="auth-password" placeholder="••••••••" autocomplete="current-password" style="width:100%;background:#0d1626;border:1px solid var(--line);color:var(--text);padding:8px 10px;border-radius:4px;font-size:13px">
+        </div>
+        <div id="auth-otp-wrap" style="display:none">
+          <label for="auth-otp-code">6-digit Email OTP</label>
+          <input type="text" id="auth-otp-code" placeholder="123456" maxlength="6" autocomplete="one-time-code" spellcheck="false" style="font-family:var(--mono)">
+        </div>
+      </div>
+      <div class="actions">
+        <button class="primary" id="auth-submit-btn">Sign in</button>
+        <button id="auth-send-otp-btn" style="display:none">Send OTP via Brevo</button>
+        <span id="auth-msg" class="dim" style="font-size:12px"></span>
+      </div>
+      <div class="detail dim" id="brevo-note"></div>
+    </div>
+    <div class="detail dim" style="margin-top:8px">Google &amp; Microsoft OAuth sign-in/up are deferred for now. Only Email + Password and Brevo Email OTP are active.</div>
+  </div>
 </section>
 
 <section>
@@ -290,9 +337,9 @@
   // ---------- status grid
   var STATUS_ITEMS = [
     ["freefall","Freefall brain"],["agent_opencode","OpenCode (ACP)"],["agent_antigravity","Antigravity (ACP)"],
-    ["rea_cli","REA CLI"],["rea_mcp","REA MCP"],["rea_skill","REA skills"],
+    ["brevo","Brevo Email OTP"],["rea_cli","REA CLI"],["rea_mcp","REA MCP"],["rea_skill","REA skills"],
     ["node24","Node 24 portable"],["screen","Screen capture"],["input","Input injection"],["mic","Microphone"],
-    ["stt","Speech-to-text"],["ollama","Ollama (local)"],["oauth_google","Google account"],["oauth_microsoft","Microsoft account"]
+    ["stt","Speech-to-text"],["ollama","Ollama (local)"]
   ];
   function renderStatus(d){
     var grid = $("status-grid");
@@ -344,7 +391,102 @@
     }).catch(function(){});
   }
 
-  // ---------- oauth cards
+  // ---------- email + password & Brevo email OTP auth
+  var authTab = "signin";
+  function authMethod(){
+    var m = document.querySelector('input[name="auth-method"]:checked');
+    return m ? m.value : "password";
+  }
+  function syncAuthForm(){
+    var isOtp = authMethod() === "otp";
+    $("auth-tab-signin").className = authTab === "signin" ? "primary" : "";
+    $("auth-tab-signup").className = authTab === "signup" ? "primary" : "";
+    $("auth-password-wrap").style.display = isOtp ? "none" : "block";
+    $("auth-otp-wrap").style.display = isOtp ? "block" : "none";
+    $("auth-send-otp-btn").style.display = isOtp ? "inline-block" : "none";
+    $("auth-pw-hint").style.display = authTab === "signup" ? "inline" : "none";
+    $("auth-password").autocomplete = authTab === "signup" ? "new-password" : "current-password";
+    $("auth-submit-btn").textContent = isOtp ? (authTab === "signup" ? "Verify & sign up" : "Verify & sign in") : (authTab === "signup" ? "Sign up" : "Sign in");
+  }
+  function renderAuth(d){
+    var br = (d && d.brevo) || {};
+    var badge = $("brevo-badge");
+    badge.className = "badge " + (br.configured ? "ok" : "warn");
+    badge.textContent = br.configured ? ("Brevo ready · " + (br.sender_email || "")) : "Brevo not configured";
+    $("brevo-note").textContent = br.note || "";
+    var user = d && d.user;
+    if (user && user.email) {
+      $("auth-signed-in").style.display = "block";
+      $("auth-forms").style.display = "none";
+      $("auth-user-email").textContent = user.email;
+      var vb = $("auth-verified-badge");
+      vb.className = "badge " + (user.verified ? "ok" : "warn");
+      vb.textContent = user.verified ? "Verified" : "Unverified";
+      $("auth-verify-btn").style.display = user.verified ? "none" : "inline-block";
+    } else {
+      $("auth-signed-in").style.display = "none";
+      $("auth-forms").style.display = "grid";
+      $("auth-verify-box").style.display = "none";
+    }
+  }
+  function loadAuth(refresh){
+    api("/api/auth/status" + (refresh ? "?refresh=1" : "")).then(renderAuth).catch(function(){});
+  }
+  $("auth-tab-signin").onclick = function(){ authTab = "signin"; $("auth-msg").textContent = ""; syncAuthForm(); };
+  $("auth-tab-signup").onclick = function(){ authTab = "signup"; $("auth-msg").textContent = ""; syncAuthForm(); };
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="auth-method"]'), function(r){ r.onchange = function(){ $("auth-msg").textContent = ""; syncAuthForm(); }; });
+  $("auth-send-otp-btn").onclick = function(){
+    var email = ($("auth-email").value || "").trim();
+    if (!email) { $("auth-msg").textContent = "enter an email first"; return; }
+    $("auth-send-otp-btn").disabled = true; $("auth-msg").textContent = "sending OTP via Brevo…";
+    api("/api/auth/otp/request", {method:"POST", body: JSON.stringify({email: email, purpose: authTab})})
+      .then(function(){ $("auth-msg").textContent = "6-digit code sent! Check your inbox."; })
+      .catch(function(e){ $("auth-msg").textContent = e.message; })
+      .then(function(){ $("auth-send-otp-btn").disabled = false; });
+  };
+  $("auth-submit-btn").onclick = function(){
+    var email = ($("auth-email").value || "").trim();
+    if (!email) { $("auth-msg").textContent = "enter an email first"; return; }
+    $("auth-submit-btn").disabled = true;
+    var p;
+    if (authMethod() === "otp") {
+      var code = ($("auth-otp-code").value || "").trim();
+      p = api("/api/auth/otp/verify", {method:"POST", body: JSON.stringify({email: email, code: code, purpose: authTab})});
+    } else {
+      var pw = $("auth-password").value || "";
+      p = api("/api/auth/" + authTab, {method:"POST", body: JSON.stringify({email: email, password: pw})});
+    }
+    p.then(function(res){
+      $("auth-password").value = ""; $("auth-otp-code").value = "";
+      $("auth-msg").textContent = (res && res.message) || "done";
+      if (res && res.otp_sent) { $("auth-verify-box").style.display = "flex"; }
+      loadAuth(false);
+    }).catch(function(e){ $("auth-msg").textContent = e.message; })
+      .then(function(){ $("auth-submit-btn").disabled = false; });
+  };
+  $("auth-verify-btn").onclick = function(){
+    var email = ($("auth-user-email").textContent || "").trim();
+    if (!email) return;
+    $("auth-verify-btn").disabled = true;
+    api("/api/auth/otp/request", {method:"POST", body: JSON.stringify({email: email, purpose: "verify"})})
+      .then(function(){ $("auth-verify-box").style.display = "flex"; })
+      .catch(function(e){ $("auth-msg").textContent = e.message; })
+      .then(function(){ $("auth-verify-btn").disabled = false; });
+  };
+  $("auth-verify-submit").onclick = function(){
+    var email = ($("auth-user-email").textContent || "").trim();
+    var code = ($("auth-verify-code").value || "").trim();
+    api("/api/auth/otp/verify", {method:"POST", body: JSON.stringify({email: email, code: code, purpose: "verify"})})
+      .then(function(){ $("auth-verify-code").value = ""; $("auth-verify-box").style.display = "none"; loadAuth(false); })
+      .catch(function(e){ $("auth-verify-code").focus(); $("auth-verify-code").title = e.message; });
+  };
+  $("auth-signout-btn").onclick = function(){
+    api("/api/auth/signout", {method:"POST", body:"{}"}).then(function(){ loadAuth(false); }).catch(function(){});
+  };
+  syncAuthForm();
+
+  // ---------- oauth cards (deferred in UI; kept for API compatibility)
+  function refreshOauth(){ loadStatus(false); }
   var pendingFlows = {};
   function badgeFor(c){
     if (c.status === "CONNECTED") return "ok";
@@ -1017,9 +1159,9 @@
   }
 
   loadStatus(false);
+  loadAuth(true);
   loadAgents(false);
   loadProviders();
-  refreshOauth();
   loadSpeech();
   loadNotes();
   loadRuns();

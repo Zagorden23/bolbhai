@@ -59,7 +59,24 @@ Free-first order; nothing is auto-escalated to a paid provider:
 
 Copy `.env.example` to `.env` for optional model pins and keys. Process environment always wins over `.env`. Keys are never printed by the CLI, the dashboard, or the logs.
 
-## Account access (Google / Microsoft OAuth)
+## Account auth (Email + Password & Brevo Email OTP)
+
+Google and Microsoft OAuth sign-in/up are deferred for now. Active account auth supports **Email + Password** (`scrypt` salted hash) and **Email OTP** via **Brevo** (`https://api.brevo.com/v3/smtp/email`):
+
+- Set `BREVO_API_KEY` (and optionally `BREVO_SENDER_EMAIL` / `BREVO_SENDER_NAME`) in your environment or `.env`. If `BREVO_SENDER_EMAIL` is omitted, BolBhai auto-selects the first active verified sender from your Brevo account.
+- OTPs are 6-digit single-use CSPRNG codes stored strictly as salted SHA-256 digests (`10 min` expiry, `60s` resend cooldown, `5` max attempts, purpose-scoped `signup`/`signin`/`verify`).
+- Sessions use `HttpOnly; SameSite=Strict` cookies; only SHA-256 token digests are stored in `.bolbhai-users.json` (gitignored).
+- CLI commands:
+
+```powershell
+python -m bolbhai auth status
+python -m bolbhai auth signup --email you@example.com
+python -m bolbhai auth signin --email you@example.com
+python -m bolbhai auth otp-send --email you@example.com --purpose signin
+python -m bolbhai auth otp-verify --email you@example.com --purpose signin
+```
+
+## Account access (Google / Microsoft OAuth — deferred)
 
 BolBhai uses OAuth 2.0 Authorization Code + PKCE as a **public client** with a **loopback-only** redirect. A client secret is optional. Tokens are stored in `.bolbhai-tokens.json` (gitignored, written atomically, never rendered by the dashboard — only status/account/scopes are shown).
 
@@ -227,18 +244,20 @@ bolbhai/
   providers.py    free-first provider chain, live pings
   acp.py          ACP v1 stdio client, OpenCode & Antigravity manager, error classifier
   freefall.py     argv builder (safety rules) + streaming runner
-  oauth.py        PKCE loopback OAuth for Google/Microsoft, token store, refresh, status
+  auth.py         email+password (scrypt) and Brevo email OTP auth + hashed sessions
+  oauth.py        PKCE loopback OAuth for Google/Microsoft (deferred in UI)
   rea.py          REA CLI/skills/MCP bridge
   doctor.py       measured health report
   server.py       dashboard API + job runner + CSRF guard
 dashboard/index.html   single-page dashboard
-tests/                 offline unittest suite (81 tests, stdlib only)
+tests/                 offline unittest suite (90 tests, stdlib only)
 vendor/rea/            REA checkout (rea-agents 7.1.0)
 vendor/freefall/       Freefall checkout + .venv (freefall 0.3.0)
 vendor/node-v24.24.0-win-x64/
 .agents/skills/        installed REA skills (gitignored)
 mcp.json               REA MCP registration (stdio)
 .env.example           env template
+.bolbhai-users.json   local email/password hashes, OTP digests, hashed sessions (gitignored)
 .bolbhai-tokens.json   OAuth client IDs + tokens (created on use, gitignored)
 ```
 

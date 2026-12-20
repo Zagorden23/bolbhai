@@ -6,7 +6,7 @@ import argparse
 import subprocess
 import sys
 
-from . import acp, config, doctor, freefall, oauth, providers, rea, server
+from . import acp, auth, config, doctor, freefall, oauth, providers, rea, server
 
 
 def _cmd_doctor(args) -> int:
@@ -156,6 +156,49 @@ def _cmd_bench(args) -> int:
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+
+
+def _cmd_auth(args) -> int:
+    import getpass
+
+    action = args.auth_action or "status"
+    try:
+        if action == "status":
+            br = auth.brevo_status(probe_senders=True)
+            print("Active sign-in/up methods: email+password, email-otp (Brevo)")
+            print("Google / Microsoft OAuth: deferred")
+            print(f"Brevo API key: {'SET' if br['api_key_set'] else 'MISSING'}")
+            print(f"Brevo sender:  {br['sender_email'] or 'MISSING'}")
+            print(f"Status:        {br['note']}")
+            return 0 if br["configured"] else 1
+        if action == "signup":
+            email = args.email or input("Email: ").strip()
+            pw = getpass.getpass("Password (min 8 chars): ")
+            res = auth.signup_password(email, pw)
+            print(f"signed up: {res['user']['email']} (verified={res['user']['verified']})")
+            if res.get("message"):
+                print(res["message"])
+            return 0
+        if action == "signin":
+            email = args.email or input("Email: ").strip()
+            pw = getpass.getpass("Password: ")
+            res = auth.signin_password(email, pw)
+            print(f"signed in: {res['user']['email']} (verified={res['user']['verified']})")
+            return 0
+        if action == "otp-send":
+            res = auth.request_otp(args.email, args.purpose)
+            print(f"OTP sent to {res['email']} for {res['purpose']} (expires in {res['expires_in']}s)")
+            return 0
+        if action == "otp-verify":
+            code = args.code or input("6-digit code: ").strip()
+            pw = getpass.getpass("Optional password for new account (Enter to skip): ") if args.with_password else None
+            res = auth.verify_otp(args.email, code, args.purpose, password=(pw or None))
+            print(f"verified: {res['user']['email']} (verified={res['user']['verified']})")
+            return 0
+    except auth.AuthError as exc:
+        print(f"error ({exc.code}): {exc.message}", file=sys.stderr)
+        return 1
+    return 2
 
 
 def _cmd_connect(args) -> int:
@@ -496,6 +539,23 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("bench", help="measure real screen capture latency on this PC")
     s.add_argument("-n", type=int, default=5, help="number of frames (1-20)")
     s.set_defaults(fn=_cmd_bench)
+
+    s = sub.add_parser("auth", help="email + password and Brevo email OTP sign-in/up (active auth)")
+    ausub = s.add_subparsers(dest="auth_action")
+    ausub.add_parser("status", help="show active auth methods and Brevo readiness (no secrets)")
+    asu = ausub.add_parser("signup", help="create an email + password account (prompts for password)")
+    asu.add_argument("--email", default=None)
+    asi = ausub.add_parser("signin", help="sign in with email + password (prompts for password)")
+    asi.add_argument("--email", default=None)
+    aos = ausub.add_parser("otp-send", help="send a 6-digit OTP via Brevo")
+    aos.add_argument("--email", required=True)
+    aos.add_argument("--purpose", choices=["signup", "signin", "verify"], default="signin")
+    aov = ausub.add_parser("otp-verify", help="verify a 6-digit Brevo OTP")
+    aov.add_argument("--email", required=True)
+    aov.add_argument("--code", default=None)
+    aov.add_argument("--purpose", choices=["signup", "signin", "verify"], default="signin")
+    aov.add_argument("--with-password", action="store_true")
+    s.set_defaults(fn=_cmd_auth)
 
     s = sub.add_parser("connect", help="connect a Google or Microsoft account (OAuth + PKCE, loopback only)")
     s.add_argument("provider", choices=["google", "microsoft"])

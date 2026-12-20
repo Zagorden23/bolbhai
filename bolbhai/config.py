@@ -19,6 +19,7 @@ FREEFALL_PY = FREEFALL_DIR / ".venv" / "Scripts" / "python.exe"
 DASHBOARD = ROOT / "dashboard" / "index.html"
 TOKEN_FILE = ROOT / ".bolbhai-tokens.json"
 AGENT_STATE_FILE = ROOT / ".bolbhai-agents.json"
+USERS_FILE = ROOT / ".bolbhai-users.json"
 WORKSPACE_SKILLS = ROOT / ".agents" / "skills"
 RUNS_DIR = ROOT / "runs"
 FREEFALL_RUNS_DIR = RUNS_DIR / "freefall"
@@ -28,6 +29,9 @@ SPEECH_MODELS = ("parakeet:v3", "canary:180m-flash", "whisper:small", "whisper:t
 
 OPENCODE_BIN_ENV = "BOLBHAI_OPENCODE_BIN"
 ANTIGRAVITY_BIN_ENV = "BOLBHAI_ANTIGRAVITY_BIN"
+BREVO_API_KEY_ENV = "BREVO_API_KEY"
+BREVO_SENDER_EMAIL_ENV = "BREVO_SENDER_EMAIL"
+BREVO_SENDER_NAME_ENV = "BREVO_SENDER_NAME"
 
 HOST = "127.0.0.1"
 PORT = 8777

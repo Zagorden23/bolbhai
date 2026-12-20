@@ -11,6 +11,7 @@
 !.env.example
 .bolbhai-tokens.json
 .bolbhai-agents.json
+.bolbhai-users.json
 runs/
 vendor/
 rea/

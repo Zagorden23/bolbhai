@@ -11,7 +11,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import acp, config, doctor, freefall, oauth, providers, rea
+from . import acp, auth, config, doctor, freefall, oauth, providers, rea
 
 MAX_BODY = 64 * 1024
 MAX_LINES = 600
@@ -172,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     # ---- helpers
-    def _send(self, code: int, body: bytes, ctype: str) -> None:
+    def _send(self, code: int, body: bytes, ctype: str, extra_headers: list[tuple[str, str]] | None = None) -> None:
         try:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
@@ -181,13 +181,28 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
+            for hk, hv in extra_headers or ():
+                self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(body)
         except (ConnectionError, OSError):
             self.close_connection = True  # client went away mid-response
 
-    def _json(self, code: int, obj) -> None:
-        self._send(code, json.dumps(obj).encode("utf-8"), "application/json; charset=utf-8")
+    def _json(self, code: int, obj, extra_headers: list[tuple[str, str]] | None = None) -> None:
+        self._send(code, json.dumps(obj).encode("utf-8"), "application/json; charset=utf-8", extra_headers=extra_headers)
+
+    def _session_cookie(self) -> str | None:
+        raw = self.headers.get("Cookie") or ""
+        for part in raw.split(";"):
+            k, sep, v = part.strip().partition("=")
+            if sep and k == auth.SESSION_COOKIE:
+                return v.strip()
+        return None
+
+    def _set_session_header(self, token: str | None) -> list[tuple[str, str]]:
+        if token:
+            return [("Set-Cookie", f"{auth.SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={auth.SESSION_TTL}")]
+        return [("Set-Cookie", f"{auth.SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")]
 
     def _html(self, code: int, text: str) -> None:
         csp = "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -284,6 +299,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, freefall.replay_run(rname))
             elif path == "/api/oauth":
                 self._json(200, {"cards": oauth.cards()})
+            elif path == "/api/auth/status":
+                probe = query.get("refresh", ["0"])[0] == "1"
+                self._json(
+                    200,
+                    {
+                        "user": auth.get_session(self._session_cookie()),
+                        "brevo": auth.brevo_status(probe_senders=probe),
+                        "methods": ["email_password", "email_otp"],
+                        "oauth_enabled": False,
+                    },
+                )
             elif path.startswith("/api/oauth/flow/"):
                 self._json(200, oauth.flow_status(path.rsplit("/", 1)[-1]))
             elif path.startswith("/api/oauth/") and path.endswith("/status"):
@@ -306,6 +332,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": str(exc)})
         except ValueError as exc:
             self._json(400, {"error": str(exc)})
+        except auth.AuthError as exc:
+            self._json(exc.status, {"error": exc.message, "code": exc.code})
         except oauth.OAuthError as exc:
             self._json(400, {"error": exc.message, "code": exc.code})
         except Exception as exc:
@@ -318,7 +346,26 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         body = self._read_json()
         try:
-            if path.startswith("/api/oauth/") and path.endswith("/start"):
+            if path == "/api/auth/signup":
+                res = auth.signup_password(str(body.get("email") or ""), str(body.get("password") or ""))
+                tok = res.pop("session_token", None)
+                self._json(200, res, extra_headers=self._set_session_header(tok))
+            elif path == "/api/auth/signin":
+                res = auth.signin_password(str(body.get("email") or ""), str(body.get("password") or ""))
+                tok = res.pop("session_token", None)
+                self._json(200, res, extra_headers=self._set_session_header(tok))
+            elif path == "/api/auth/otp/request":
+                res = auth.request_otp(str(body.get("email") or ""), str(body.get("purpose") or "signin"))
+                self._json(200, res)
+            elif path == "/api/auth/otp/verify":
+                pw = str(body["password"]) if body.get("password") else None
+                res = auth.verify_otp(str(body.get("email") or ""), str(body.get("code") or ""), str(body.get("purpose") or "signin"), password=pw)
+                tok = res.pop("session_token", None)
+                self._json(200, res, extra_headers=self._set_session_header(tok))
+            elif path == "/api/auth/signout":
+                auth.signout(self._session_cookie())
+                self._json(200, {"ok": True}, extra_headers=self._set_session_header(None))
+            elif path.startswith("/api/oauth/") and path.endswith("/start"):
                 pid = path.split("/")[3]
                 caps = body.get("capabilities") or []
                 if not isinstance(caps, list):
@@ -416,6 +463,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(403, {"error": str(exc)})
         except (ValueError, RuntimeError) as exc:
             self._json(409, {"error": str(exc)})
+        except auth.AuthError as exc:
+            self._json(exc.status, {"error": exc.message, "code": exc.code})
         except oauth.OAuthError as exc:
             self._json(400, {"error": exc.message, "code": exc.code})
         except Exception as exc:
