@@ -1,0 +1,64 @@
+import { Children, isValidElement, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeHighlight from 'rehype-highlight';
+import { Check, Copy } from 'lucide-react';
+import { copyText } from '../lib/utils.js';
+
+function nodeText(node) {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join('');
+  if (isValidElement(node)) return nodeText(node.props?.children);
+  return '';
+}
+
+function PreBlock({ children }) {
+  const [copied, setCopied] = useState(false);
+  const child = Children.toArray(children)[0];
+  const codeEl = isValidElement(child) ? child : null;
+  const className = codeEl?.props?.className || '';
+  const language = /language-([\w+#-]+)/.exec(className)?.[1] || '';
+  const text = nodeText(children).replace(/\n$/, '');
+
+  const onCopy = async () => {
+    const ok = await copyText(text);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    }
+  };
+
+  return (
+    <div className="code-block">
+      <div className="code-block-head">
+        <span className="code-lang">{language || 'code'}</span>
+        <button type="button" className="code-copy" onClick={onCopy} aria-label="Copy code">
+          {copied ? <Check size={13} /> : <Copy size={13} />}
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre>{children}</pre>
+    </div>
+  );
+}
+
+const components = {
+  pre: PreBlock,
+  a: ({ node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+  table: ({ node, ...props }) => (
+    <div className="table-wrap">
+      <table {...props} />
+    </div>
+  ),
+};
+
+export default function Markdown({ children, className = '' }) {
+  return (
+    <div className={`markdown ${className}`}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeHighlight, { ignoreMissing: true, detect: false }]]} components={components}>
+        {String(children || '')}
+      </ReactMarkdown>
+    </div>
+  );
+}

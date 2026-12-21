@@ -1,0 +1,232 @@
+import { Schedule, ScheduleRun } from '../models/Schedule.js';
+import { Conversation } from '../models/Conversation.js';
+import { Message } from '../models/Message.js';
+import { User } from '../models/User.js';
+import { runAgent, extractFinalText } from './agent.js';
+import { computeNextRun } from '../utils/scheduleUtils.js';
+import { log } from '../utils/logger.js';
+import { truncate } from '../utils/validate.js';
+import { mailConfigured, sendScheduleEmail, logMailFailure } from './mailer.js';
+
+const STALE_LOCK_MS = 12 * 60 * 1000;
+const runningIds = new Set();
+let timer = null;
+let ticking = false;
+
+function claimFilter(id, now) {
+  return {
+    _id: id,
+    enabled: true,
+    nextRunAt: { $lte: now },
+    $or: [{ lockedAt: null }, { lockedAt: { $lt: new Date(now.getTime() - STALE_LOCK_MS) } }],
+  };
+}
+
+async function executeClaimed(schedule, run, trigger) {
+  const startedAt = new Date();
+  let user = null;
+  try {
+    await ScheduleRun.updateOne({ _id: run._id }, { $set: { status: 'running', startedAt } });
+    await Schedule.updateOne({ _id: schedule._id }, { $set: { lastStatus: 'running', lastRunAt: startedAt } });
+
+    user = await User.findById(schedule.userId);
+    if (!user) throw new Error('The schedule owner no longer exists.');
+
+    const mode = schedule.mode || 'agent';
+    const model = schedule.model || user.prefs?.defaultModel || '';
+    const title = `Autopilot · ${schedule.title}`.slice(0, 110);
+
+    const conversation = await Conversation.create({
+      userId: user._id,
+      title,
+      mode,
+      model,
+      messageCount: 1,
+      lastMessageAt: new Date(),
+    });
+    await Message.create({
+      conversationId: conversation._id,
+      userId: user._id,
+      role: 'user',
+      content: schedule.prompt,
+      mode,
+      model,
+      status: 'done',
+    });
+
+    const emit = () => {};
+    const result = await runAgent({
+      user,
+      conversationId: conversation._id,
+      mode,
+      model,
+      history: [],
+      userText: schedule.prompt,
+      assets: [],
+      timezone: schedule.timezone || 'UTC',
+      emit,
+    });
+
+    const finalText = extractFinalText(result.blocks);
+    const messageStatus = result.status === 'error' ? 'error' : result.status === 'stopped' ? 'stopped' : 'done';
+    const assistant = await Message.create({
+      conversationId: conversation._id,
+      userId: user._id,
+      role: 'assistant',
+      content: finalText || (result.error ? `Automation failed: ${result.error}` : ''),
+      blocks: result.blocks || [],
+      mode,
+      model: result.model || model,
+      usage: result.usage || {},
+      durationMs: result.durationMs || 0,
+      status: messageStatus,
+      error: result.error || '',
+      runId: `autopilot_${run._id}`,
+    });
+
+    await Conversation.updateOne(
+      { _id: conversation._id },
+      { $set: { messageCount: 2, lastMessageAt: new Date(), model: result.model || model } },
+    );
+
+    const failed = result.status === 'error';
+    await ScheduleRun.updateOne(
+      { _id: run._id },
+      {
+        $set: {
+          status: failed ? 'failed' : 'done',
+          conversationId: conversation._id,
+          messageId: assistant._id,
+          summary: truncate(finalText || result.error || 'Completed', 900),
+          error: result.error || '',
+          usage: result.usage || {},
+          finishedAt: new Date(),
+        },
+      },
+    );
+    await Schedule.updateOne(
+      { _id: schedule._id },
+      { $set: { lastStatus: failed ? 'failed' : 'done', lockedAt: null }, $inc: { runCount: 1 } },
+    );
+
+    if (schedule.notifyEmail && mailConfigured()) {
+      try {
+        await sendScheduleEmail({
+          to: user.email,
+          name: user.name,
+          scheduleTitle: schedule.title,
+          summary: truncate(finalText || result.error || 'Completed with no text output.', 1800),
+          conversationId: String(conversation._id),
+        });
+      } catch (mailErr) {
+        logMailFailure('autopilot notification', mailErr);
+      }
+    }
+  } catch (err) {
+    const message = err?.message || 'The automation failed.';
+    log.error(`Autopilot run failed for schedule ${schedule._id}: ${message}`);
+    await ScheduleRun.updateOne(
+      { _id: run._id },
+      { $set: { status: 'failed', error: message, finishedAt: new Date() } },
+    ).catch(() => {});
+    await Schedule.updateOne(
+      { _id: schedule._id },
+      { $set: { lastStatus: 'failed', lockedAt: null, lastRunAt: startedAt } },
+    ).catch(() => {});
+  } finally {
+    runningIds.delete(String(schedule._id));
+  }
+}
+
+export async function triggerManualRun(schedule) {
+  if (runningIds.has(String(schedule._id))) {
+    const err = new Error('This automation is already running.');
+    err.status = 409;
+    throw err;
+  }
+  const now = new Date();
+  const claimed = await Schedule.findOneAndUpdate(
+    { _id: schedule._id, $or: [{ lockedAt: null }, { lockedAt: { $lt: new Date(now.getTime() - STALE_LOCK_MS) } }] },
+    { $set: { lockedAt: now, lastStatus: 'queued' } },
+    { new: true },
+  );
+  if (!claimed) {
+    const err = new Error('This automation is already running.');
+    err.status = 409;
+    throw err;
+  }
+  runningIds.add(String(claimed._id));
+  const run = await ScheduleRun.create({
+    scheduleId: claimed._id,
+    userId: claimed.userId,
+    trigger: 'manual',
+    status: 'queued',
+  });
+  setImmediate(() => {
+    executeClaimed(claimed, run, 'manual').catch((e) => log.error('Manual autopilot run error', e?.message));
+  });
+  return run;
+}
+
+export async function tickScheduler() {
+  if (ticking) return;
+  ticking = true;
+  try {
+    const now = new Date();
+    const due = await Schedule.find({
+      enabled: true,
+      nextRunAt: { $lte: now },
+      $or: [{ lockedAt: null }, { lockedAt: { $lt: new Date(now.getTime() - STALE_LOCK_MS) } }],
+    })
+      .sort({ nextRunAt: 1 })
+      .limit(3);
+
+    for (const schedule of due) {
+      if (runningIds.has(String(schedule._id))) continue;
+      const claimTime = new Date();
+      const isOnce = schedule.type === 'once';
+      const next = isOnce ? null : computeNextRun(schedule, claimTime);
+      const claimed = await Schedule.findOneAndUpdate(
+        claimFilter(schedule._id, claimTime),
+        {
+          $set: {
+            lockedAt: claimTime,
+            lastStatus: 'queued',
+            ...(isOnce ? { enabled: false, nextRunAt: null } : { nextRunAt: next }),
+          },
+        },
+        { new: true },
+      );
+      if (!claimed) continue;
+      runningIds.add(String(claimed._id));
+      const run = await ScheduleRun.create({
+        scheduleId: claimed._id,
+        userId: claimed.userId,
+        trigger: 'scheduled',
+        status: 'queued',
+      });
+      // Run in background so other schedules and requests are not blocked.
+      executeClaimed(claimed, run, 'scheduled').catch((e) => log.error('Scheduled autopilot run error', e?.message));
+    }
+  } catch (err) {
+    log.error('Scheduler tick failed', err?.message);
+  } finally {
+    ticking = false;
+  }
+}
+
+export function startScheduler() {
+  if (timer) return;
+  timer = setInterval(() => {
+    tickScheduler().catch(() => {});
+  }, 25_000);
+  setTimeout(() => {
+    tickScheduler().catch(() => {});
+  }, 2500);
+  log.info('Autopilot scheduler started (25s tick)');
+}
+
+export function stopScheduler() {
+  if (timer) clearInterval(timer);
+  timer = null;
+}

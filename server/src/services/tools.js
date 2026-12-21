@@ -1,0 +1,1379 @@
+import dns from 'node:dns/promises';
+import net from 'node:net';
+import * as cheerio from 'cheerio';
+import { XMLParser } from 'fast-xml-parser';
+import { getQuickJS } from 'quickjs-emscripten';
+import { DateTime } from 'luxon';
+import { Artifact } from '../models/Artifact.js';
+import { Memory } from '../models/Memory.js';
+import { Schedule } from '../models/Schedule.js';
+import { Routine } from '../models/Routine.js';
+import { sendMail } from './mailer.js';
+import { computeNextRun, normalizeTimezone, parseTime, describeSchedule } from '../utils/scheduleUtils.js';
+import { truncate, clampInt, cleanString, escapeRegex } from '../utils/validate.js';
+
+const MAX_TOOL_RESULT = 14000;
+
+/* ------------------------------------------------------------------ */
+/* Tool schemas                                                        */
+/* ------------------------------------------------------------------ */
+
+const webSearchSchema = {
+  type: 'object',
+  properties: {
+    query: { type: 'string', description: 'A focused web search query.' },
+    max_results: { type: 'integer', description: 'How many results to return (1-8). Default 5.' },
+  },
+  required: ['query'],
+};
+
+const readUrlSchema = {
+  type: 'object',
+  properties: {
+    url: { type: 'string', description: 'Full http(s) URL to read.' },
+    max_chars: { type: 'integer', description: 'Maximum characters of page text to return (1000-12000).' },
+  },
+  required: ['url'],
+};
+
+const artifactSchema = {
+  type: 'object',
+  properties: {
+    title: { type: 'string', description: 'Short, human-friendly title.' },
+    kind: {
+      type: 'string',
+      enum: ['html', 'markdown', 'code', 'svg', 'json', 'csv', 'text'],
+      description: 'Artifact format. Use html for complete interactive pages/dashboards.',
+    },
+    content: { type: 'string', description: 'Full artifact content.' },
+    description: { type: 'string', description: 'One-line summary shown on artifact cards.' },
+    language: { type: 'string', description: 'For code artifacts: javascript, python, jsx, etc.' },
+  },
+  required: ['title', 'kind', 'content'],
+};
+
+export const TOOL_SPECS = {
+  web_search: {
+    description:
+      'Search the live web. Returns ranked results with titles, URLs and snippets. Use for current events, facts you are unsure about, prices, people, companies, products, and research. Follow up with read_url on the best sources.',
+    parameters: webSearchSchema,
+  },
+  read_url: {
+    description:
+      'Open a public webpage and extract its readable text and title. Use after web_search to verify facts, read articles, documentation or reports, and gather details for citations.',
+    parameters: readUrlSchema,
+  },
+  run_javascript: {
+    description:
+      'Run JavaScript in a secure isolated sandbox (no network, no filesystem, 4s limit). Use for calculations, data analysis, statistics, transformations, regex, date math, or validating logic. Use console.log to print values; the final expression value is also returned.',
+    parameters: {
+      type: 'object',
+      properties: {
+        code: {
+          type: 'string',
+          description: 'JavaScript source. Example: const xs=[1,2,3]; console.log(xs.reduce((a,b)=>a+b,0));',
+        },
+        description: { type: 'string', description: 'Short label for what this code does.' },
+      },
+      required: ['code'],
+    },
+  },
+  create_artifact: {
+    description:
+      'Create a persistent artifact in the user\'s Library. Use for dashboards, complete HTML pages/apps, reports, documents, diagrams, charts, code files, CSV datasets, or any deliverable the user will want to open, preview or download again. HTML must be a complete self-contained file (inline CSS/JS, responsive, polished) with no build step.',
+    parameters: artifactSchema,
+  },
+  list_artifacts: {
+    description: 'List the user\'s existing Library artifacts (metadata only).',
+    parameters: {
+      type: 'object',
+      properties: { limit: { type: 'integer', description: 'Max items (1-30). Default 15.' } },
+    },
+  },
+  read_artifact: {
+    description: 'Read the full content of an existing Library artifact by id or title.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Artifact id.' },
+        title: { type: 'string', description: 'Artifact title (partial match) when id is unknown.' },
+      },
+    },
+  },
+  update_artifact: {
+    description: 'Update an existing Library artifact\'s content, title or description. Use when revising a deliverable.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Artifact id.' },
+        content: { type: 'string', description: 'New full content.' },
+        title: { type: 'string', description: 'New title.' },
+        description: { type: 'string', description: 'New one-line description.' },
+      },
+      required: ['id'],
+    },
+  },
+  delete_artifact: {
+    description: 'Delete a Library artifact by id. Only use when the user explicitly asks to delete it.',
+    parameters: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Artifact id.' } },
+      required: ['id'],
+    },
+  },
+  save_memory: {
+    description:
+      'Save a durable fact or preference about the user for future conversations. Use when the user shares lasting context (their role, stack, preferences, ongoing projects, goals). Never save secrets, passwords, API keys or sensitive financial data.',
+    parameters: {
+      type: 'object',
+      properties: {
+        content: { type: 'string', description: 'A concise, standalone fact or instruction (max 400 chars).' },
+        category: { type: 'string', enum: ['fact', 'preference', 'context', 'instruction'] },
+      },
+      required: ['content'],
+    },
+  },
+  search_memories: {
+    description: 'Search the user\'s saved memories for relevant context.',
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string', description: 'Keywords to search for.' } },
+      required: ['query'],
+    },
+  },
+  delete_memory: {
+    description: 'Delete a saved memory by id when the user asks to forget something.',
+    parameters: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: ['id'],
+    },
+  },
+  create_schedule: {
+    description:
+      'Create an autopilot schedule that runs a prompt automatically on a recurring basis or once in the future. The result appears in the user\'s Autopilot page. Always tell the user the exact schedule, next run time and timezone.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Short name for the automation.' },
+        prompt: { type: 'string', description: 'Complete self-contained task prompt to run each time.' },
+        schedule_type: { type: 'string', enum: ['once', 'daily', 'weekdays', 'weekly', 'hourly'] },
+        run_at: { type: 'string', description: 'For once: ISO 8601 date-time with timezone offset, e.g. 2026-12-22T09:00:00+05:30.' },
+        time: { type: 'string', description: 'For daily/weekdays/weekly: local 24h time HH:mm, e.g. 08:30.' },
+        weekday: { type: 'integer', description: 'For weekly: 0=Sunday … 6=Saturday.' },
+        timezone: { type: 'string', description: 'IANA timezone, e.g. Asia/Kolkata. Defaults to the user\'s timezone.' },
+        mode: { type: 'string', enum: ['agent', 'research', 'create', 'chat'], description: 'Run mode. Default agent.' },
+        notify_email: { type: 'boolean', description: 'Email the user a summary when the run finishes.' },
+      },
+      required: ['title', 'prompt', 'schedule_type'],
+    },
+  },
+  list_schedules: {
+    description: 'List the user\'s autopilot schedules with next run times and status.',
+    parameters: { type: 'object', properties: {} },
+  },
+  delete_schedule: {
+    description: 'Delete an autopilot schedule by id.',
+    parameters: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: ['id'],
+    },
+  },
+  send_email: {
+    description:
+      'Send a polished email to the user\'s own registered email address (only their own inbox). Use when the user asks to email themselves a report, summary, reminder or result.',
+    parameters: {
+      type: 'object',
+      properties: {
+        subject: { type: 'string', description: 'Email subject line.' },
+        body: { type: 'string', description: 'Email body in Markdown or plain text.' },
+      },
+      required: ['subject', 'body'],
+    },
+  },
+  annotate_screen: {
+    description:
+      'Project real-time interactive Skydive visual annotations directly onto the user\'s live screen stream or sandbox stage. Coordinates use a 0-1000 normalized grid (x=0 left, x=1000 right, y=0 top, y=1000 bottom). Use in Guide (Show) or Act (Do) mode to highlight UI controls, point with arrows, place numbered walkthrough steps, or explain screen regions without touching controls.',
+    parameters: {
+      type: 'object',
+      properties: {
+        clear_previous: { type: 'boolean', description: 'Clear older overlays first (default true).' },
+        annotations: {
+          type: 'array',
+          description: 'List of 1-8 visual annotations to draw over the live stage.',
+          items: {
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: ['box', 'highlight', 'circle', 'arrow', 'step', 'callout', 'pointer'] },
+              x: { type: 'number', description: 'Normalized X coordinate (0-1000).' },
+              y: { type: 'number', description: 'Normalized Y coordinate (0-1000).' },
+              width: { type: 'number', description: 'Normalized width (0-1000) for box/highlight/circle.' },
+              height: { type: 'number', description: 'Normalized height (0-1000) for box/highlight/circle.' },
+              to_x: { type: 'number', description: 'Normalized target X (0-1000) for arrow.' },
+              to_y: { type: 'number', description: 'Normalized target Y (0-1000) for arrow.' },
+              label: { type: 'string', description: 'Short concise label or guidance callout text.' },
+              step_number: { type: 'integer', description: 'Optional step number (1..9) for step badges.' },
+              color: { type: 'string', description: 'Optional accent color: amber, cyan, mint, violet, rose.' },
+            },
+            required: ['kind', 'x', 'y'],
+          },
+        },
+      },
+      required: ['annotations'],
+    },
+  },
+  clear_annotations: {
+    description: 'Clear all currently visible Skydive screen annotations.',
+    parameters: { type: 'object', properties: {} },
+  },
+  skydive_cursor_action: {
+    description:
+      'Move BolBhai\'s dedicated AI Companion Cursor and execute an interactive UI action on the active Skydive stage (click, type, scroll, hover, focus, select, press). Use in Act (Do) mode. Set risk_level="sensitive" for destructive, submission, purchase, or external-send actions so the Human-in-the-Loop Safety Gate pauses for user approval.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['click', 'type', 'scroll', 'hover', 'focus', 'select', 'press'] },
+        x: { type: 'number', description: 'Normalized target X coordinate (0-1000).' },
+        y: { type: 'number', description: 'Normalized target Y coordinate (0-1000).' },
+        selector: { type: 'string', description: 'Optional CSS selector or element label inside the interactive stage.' },
+        text: { type: 'string', description: 'Text to type or key/option value for type/select/press.' },
+        target_label: { type: 'string', description: 'Short human-readable description of what the cursor is acting on.' },
+        risk_level: { type: 'string', enum: ['safe', 'sensitive'], description: 'Use sensitive for irreversible, external, or form-submit actions.' },
+      },
+      required: ['action', 'x', 'y', 'target_label'],
+    },
+  },
+  web_inspect_dom: {
+    description:
+      'Inspect a live public webpage\'s interactive DOM structure: title, headings, buttons, links, form inputs, and navigation controls. Useful for diagnosing UI flows or guiding users through web apps.',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Public http(s) URL to inspect.' },
+      },
+      required: ['url'],
+    },
+  },
+  save_routine: {
+    description: 'Save a reusable one-click Skydive Routine so the user can replay a multi-step workflow anytime with /run <slug>.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Short memorable name for the routine.' },
+        prompt: { type: 'string', description: 'Complete instructions executed when this routine runs.' },
+        description: { type: 'string', description: 'One-line summary of what the routine does.' },
+        mode: { type: 'string', enum: ['agent', 'research', 'create', 'guide', 'act', 'chat'] },
+      },
+      required: ['name', 'prompt'],
+    },
+  },
+  list_routines: {
+    description: 'List the user\'s saved one-click Skydive routines.',
+    parameters: { type: 'object', properties: {} },
+  },
+  delete_routine: {
+    description: 'Delete a saved Skydive routine by id or slug.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Routine id or slug.' },
+      },
+      required: ['id'],
+    },
+  },
+};
+
+const MODE_TOOLS = {
+  chat: ['web_search', 'read_url', 'run_javascript', 'save_memory', 'search_memories'],
+  agent: Object.keys(TOOL_SPECS),
+  guide: [
+    'annotate_screen',
+    'clear_annotations',
+    'web_inspect_dom',
+    'web_search',
+    'read_url',
+    'run_javascript',
+    'save_memory',
+    'search_memories',
+    'list_routines',
+  ],
+  act: Object.keys(TOOL_SPECS),
+  research: [
+    'web_search',
+    'read_url',
+    'web_inspect_dom',
+    'run_javascript',
+    'create_artifact',
+    'list_artifacts',
+    'read_artifact',
+    'update_artifact',
+    'save_memory',
+    'search_memories',
+  ],
+  create: [
+    'web_search',
+    'read_url',
+    'web_inspect_dom',
+    'run_javascript',
+    'create_artifact',
+    'list_artifacts',
+    'read_artifact',
+    'update_artifact',
+    'delete_artifact',
+    'annotate_screen',
+    'save_memory',
+    'search_memories',
+    'save_routine',
+  ],
+};
+
+export function toolsForMode(mode) {
+  const names = MODE_TOOLS[mode] || MODE_TOOLS.agent;
+  return names.map((name) => ({
+    type: 'function',
+    function: { name, description: TOOL_SPECS[name].description, parameters: TOOL_SPECS[name].parameters },
+  }));
+}
+
+export function isToolAllowed(mode, name) {
+  return (MODE_TOOLS[mode] || MODE_TOOLS.agent).includes(name);
+}
+
+/* ------------------------------------------------------------------ */
+/* SSRF-safe, size-limited fetcher                                     */
+/* ------------------------------------------------------------------ */
+
+function isPrivateIPv4(ip) {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
+  if ((a === 198 && b === 51) || (a === 203 && b === 0)) return true;
+  return false;
+}
+
+function isPrivateIp(ip) {
+  const addr = String(ip || '').toLowerCase().split('%')[0];
+  if (net.isIPv4(addr)) return isPrivateIPv4(addr);
+  if (net.isIPv6(addr)) {
+    if (addr === '::' || addr === '::1') return true;
+    if (addr.startsWith('fc') || addr.startsWith('fd') || addr.startsWith('fe8') || addr.startsWith('fe9') || addr.startsWith('fea') || addr.startsWith('feb')) return true;
+    if (addr.startsWith('ff')) return true;
+    const mapped = addr.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mapped) return isPrivateIPv4(mapped[1]);
+    return false;
+  }
+  return true;
+}
+
+async function assertPublicUrl(urlObj) {
+  if (!['http:', 'https:'].includes(urlObj.protocol)) throw new Error('Only http and https URLs are supported.');
+  if (urlObj.username || urlObj.password) throw new Error('URLs with embedded credentials are not allowed.');
+  const host = urlObj.hostname.toLowerCase().replace(/\.$/, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new Error('Local and private network addresses are blocked.');
+  }
+  let records;
+  try {
+    records = await dns.lookup(host, { all: true, verbatim: true });
+  } catch {
+    throw new Error(`Could not resolve host: ${host}`);
+  }
+  if (!records.length) throw new Error(`Could not resolve host: ${host}`);
+  for (const rec of records) {
+    if (isPrivateIp(rec.address)) throw new Error('Local and private network addresses are blocked.');
+  }
+}
+
+function combineSignal(signal, timeoutMs) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!signal) return timeout;
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([signal, timeout]);
+  return timeout;
+}
+
+async function readLimited(res, maxBytes) {
+  const len = Number(res.headers.get('content-length') || 0);
+  if (len && len > maxBytes) {
+    throw new Error(`Page is too large (${Math.round(len / 1024)} KB).`);
+  }
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error('Page is too large to read.');
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 BolBhai/1.0';
+
+async function safeFetch(url, { signal, timeoutMs = 16000, headers = {}, maxRedirects = 3 } = {}) {
+  let current;
+  try {
+    current = new URL(url);
+  } catch {
+    throw new Error('That does not look like a valid URL.');
+  }
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    await assertPublicUrl(current);
+    let res;
+    try {
+      res = await fetch(current, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: combineSignal(signal, timeoutMs),
+        headers: {
+          'User-Agent': BROWSER_UA,
+          Accept: 'text/html,application/xhtml+xml,application/json,text/plain,application/xml;q=0.9,*/*;q=0.5',
+          'Accept-Language': 'en-US,en;q=0.9',
+          ...headers,
+        },
+      });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') throw new Error('The website took too long to respond.');
+      throw new Error('Could not reach that website.');
+    }
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const loc = res.headers.get('location');
+      if (!loc) return { res, finalUrl: current };
+      if (hop === maxRedirects) throw new Error('Too many redirects.');
+      current = new URL(loc, current);
+      continue;
+    }
+    return { res, finalUrl: current };
+  }
+  throw new Error('Too many redirects.');
+}
+
+/* ------------------------------------------------------------------ */
+/* Search                                                              */
+/* ------------------------------------------------------------------ */
+
+const xmlParser = new XMLParser({ ignoreAttributes: false, processEntities: true, trimValues: true });
+
+function decodeEntities(str) {
+  const s = String(str || '');
+  if (!s) return '';
+  try {
+    return cheerio.load(`<div>${s}</div>`)('div').text().replace(/\s+/g, ' ').trim();
+  } catch {
+    return s.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  }
+}
+
+function cleanUrl(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    for (const key of [...u.searchParams.keys()]) {
+      if (/^(utm_|fbclid|gclid|mc_|ref_|ref$)/i.test(key)) u.searchParams.delete(key);
+    }
+    return u.toString();
+  } catch {
+    return String(raw || '').trim();
+  }
+}
+
+function domainOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+function asArray(v) {
+  if (!v) return [];
+  return Array.isArray(v) ? v : [v];
+}
+
+async function searchBing(query, limit, signal) {
+  const url = `https://www.bing.com/search?format=rss&count=${Math.min(10, limit + 2)}&q=${encodeURIComponent(query)}`;
+  const { res } = await safeFetch(url, { signal, timeoutMs: 12000 });
+  if (!res.ok) throw new Error(`Bing returned ${res.status}`);
+  const xml = await readLimited(res, 1_200_000);
+  const parsed = xmlParser.parse(xml);
+  const items = asArray(parsed?.rss?.channel?.item);
+  return items.slice(0, limit).map((it) => ({
+    title: decodeEntities(it.title),
+    url: cleanUrl(it.link),
+    snippet: decodeEntities(it.description),
+    source: domainOf(it.link),
+    published: it.pubDate ? String(it.pubDate) : undefined,
+  }));
+}
+
+async function searchGoogleNews(query, limit, signal) {
+  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`;
+  const { res } = await safeFetch(url, { signal, timeoutMs: 12000 });
+  if (!res.ok) throw new Error(`Google News returned ${res.status}`);
+  const xml = await readLimited(res, 1_500_000);
+  const parsed = xmlParser.parse(xml);
+  const items = asArray(parsed?.rss?.channel?.item);
+  return items.slice(0, limit).map((it) => {
+    const title = decodeEntities(it.title);
+    return {
+      title,
+      url: cleanUrl(it.link),
+      snippet: decodeEntities(it.description).slice(0, 300),
+      source: it.source ? decodeEntities(typeof it.source === 'string' ? it.source : it.source['#text'] || '') || domainOf(it.link) : domainOf(it.link),
+      published: it.pubDate ? String(it.pubDate) : undefined,
+    };
+  });
+}
+
+async function searchWikipedia(query, limit, signal) {
+  const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=${limit}`;
+  const { res } = await safeFetch(url, { signal, timeoutMs: 10000, headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`Wikipedia returned ${res.status}`);
+  const j = await res.json();
+  return asArray(j?.query?.search).map((it) => ({
+    title: it.title,
+    url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(it.title).replace(/ /g, '_'))}`,
+    snippet: decodeEntities(it.snippet),
+    source: 'en.wikipedia.org',
+  }));
+}
+
+async function implWebSearch(args, ctx) {
+  const query = cleanString(args.query, 300);
+  if (!query) throw new Error('A search query is required.');
+  const limit = clampInt(args.max_results, 1, 8, 5);
+  const results = [];
+  const errors = [];
+
+  try {
+    results.push(...(await searchBing(query, limit, ctx.signal)));
+  } catch (e) {
+    if (ctx.signal?.aborted) throw e;
+    errors.push(`web index: ${e.message}`);
+  }
+
+  if (results.length < limit) {
+    try {
+      const wiki = await searchWikipedia(query, Math.min(2, limit - results.length), ctx.signal);
+      for (const w of wiki) {
+        if (!results.some((r) => r.url === w.url)) results.push(w);
+      }
+    } catch {
+      /* optional enrichment */
+    }
+  }
+
+  const newsy = /news|latest|today|this week|breaking|2025|2026|update|launch|released|market|stock|price|score|election|weather/i.test(query);
+  if (newsy || results.length < 3) {
+    try {
+      const news = await searchGoogleNews(query, newsy ? 4 : 2, ctx.signal);
+      for (const n of news) {
+        if (!results.some((r) => r.url === n.url)) results.push(n);
+      }
+    } catch (e) {
+      if (ctx.signal?.aborted) throw e;
+      errors.push(`news index: ${e.message}`);
+    }
+  }
+
+  const final = results.slice(0, limit + (newsy ? 2 : 0));
+  if (!final.length) {
+    throw new Error(`Web search returned no results${errors.length ? ` (${errors.join('; ')})` : ''}.`);
+  }
+  return {
+    content: {
+      query,
+      results: final,
+      ...(errors.length ? { warnings: errors } : {}),
+    },
+    display: {
+      query,
+      count: final.length,
+      sources: final.slice(0, 6).map((r) => ({ title: r.title, url: r.url, source: r.source })),
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* URL reader                                                          */
+/* ------------------------------------------------------------------ */
+
+function extractReadable(html) {
+  const $ = cheerio.load(html);
+  $('script, style, noscript, svg, iframe, canvas, template, form, button, input, select, textarea, nav, footer, aside, [aria-hidden="true"]').remove();
+  const title =
+    cleanString($('meta[property="og:title"]').attr('content') || '', 200) ||
+    cleanString($('title').first().text(), 200) ||
+    cleanString($('h1').first().text(), 200);
+  const description =
+    cleanString($('meta[name="description"]').attr('content') || $('meta[property="og:description"]').attr('content') || '', 400);
+  const siteName = cleanString($('meta[property="og:site_name"]').attr('content') || '', 100);
+
+  let root = $('article').first();
+  if (!root.length || root.text().trim().length < 200) {
+    const main = $('main').first();
+    root = main.length && main.text().trim().length > 200 ? main : $('body');
+  }
+  root.find('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,tr,section,div,br').each((_, el) => {
+    $(el).append('\n');
+  });
+  const raw = root.text().replace(/\r/g, '');
+  const lines = raw
+    .split('\n')
+    .map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim())
+    .filter(Boolean);
+  // Deduplicate consecutive identical lines.
+  const deduped = [];
+  for (const l of lines) {
+    if (deduped[deduped.length - 1] !== l) deduped.push(l);
+  }
+  return { title, description, siteName, text: deduped.join('\n') };
+}
+
+async function implReadUrl(args, ctx) {
+  const raw = cleanString(args.url, 2000);
+  if (!raw) throw new Error('A URL is required.');
+  let normalized = raw;
+  if (!/^https?:\/\//i.test(normalized)) normalized = `https://${normalized}`;
+  const maxChars = clampInt(args.max_chars, 1000, 12000, 7000);
+
+  const { res, finalUrl } = await safeFetch(normalized, { signal: ctx.signal, timeoutMs: 18000 });
+  if (!res.ok) {
+    throw new Error(`The page returned HTTP ${res.status}${res.status === 403 || res.status === 429 ? ' (it may block automated readers)' : ''}.`);
+  }
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (/application\/pdf|application\/octet-stream|image\/|video\/|audio\/|application\/zip/.test(contentType)) {
+    throw new Error('That URL is not a readable text or HTML page.');
+  }
+  const body = await readLimited(res, 2_000_000);
+  let title = '';
+  let text = '';
+  let description = '';
+  if (contentType.includes('html') || /^\s*<(!doctype|html)/i.test(body)) {
+    const ex = extractReadable(body);
+    title = ex.title;
+    description = ex.description;
+    text = ex.text;
+  } else if (contentType.includes('json')) {
+    title = finalUrl.pathname.split('/').filter(Boolean).pop() || 'JSON';
+    text = body;
+  } else {
+    title = finalUrl.hostname;
+    text = body;
+  }
+  text = text.replace(/\n{3,}/g, '\n\n').trim();
+  if (!text) throw new Error('No readable text was found on that page.');
+  const truncated = text.length > maxChars;
+  return {
+    content: {
+      url: finalUrl.toString(),
+      title,
+      description,
+      text: truncated ? `${text.slice(0, maxChars)}\n\n[Content truncated]` : text,
+      chars: text.length,
+      truncated,
+    },
+    display: {
+      url: finalUrl.toString(),
+      title: title || domainOf(finalUrl.toString()),
+      source: domainOf(finalUrl.toString()),
+      chars: Math.min(text.length, maxChars),
+      truncated,
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Isolated JavaScript sandbox                                         */
+/* ------------------------------------------------------------------ */
+
+let quickJsPromise = null;
+function getRuntime() {
+  if (!quickJsPromise) quickJsPromise = getQuickJS();
+  return quickJsPromise;
+}
+
+function safeDump(ctx, handle) {
+  try {
+    const v = ctx.dump(handle);
+    if (v === undefined) return 'undefined';
+    if (typeof v === 'string') return v;
+    if (typeof v === 'number' || typeof v === 'boolean' || v === null) return String(v);
+    try {
+      return JSON.stringify(v, (k, val) => (typeof val === 'bigint' ? `${val}n` : val), 2);
+    } catch {
+      return String(v);
+    }
+  } catch {
+    return '[unserializable value]';
+  }
+}
+
+async function runSandboxedJs(code, signal) {
+  const QuickJS = await getRuntime();
+  const runtime = QuickJS.newRuntime();
+  runtime.setMemoryLimit(64 * 1024 * 1024);
+  runtime.setMaxStackSize(512 * 1024);
+  const deadline = Date.now() + 4000;
+  runtime.setInterruptHandler(() => {
+    if (Date.now() > deadline) return true;
+    return Boolean(signal?.aborted);
+  });
+  const ctx = runtime.newContext();
+  const logs = [];
+  let logChars = 0;
+  const pushLog = (level, args) => {
+    if (logs.length >= 60 || logChars > 6000) return;
+    const line = `[${level}] ${args.map((h) => safeDump(ctx, h)).join(' ')}`.slice(0, 1200);
+    logs.push(line);
+    logChars += line.length;
+  };
+
+  try {
+    const consoleH = ctx.newObject();
+    for (const level of ['log', 'info', 'warn', 'error']) {
+      const fn = ctx.newFunction(level, (...handles) => {
+        pushLog(level, handles);
+        for (const h of handles) h.dispose?.();
+      });
+      ctx.setProp(consoleH, level, fn);
+      fn.dispose();
+    }
+    ctx.setProp(ctx.global, 'console', consoleH);
+    consoleH.dispose();
+    const printFn = ctx.newFunction('print', (...handles) => {
+      pushLog('log', handles);
+      for (const h of handles) h.dispose?.();
+    });
+    ctx.setProp(ctx.global, 'print', printFn);
+    printFn.dispose();
+
+    const result = ctx.evalCode(String(code));
+    if (result.error) {
+      const err = ctx.dump(result.error);
+      result.error.dispose();
+      const msg = String(err?.message || 'JavaScript error');
+      if (/interrupted/i.test(msg)) {
+        if (signal?.aborted) {
+          const e = new Error('Stopped by user.');
+          e.name = 'AbortError';
+          throw e;
+        }
+        throw new Error('Execution timed out after 4 seconds. Check for infinite loops.');
+      }
+      const name = err?.name ? `${err.name}: ` : '';
+      const where = err?.stack ? `\n${String(err.stack).split('\n').slice(0, 4).join('\n')}` : '';
+      return { error: `${name}${msg}${where}`, logs };
+    }
+    const dumped = safeDump(ctx, result.value);
+    result.value.dispose();
+    return { result: dumped, logs };
+  } finally {
+    try {
+      ctx.dispose();
+    } catch {
+      /* ignore */
+    }
+    try {
+      runtime.dispose();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+async function implRunJavascript(args, ctx) {
+  const code = String(args.code || '');
+  if (!code.trim()) throw new Error('No code provided.');
+  if (code.length > 60_000) throw new Error('Code is too long (max 60,000 characters).');
+  const out = await runSandboxedJs(code, ctx.signal);
+  if (out.error) {
+    return {
+      content: { error: out.error, logs: out.logs },
+      display: { language: 'javascript', description: cleanString(args.description, 100), error: out.error.slice(0, 300), output: '' },
+      isError: true,
+    };
+  }
+  const resultStr = truncate(out.result, 5000);
+  const logsStr = truncate(out.logs.join('\n'), 5000);
+  return {
+    content: { result: resultStr, logs: out.logs },
+    display: {
+      language: 'javascript',
+      description: cleanString(args.description, 100) || 'Ran JavaScript',
+      output: truncate([logsStr, resultStr !== 'undefined' ? `=> ${resultStr}` : ''].filter(Boolean).join('\n'), 800),
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Artifacts                                                           */
+/* ------------------------------------------------------------------ */
+
+function artifactDisplay(doc) {
+  return {
+    artifact: {
+      id: String(doc._id),
+      title: doc.title,
+      kind: doc.kind,
+      description: doc.description,
+      language: doc.language,
+      chars: (doc.content || '').length,
+      updatedAt: doc.updatedAt,
+    },
+  };
+}
+
+function cleanArtifactKind(raw) {
+  const k = String(raw || 'markdown').toLowerCase().trim();
+  return ['html', 'markdown', 'code', 'svg', 'json', 'csv', 'text'].includes(k) ? k : 'markdown';
+}
+
+async function findArtifact(ctx, args) {
+  if (args.id && /^[a-f\d]{24}$/i.test(String(args.id))) {
+    const doc = await Artifact.findOne({ _id: args.id, userId: ctx.user._id });
+    if (doc) return doc;
+  }
+  if (args.title) {
+    const byTitle = await Artifact.findOne({
+      userId: ctx.user._id,
+      title: new RegExp(escapeRegex(String(args.title).slice(0, 80)), 'i'),
+    }).sort({ updatedAt: -1 });
+    if (byTitle) return byTitle;
+  }
+  return null;
+}
+
+async function implCreateArtifact(args, ctx) {
+  const title = cleanString(args.title, 130) || 'Untitled artifact';
+  const kind = cleanArtifactKind(args.kind);
+  const content = String(args.content ?? '');
+  if (!content.trim()) throw new Error('Artifact content is empty.');
+  if (content.length > 700_000) throw new Error('Artifact is too large (max 700,000 characters).');
+  const doc = await Artifact.create({
+    userId: ctx.user._id,
+    conversationId: ctx.conversationId || null,
+    title,
+    kind,
+    content,
+    description: cleanString(args.description, 280),
+    language: cleanString(args.language, 24),
+    source: 'agent',
+  });
+  return {
+    content: { ok: true, artifact: doc.toPublic() },
+    display: artifactDisplay(doc),
+  };
+}
+
+async function implListArtifacts(args, ctx) {
+  const limit = clampInt(args.limit, 1, 30, 15);
+  const docs = await Artifact.find({ userId: ctx.user._id }).sort({ updatedAt: -1 }).limit(limit);
+  const items = docs.map((d) => d.toPublic());
+  return { content: { artifacts: items }, display: { count: items.length } };
+}
+
+async function implReadArtifact(args, ctx) {
+  const doc = await findArtifact(ctx, args);
+  if (!doc) throw new Error('Artifact not found.');
+  const full = doc.content || '';
+  return {
+    content: {
+      id: String(doc._id),
+      title: doc.title,
+      kind: doc.kind,
+      description: doc.description,
+      language: doc.language,
+      content: full.length > 16000 ? `${full.slice(0, 16000)}\n\n[Truncated ${full.length - 16000} chars]` : full,
+    },
+    display: { artifact: doc.toPublic(), readOnly: true },
+  };
+}
+
+async function implUpdateArtifact(args, ctx) {
+  const doc = await findArtifact(ctx, { id: args.id });
+  if (!doc) throw new Error('Artifact not found.');
+  if (typeof args.content === 'string' && args.content.trim()) {
+    if (args.content.length > 700_000) throw new Error('Artifact is too large (max 700,000 characters).');
+    doc.content = args.content;
+  }
+  if (typeof args.title === 'string' && args.title.trim()) doc.title = cleanString(args.title, 130);
+  if (typeof args.description === 'string') doc.description = cleanString(args.description, 280);
+  await doc.save();
+  return { content: { ok: true, artifact: doc.toPublic() }, display: artifactDisplay(doc) };
+}
+
+async function implDeleteArtifact(args, ctx) {
+  const doc = await findArtifact(ctx, { id: args.id });
+  if (!doc) throw new Error('Artifact not found.');
+  const info = { id: String(doc._id), title: doc.title };
+  await Artifact.deleteOne({ _id: doc._id, userId: ctx.user._id });
+  return { content: { ok: true, deleted: info }, display: { deleted: info } };
+}
+
+/* ------------------------------------------------------------------ */
+/* Memory                                                              */
+/* ------------------------------------------------------------------ */
+
+function cleanCategory(raw) {
+  const c = String(raw || 'fact').toLowerCase();
+  return ['fact', 'preference', 'context', 'instruction'].includes(c) ? c : 'fact';
+}
+
+async function implSaveMemory(args, ctx) {
+  if (ctx.user?.prefs?.memoryEnabled === false) throw new Error('Memory is turned off in the user\'s settings.');
+  const content = cleanString(args.content, 400);
+  if (!content) throw new Error('Memory content is empty.');
+  // Avoid duplicates (case-insensitive exact match)
+  const existing = await Memory.findOne({
+    userId: ctx.user._id,
+    content: new RegExp(`^${escapeRegex(content)}$`, 'i'),
+  });
+  if (existing) {
+    return { content: { ok: true, memory: existing.toPublic(), duplicate: true }, display: { duplicate: true, category: existing.category } };
+  }
+  const count = await Memory.countDocuments({ userId: ctx.user._id });
+  if (count >= 100) throw new Error('Memory is full (100 items). Ask the user to remove old memories first.');
+  const doc = await Memory.create({
+    userId: ctx.user._id,
+    content,
+    category: cleanCategory(args.category),
+    sourceConversationId: ctx.conversationId || null,
+    source: 'agent',
+  });
+  return { content: { ok: true, memory: doc.toPublic() }, display: { saved: doc.toPublic() } };
+}
+
+async function implSearchMemories(args, ctx) {
+  const q = cleanString(args.query, 160);
+  const tokens = q.split(/\s+/).filter((t) => t.length > 1).slice(0, 6);
+  const filter = { userId: ctx.user._id };
+  if (tokens.length) {
+    filter.$or = tokens.map((t) => ({ content: new RegExp(escapeRegex(t), 'i') }));
+  }
+  const docs = await Memory.find(filter).sort({ updatedAt: -1 }).limit(12);
+  return { content: { memories: docs.map((d) => d.toPublic()) }, display: { count: docs.length } };
+}
+
+async function implDeleteMemory(args, ctx) {
+  if (!/^[a-f\d]{24}$/i.test(String(args.id || ''))) throw new Error('Invalid memory id.');
+  const res = await Memory.deleteOne({ _id: args.id, userId: ctx.user._id });
+  if (!res.deletedCount) throw new Error('Memory not found.');
+  return { content: { ok: true }, display: { deleted: true } };
+}
+
+/* ------------------------------------------------------------------ */
+/* Schedules                                                           */
+/* ------------------------------------------------------------------ */
+
+function scheduleDisplay(doc) {
+  return {
+    schedule: {
+      id: String(doc._id),
+      title: doc.title,
+      type: doc.type,
+      nextRunAt: doc.nextRunAt,
+      timezone: doc.timezone,
+      human: describeSchedule(doc),
+    },
+  };
+}
+
+async function implCreateSchedule(args, ctx) {
+  const title = cleanString(args.title, 100) || 'Autopilot task';
+  const prompt = cleanString(args.prompt, 3500);
+  if (!prompt) throw new Error('The scheduled prompt is required.');
+  const type = ['once', 'daily', 'weekdays', 'weekly', 'hourly'].includes(args.schedule_type) ? args.schedule_type : null;
+  if (!type) throw new Error('schedule_type must be once, daily, weekdays, weekly or hourly.');
+  const tzRaw = args.timezone || ctx.timezone || 'UTC';
+  const timezone = normalizeTimezone(tzRaw);
+  if (args.timezone && timezone !== args.timezone && !/^etc\//i.test(args.timezone)) {
+    // normalizeTimezone falls back to UTC for invalid input; detect explicit bad input.
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: args.timezone });
+    } catch {
+      throw new Error(`Unknown timezone: ${args.timezone}`);
+    }
+  }
+  const time = cleanString(args.time, 5) || '09:00';
+  if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('time must use 24-hour HH:mm format, e.g. 08:30.');
+  let runAt = null;
+  if (type === 'once') {
+    if (!args.run_at) throw new Error('run_at is required for a one-time schedule.');
+    runAt = new Date(args.run_at);
+    if (Number.isNaN(runAt.getTime())) throw new Error('run_at is not a valid ISO date.');
+    if (runAt.getTime() <= Date.now()) throw new Error('run_at must be in the future.');
+  }
+  const weekday = Number.isInteger(Number(args.weekday)) ? Math.min(6, Math.max(0, Number(args.weekday))) : 1;
+  const mode = ['chat', 'agent', 'research', 'create'].includes(args.mode) ? args.mode : 'agent';
+
+  const draft = {
+    type,
+    time,
+    weekday,
+    timezone,
+    runAt,
+  };
+  const nextRunAt = computeNextRun(draft, new Date());
+  if (!nextRunAt) throw new Error('Could not compute the next run time. Check the date and timezone.');
+
+  const doc = await Schedule.create({
+    userId: ctx.user._id,
+    title,
+    prompt,
+    mode,
+    model: ctx.model || '',
+    type,
+    runAt,
+    time,
+    weekday,
+    timezone,
+    notifyEmail: Boolean(args.notify_email),
+    nextRunAt,
+    createdBy: 'agent',
+  });
+  return {
+    content: {
+      ok: true,
+      schedule: { ...scheduleDisplay(doc).schedule, human: describeSchedule(doc), prompt, enabled: true },
+    },
+    display: scheduleDisplay(doc),
+  };
+}
+
+async function implListSchedules(args, ctx) {
+  const docs = await Schedule.find({ userId: ctx.user._id }).sort({ createdAt: -1 }).limit(30);
+  const items = docs.map((d) => ({
+    id: String(d._id),
+    title: d.title,
+    human: describeSchedule(d),
+    type: d.type,
+    enabled: d.enabled,
+    nextRunAt: d.nextRunAt,
+    lastStatus: d.lastStatus,
+    timezone: d.timezone,
+  }));
+  return { content: { schedules: items }, display: { count: items.length } };
+}
+
+async function implDeleteSchedule(args, ctx) {
+  if (!/^[a-f\d]{24}$/i.test(String(args.id || ''))) throw new Error('Invalid schedule id.');
+  const doc = await Schedule.findOneAndDelete({ _id: args.id, userId: ctx.user._id });
+  if (!doc) throw new Error('Schedule not found.');
+  return { content: { ok: true, deleted: doc.title }, display: { deleted: doc.title } };
+}
+
+/* ------------------------------------------------------------------ */
+/* Email                                                               */
+/* ------------------------------------------------------------------ */
+
+function textToHtml(text) {
+  const blocks = String(text || '')
+    .replace(/\r/g, '')
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const body = blocks
+    .map((b) => `<p style="margin:0 0 14px;line-height:1.65;color:#dfe5f0">${esc(b).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+  return `<div style="font-family:Inter,Segoe UI,Arial,sans-serif;font-size:15px">${body}</div>`;
+}
+
+async function implSendEmail(args, ctx) {
+  const subject = cleanString(args.subject, 160);
+  const body = String(args.body || '').trim();
+  if (!subject) throw new Error('Email subject is required.');
+  if (!body) throw new Error('Email body is required.');
+  if (body.length > 12000) throw new Error('Email body is too long (max 12,000 characters).');
+  await sendMail({
+    to: ctx.user.email,
+    toName: ctx.user.name,
+    subject: subject.slice(0, 150),
+    html: textToHtml(body),
+    text: body,
+  });
+  return {
+    content: { ok: true, to: ctx.user.email, subject },
+    display: { email: { to: ctx.user.email, subject } },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Skydive visual overlay, cursor operator, DOM inspector & routines   */
+/* ------------------------------------------------------------------ */
+
+const OVERLAY_KINDS = new Set(['box', 'highlight', 'circle', 'arrow', 'step', 'callout', 'pointer']);
+const OVERLAY_COLORS = new Set(['amber', 'cyan', 'mint', 'violet', 'rose']);
+
+function clampNorm(v, fallback = 500) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1000, Math.round(n)));
+}
+
+async function implAnnotateScreen(args, ctx) {
+  const rawList = Array.isArray(args.annotations) ? args.annotations.slice(0, 8) : [];
+  if (!rawList.length) throw new Error('Provide at least one annotation.');
+  const clearPrevious = args.clear_previous !== false;
+  const annotations = rawList.map((a, idx) => {
+    const kind = OVERLAY_KINDS.has(a?.kind) ? a.kind : 'box';
+    const color = OVERLAY_COLORS.has(a?.color) ? a.color : kind === 'step' ? 'cyan' : 'amber';
+    return {
+      id: `ov_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      kind,
+      x: clampNorm(a?.x, 500),
+      y: clampNorm(a?.y, 500),
+      width: a?.width !== undefined ? clampNorm(a.width, 160) : kind === 'box' || kind === 'highlight' ? 180 : 70,
+      height: a?.height !== undefined ? clampNorm(a.height, 80) : kind === 'box' || kind === 'highlight' ? 75 : 70,
+      toX: a?.to_x !== undefined ? clampNorm(a.to_x, 500) : undefined,
+      toY: a?.to_y !== undefined ? clampNorm(a.to_y, 500) : undefined,
+      label: cleanString(a?.label || '', 160),
+      stepNumber: Number.isInteger(Number(a?.step_number)) ? Math.max(1, Math.min(99, Number(a.step_number))) : idx + 1,
+      color,
+    };
+  });
+  ctx.emit?.({ type: 'overlay', clearPrevious, annotations });
+  return {
+    content: { ok: true, count: annotations.length, annotations },
+    display: { count: annotations.length, clearPrevious, annotations },
+  };
+}
+
+async function implClearAnnotations(args, ctx) {
+  ctx.emit?.({ type: 'clear_overlays' });
+  return { content: { ok: true }, display: { cleared: true } };
+}
+
+async function implSkydiveCursorAction(args, ctx) {
+  const action = ['click', 'type', 'scroll', 'hover', 'focus', 'select', 'press'].includes(args.action) ? args.action : null;
+  if (!action) throw new Error('Invalid cursor action.');
+  const targetLabel = cleanString(args.target_label || args.selector || action, 120);
+  const payload = {
+    id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    action,
+    x: clampNorm(args.x, 500),
+    y: clampNorm(args.y, 500),
+    selector: cleanString(args.selector || '', 200),
+    text: typeof args.text === 'string' ? args.text.slice(0, 1000) : '',
+    targetLabel,
+    riskLevel: args.risk_level === 'sensitive' ? 'sensitive' : 'safe',
+  };
+  ctx.emit?.({ type: 'cursor_action', cursorAction: payload });
+  return {
+    content: {
+      ok: true,
+      dispatched: payload,
+      note: 'Dispatched to the live Skydive stage companion cursor and interactive sandbox bridge.',
+    },
+    display: { cursorAction: payload },
+  };
+}
+
+async function implWebInspectDom(args, ctx) {
+  const raw = cleanString(args.url, 2000);
+  if (!raw) throw new Error('A URL is required.');
+  const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  const { res, finalUrl } = await safeFetch(normalized, { signal: ctx.signal, timeoutMs: 16000 });
+  if (!res.ok) throw new Error(`Page returned HTTP ${res.status}.`);
+  const html = await readLimited(res, 1_800_000);
+  const $ = cheerio.load(html);
+  const title = cleanString($('title').first().text(), 180) || domainOf(finalUrl.toString());
+  const headings = [];
+  $('h1, h2, h3').slice(0, 16).each((_, el) => {
+    const t = cleanString($(el).text(), 120);
+    if (t) headings.push({ tag: el.tagName.toLowerCase(), text: t });
+  });
+  const buttons = [];
+  $('button, [role="button"], input[type="submit"]').slice(0, 20).each((_, el) => {
+    const text = cleanString($(el).text() || $(el).attr('aria-label') || $(el).attr('value') || '', 80);
+    if (text) buttons.push({ text, id: $(el).attr('id') || '', type: $(el).attr('type') || '' });
+  });
+  const inputs = [];
+  $('input:not([type="hidden"]), textarea, select').slice(0, 18).each((_, el) => {
+    inputs.push({
+      tag: el.tagName.toLowerCase(),
+      type: $(el).attr('type') || '',
+      name: $(el).attr('name') || '',
+      placeholder: cleanString($(el).attr('placeholder') || $(el).attr('aria-label') || '', 80),
+    });
+  });
+  const links = [];
+  $('a[href]').slice(0, 20).each((_, el) => {
+    const text = cleanString($(el).text(), 80);
+    const href = $(el).attr('href') || '';
+    if (text && href && !href.startsWith('javascript:')) {
+      try {
+        links.push({ text, href: new URL(href, finalUrl).toString() });
+      } catch {
+        /* skip malformed href */
+      }
+    }
+  });
+  return {
+    content: { url: finalUrl.toString(), title, headings, buttons, inputs, links },
+    display: { url: finalUrl.toString(), title, counts: { headings: headings.length, buttons: buttons.length, inputs: inputs.length, links: links.length } },
+  };
+}
+
+function slugifyRoutine(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || `routine-${Date.now()}`;
+}
+
+async function implSaveRoutine(args, ctx) {
+  const name = cleanString(args.name, 80);
+  const prompt = cleanString(args.prompt, 3800);
+  if (!name || !prompt) throw new Error('Routine name and prompt are required.');
+  const slug = slugifyRoutine(name);
+  const mode = ['chat', 'agent', 'research', 'create', 'guide', 'act'].includes(args.mode) ? args.mode : 'act';
+  const doc = await Routine.findOneAndUpdate(
+    { userId: ctx.user._id, slug },
+    {
+      $set: {
+        name,
+        slug,
+        prompt,
+        description: cleanString(args.description || '', 240),
+        mode,
+      },
+    },
+    { upsert: true, new: true },
+  );
+  return { content: { ok: true, routine: doc.toPublic() }, display: { routine: doc.toPublic() } };
+}
+
+async function implListRoutines(args, ctx) {
+  const docs = await Routine.find({ userId: ctx.user._id }).sort({ updatedAt: -1 }).limit(30);
+  return { content: { routines: docs.map((d) => d.toPublic()) }, display: { count: docs.length } };
+}
+
+async function implDeleteRoutine(args, ctx) {
+  const key = cleanString(args.id, 80);
+  if (!key) throw new Error('Routine id or slug is required.');
+  const filter = /^[a-f\d]{24}$/i.test(key) ? { _id: key, userId: ctx.user._id } : { slug: key.toLowerCase(), userId: ctx.user._id };
+  const doc = await Routine.findOneAndDelete(filter);
+  if (!doc) throw new Error('Routine not found.');
+  return { content: { ok: true, deleted: doc.name }, display: { deleted: doc.name } };
+}
+
+/* ------------------------------------------------------------------ */
+/* Executor                                                            */
+/* ------------------------------------------------------------------ */
+
+const IMPLEMENTATIONS = {
+  web_search: implWebSearch,
+  read_url: implReadUrl,
+  run_javascript: implRunJavascript,
+  create_artifact: implCreateArtifact,
+  list_artifacts: implListArtifacts,
+  read_artifact: implReadArtifact,
+  update_artifact: implUpdateArtifact,
+  delete_artifact: implDeleteArtifact,
+  save_memory: implSaveMemory,
+  search_memories: implSearchMemories,
+  delete_memory: implDeleteMemory,
+  create_schedule: implCreateSchedule,
+  list_schedules: implListSchedules,
+  delete_schedule: implDeleteSchedule,
+  send_email: implSendEmail,
+  annotate_screen: implAnnotateScreen,
+  clear_annotations: implClearAnnotations,
+  skydive_cursor_action: implSkydiveCursorAction,
+  web_inspect_dom: implWebInspectDom,
+  save_routine: implSaveRoutine,
+  list_routines: implListRoutines,
+  delete_routine: implDeleteRoutine,
+};
+
+export async function executeTool(name, rawArgs, ctx) {
+  const impl = IMPLEMENTATIONS[name];
+  if (!impl) {
+    return {
+      content: JSON.stringify({ error: `Unknown tool: ${name}` }),
+      display: { error: `Unknown tool: ${name}` },
+      isError: true,
+    };
+  }
+  if (!isToolAllowed(ctx.mode, name)) {
+    return {
+      content: JSON.stringify({ error: `Tool "${name}" is not available in ${ctx.mode} mode.` }),
+      display: { error: 'Tool not available in this mode' },
+      isError: true,
+    };
+  }
+  let args = rawArgs;
+  if (typeof rawArgs === 'string') {
+    try {
+      args = rawArgs.trim() ? JSON.parse(rawArgs) : {};
+    } catch {
+      return {
+        content: JSON.stringify({ error: 'The tool arguments were not valid JSON. Please retry with valid JSON.' }),
+        display: { error: 'Invalid tool arguments' },
+        isError: true,
+      };
+    }
+  }
+  if (!args || typeof args !== 'object' || Array.isArray(args)) args = {};
+
+  try {
+    const result = await impl(args, ctx);
+    const serialized = JSON.stringify(result.content);
+    return {
+      content: serialized.length > MAX_TOOL_RESULT ? `${serialized.slice(0, MAX_TOOL_RESULT)}…[truncated]` : serialized,
+      display: result.display || {},
+      isError: Boolean(result.isError),
+    };
+  } catch (err) {
+    if (err?.name === 'AbortError' || ctx.signal?.aborted) throw err;
+    const message = err?.message || 'The tool could not complete.';
+    return {
+      content: JSON.stringify({ error: message }),
+      display: { error: message.slice(0, 300) },
+      isError: true,
+    };
+  }
+}
+
+export const TOOL_LABELS = {
+  web_search: 'Web search',
+  read_url: 'Read page',
+  run_javascript: 'Code sandbox',
+  create_artifact: 'Create artifact',
+  list_artifacts: 'List artifacts',
+  read_artifact: 'Read artifact',
+  update_artifact: 'Update artifact',
+  delete_artifact: 'Delete artifact',
+  save_memory: 'Save memory',
+  search_memories: 'Search memories',
+  delete_memory: 'Delete memory',
+  create_schedule: 'Create automation',
+  list_schedules: 'List automations',
+  delete_schedule: 'Delete automation',
+  send_email: 'Send email',
+  annotate_screen: 'Screen overlay',
+  clear_annotations: 'Clear overlays',
+  skydive_cursor_action: 'AI cursor action',
+  web_inspect_dom: 'Inspect webpage DOM',
+  save_routine: 'Save routine',
+  list_routines: 'List routines',
+  delete_routine: 'Delete routine',
+};

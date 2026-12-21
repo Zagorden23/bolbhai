@@ -1,0 +1,23 @@
+{
+  "name": "bolbhai",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "BolBhai — an agentic AI workspace that researches, sees, codes, builds, and automates.",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c yellow,cyan \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w client",
+    "start": "npm run start -w server",
+    "smoke": "node scripts/api-test.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

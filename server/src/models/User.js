@@ -1,0 +1,61 @@
+import mongoose from 'mongoose';
+
+const otpSchema = new mongoose.Schema(
+  {
+    digest: { type: String, default: '' },
+    purpose: { type: String, enum: ['verify', 'reset', ''], default: '' },
+    expiresAt: { type: Date, default: null },
+    attempts: { type: Number, default: 0 },
+    lastSentAt: { type: Date, default: null },
+  },
+  { _id: false },
+);
+
+const prefsSchema = new mongoose.Schema(
+  {
+    defaultMode: { type: String, enum: ['chat', 'agent', 'research', 'create', 'guide', 'act'], default: 'agent' },
+    defaultModel: { type: String, default: '' },
+    speedTier: { type: String, enum: ['default', 'fastest'], default: 'default' },
+    voiceOutput: { type: Boolean, default: false },
+    memoryEnabled: { type: Boolean, default: true },
+    autoScreenContext: { type: Boolean, default: false },
+    guardMode: { type: Boolean, default: true },
+  },
+  { _id: false },
+);
+
+const userSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true, maxlength: 60 },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
+    passwordHash: { type: String, required: true },
+    emailVerified: { type: Boolean, default: false },
+    avatarColor: { type: String, default: '#ff9b52' },
+    prefs: { type: prefsSchema, default: () => ({}) },
+    otp: { type: otpSchema, default: () => ({}) },
+    lastActiveAt: { type: Date, default: Date.now },
+  },
+  { timestamps: true },
+);
+
+userSchema.methods.toPublic = function toPublic() {
+  return {
+    id: String(this._id),
+    name: this.name,
+    email: this.email,
+    emailVerified: this.emailVerified,
+    avatarColor: this.avatarColor,
+    prefs: {
+      defaultMode: this.prefs?.defaultMode || 'agent',
+      defaultModel: this.prefs?.defaultModel || '',
+      speedTier: this.prefs?.speedTier === 'fastest' ? 'fastest' : 'default',
+      voiceOutput: Boolean(this.prefs?.voiceOutput),
+      memoryEnabled: this.prefs?.memoryEnabled !== false,
+      autoScreenContext: Boolean(this.prefs?.autoScreenContext),
+      guardMode: this.prefs?.guardMode !== false,
+    },
+    createdAt: this.createdAt,
+  };
+};
+
+export const User = mongoose.model('User', userSchema);

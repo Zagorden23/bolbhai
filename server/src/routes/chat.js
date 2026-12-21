@@ -1,0 +1,311 @@
+import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
+import mongoose from 'mongoose';
+import { Conversation } from '../models/Conversation.js';
+import { Message } from '../models/Message.js';
+import { Asset } from '../models/Asset.js';
+import { requireAuth } from '../middleware/auth.js';
+import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
+import { resolveModel, findModel } from '../services/providers.js';
+import { runAgent, extractFinalText, deriveTitle } from '../services/agent.js';
+import { resolveApproval, cancelApprovalsForUser } from '../services/safetyGate.js';
+import { normalizeTimezone } from '../utils/scheduleUtils.js';
+import { log } from '../utils/logger.js';
+
+export const chatRouter = Router();
+chatRouter.use(requireAuth);
+
+const MODES = ['chat', 'agent', 'research', 'create', 'guide', 'act'];
+
+const chatLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  limit: 90,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'You are sending requests very quickly. Take a short breather and try again.' },
+});
+
+function writeEvent(res, event) {
+  if (res.writableEnded || res.destroyed) return;
+  try {
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  } catch {
+    /* connection closed */
+  }
+}
+
+chatRouter.post(
+  '/',
+  chatLimiter,
+  asyncHandler(async (req, res) => {
+    const rawMessage = typeof req.body?.message === 'string' ? req.body.message : '';
+    const message = rawMessage.trim();
+    if (message.length > 20000) throw new HttpError(400, 'Message is too long (max 20,000 characters).');
+    if (!message && !(Array.isArray(req.body?.attachments) && req.body.attachments.length) && !req.body?.inlineFrame?.dataUrl) {
+      throw new HttpError(400, 'Write a message, share a live screen frame, or attach a file first.');
+    }
+
+    const mode = MODES.includes(req.body?.mode) ? req.body.mode : req.user.prefs?.defaultMode || 'agent';
+    const speed = req.body?.speed === 'fastest' ? 'fastest' : req.user.prefs?.speedTier === 'fastest' ? 'fastest' : 'default';
+    const guardMode = req.body?.guardMode !== undefined ? Boolean(req.body.guardMode) : req.user.prefs?.guardMode !== false;
+    const timezone = normalizeTimezone(req.body?.timezone || 'UTC');
+
+    // Ephemeral zero-retention live frame (never persisted to MongoDB)
+    let inlineFrame = null;
+    if (req.body?.inlineFrame && typeof req.body.inlineFrame.dataUrl === 'string') {
+      const rawUrl = req.body.inlineFrame.dataUrl;
+      if (rawUrl.length <= 2_200_000 && /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(rawUrl)) {
+        inlineFrame = {
+          dataUrl: rawUrl,
+          resolution: cleanString(req.body.inlineFrame.resolution || '', 40),
+          deltaPct: Number.isFinite(Number(req.body.inlineFrame.deltaPct)) ? Number(req.body.inlineFrame.deltaPct) : null,
+        };
+      }
+    }
+    const screenContext = req.body?.screenContext && typeof req.body.screenContext === 'object' ? req.body.screenContext : null;
+
+    let convo = null;
+    if (req.body?.conversationId) {
+      if (!mongoose.isValidObjectId(req.body.conversationId)) throw new HttpError(404, 'Conversation not found.');
+      convo = await Conversation.findOne({ _id: req.body.conversationId, userId: req.user._id });
+      if (!convo) throw new HttpError(404, 'Conversation not found.');
+    }
+    if (convo && convo._id && String(convo._id) === String(req.body?.regenerateFrom)) {
+      // reserved for future branching; no-op
+    }
+
+    let assetIds = [];
+    if (Array.isArray(req.body?.attachments)) {
+      assetIds = req.body.attachments.filter((x) => mongoose.isValidObjectId(x)).slice(0, 8);
+    }
+    const assets = assetIds.length
+      ? await Asset.find({ _id: { $in: assetIds }, userId: req.user._id }).select('+data')
+      : [];
+
+    const requestedModel = req.body?.model || convo?.model || req.user.prefs?.defaultModel || 'auto';
+    const selected = resolveModel(requestedModel, { speed });
+    if (!selected) {
+      const err = new HttpError(503, 'No AI provider is configured on this server yet. Add GEMINI_API_KEY and restart.', 'no_provider');
+      throw err;
+    }
+
+    // Load prior history before writing the new user message.
+    let history = [];
+    if (convo) {
+      const prior = await Message.find({ conversationId: convo._id, userId: req.user._id })
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(28)
+        .lean();
+      history = prior
+        .reverse()
+        .filter((m) => m.status !== 'error' && (m.content || '').trim())
+        .map((m) => ({
+          role: m.role,
+          content:
+            m.role === 'assistant'
+              ? m.content.slice(0, 12000)
+              : `${m.content}${m.attachments?.length ? `\n[User attached ${m.attachments.length} file(s)]` : ''}`.slice(0, 12000),
+        }));
+    }
+
+    if (!convo) {
+      convo = await Conversation.create({
+        userId: req.user._id,
+        title: deriveTitle(message || assets[0]?.name || 'New chat'),
+        mode,
+        model: selected.id,
+        messageCount: 0,
+        lastMessageAt: new Date(),
+      });
+    }
+
+    const attachmentMeta = assets.map((a) => ({
+      assetId: a._id,
+      name: a.name,
+      mime: a.mime,
+      size: a.size,
+      kind: a.kind,
+    }));
+
+    const userMessage = await Message.create({
+      conversationId: convo._id,
+      userId: req.user._id,
+      role: 'user',
+      content: message,
+      attachments: attachmentMeta,
+      mode,
+      model: selected.id,
+      status: 'done',
+    });
+
+    const assistantId = new mongoose.Types.ObjectId();
+    const runId = `run_${Date.now()}_${assistantId.toString().slice(-6)}`;
+
+    // --- SSE stream begins ---
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const ac = new AbortController();
+    let finished = false;
+    res.on('close', () => {
+      if (!finished) ac.abort();
+    });
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) {
+        try {
+          res.write(': ping\n\n');
+        } catch {
+          /* ignore */
+        }
+      }
+    }, 15000);
+
+    writeEvent(res, {
+      type: 'meta',
+      conversationId: String(convo._id),
+      userMessage: userMessage.toPublic(),
+      assistantId: String(assistantId),
+      runId,
+      mode,
+      speed,
+      model: selected.id,
+      modelName: selected.name,
+      title: convo.title,
+    });
+
+    let result;
+    try {
+      result = await runAgent({
+        user: req.user,
+        conversationId: convo._id,
+        runId,
+        mode,
+        speed,
+        guardMode,
+        model: selected.id,
+        history,
+        userText: message,
+        assets,
+        inlineFrame,
+        screenContext,
+        timezone,
+        signal: ac.signal,
+        emit: (event) => writeEvent(res, event),
+      });
+    } catch (err) {
+      log.error('Unexpected agent error', err?.message);
+      result = {
+        blocks: [],
+        usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimated: false },
+        model: selected.id,
+        status: 'error',
+        error: err?.message || 'The agent run failed unexpectedly.',
+        steps: 0,
+        durationMs: 0,
+      };
+    }
+
+    // Finalize blocks and persist even if the client disconnected.
+    const blocks = Array.isArray(result.blocks) ? [...result.blocks] : [];
+    if (result.status === 'error') {
+      const errText = result.error || 'The run failed.';
+      if (!blocks.some((b) => b.type === 'text' && b.text.trim())) {
+        blocks.push({ type: 'text', text: '' });
+      }
+      blocks.push({ type: 'error', message: errText });
+    }
+    const finalText = extractFinalText(blocks);
+
+    try {
+      await Message.create({
+        _id: assistantId,
+        conversationId: convo._id,
+        userId: req.user._id,
+        role: 'assistant',
+        content: finalText,
+        blocks,
+        mode,
+        model: result.model || selected.id,
+        usage: result.usage || {},
+        durationMs: result.durationMs || 0,
+        status: result.status === 'done' ? 'done' : result.status === 'stopped' ? 'stopped' : 'error',
+        error: result.error || '',
+        runId,
+      });
+
+      const newTitle =
+        !convo.title || convo.title === 'New chat' || convo.title === 'Untitled'
+          ? deriveTitle(message || assets[0]?.name || 'New chat')
+          : convo.title;
+      const count = await Message.countDocuments({ conversationId: convo._id, userId: req.user._id });
+      await Conversation.updateOne(
+        { _id: convo._id },
+        {
+          $set: {
+            title: newTitle,
+            mode,
+            model: result.model || selected.id,
+            lastMessageAt: new Date(),
+            messageCount: count,
+          },
+        },
+      );
+      if (newTitle !== convo.title) writeEvent(res, { type: 'title', title: newTitle });
+
+      if (result.status === 'error') {
+        writeEvent(res, { type: 'error', message: result.error || 'The run failed.', messageId: String(assistantId) });
+      }
+      writeEvent(res, {
+        type: 'done',
+        messageId: String(assistantId),
+        status: result.status,
+        usage: result.usage,
+        durationMs: result.durationMs,
+        model: result.model || selected.id,
+        error: result.error || '',
+        title: newTitle,
+      });
+    } catch (persistErr) {
+      log.error('Failed to persist assistant message', persistErr?.message);
+      writeEvent(res, { type: 'error', message: 'The answer could not be saved. Please try again.' });
+      writeEvent(res, { type: 'done', status: 'error' });
+    }
+
+    finished = true;
+    clearInterval(heartbeat);
+    if (!res.writableEnded) res.end();
+  }),
+);
+
+// Human-in-the-Loop Safety Gate confirmation endpoint
+chatRouter.post(
+  '/confirm/:token',
+  asyncHandler(async (req, res) => {
+    const approved = Boolean(req.body?.approved);
+    const note = cleanString(req.body?.note || '', 200);
+    const out = resolveApproval(req.params.token, req.user._id, approved, note);
+    if (!out.found) {
+      throw new HttpError(out.reason === 'forbidden' ? 403 : 404, 'Confirmation request has expired or is no longer active.');
+    }
+    res.json({ ok: true, approved: out.approved, tool: out.tool, title: out.title });
+  }),
+);
+
+// Emergency stop: cancel any pending confirmations for this user
+chatRouter.post(
+  '/emergency-stop',
+  asyncHandler(async (req, res) => {
+    const cancelled = cancelApprovalsForUser(req.user._id);
+    res.json({ ok: true, cancelled });
+  }),
+);
+
+// Expose model info helper for clients that want to validate a selection.
+chatRouter.get('/models', (req, res) => {
+  const requested = req.query.model;
+  res.json({ model: requested ? findModel(String(requested)) : null });
+});

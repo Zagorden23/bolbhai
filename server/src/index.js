@@ -1,0 +1,60 @@
+import { createApp } from './app.js';
+import { connectDB, disconnectDB } from './db.js';
+import { PORT, MONGODB_URI, isProd } from './config.js';
+import { startScheduler, stopScheduler } from './services/scheduler.js';
+import { log } from './utils/logger.js';
+
+async function connectWithRetry(attempts = 5) {
+  let lastErr;
+  for (let i = 1; i <= attempts; i += 1) {
+    try {
+      await connectDB();
+      return;
+    } catch (err) {
+      lastErr = err;
+      log.warn(`MongoDB connection attempt ${i}/${attempts} failed: ${err?.message || err}`);
+      if (i < attempts) await new Promise((r) => setTimeout(r, Math.min(5000, 1000 * i)));
+    }
+  }
+  throw lastErr;
+}
+
+async function main() {
+  const safeUri = MONGODB_URI.replace(/\/\/([^@/]+)@/, '//***@');
+  log.info(`Starting BolBhai server (${isProd ? 'production' : 'development'})`);
+  await connectWithRetry();
+  log.info(`MongoDB connected: ${safeUri}`);
+
+  const app = createApp();
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    log.info(`BolBhai listening on http://0.0.0.0:${PORT}`);
+  });
+  startScheduler();
+
+  let closing = false;
+  const shutdown = async (signal) => {
+    if (closing) return;
+    closing = true;
+    log.info(`Received ${signal}. Shutting down gracefully…`);
+    stopScheduler();
+    server.close(async () => {
+      await disconnectDB().catch(() => {});
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 8000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+process.on('unhandledRejection', (err) => {
+  log.error('Unhandled rejection', err?.stack || err?.message || String(err));
+});
+process.on('uncaughtException', (err) => {
+  log.error('Uncaught exception', err?.stack || err?.message || String(err));
+});
+
+main().catch((err) => {
+  log.error('Fatal startup error', err?.message || String(err));
+  process.exit(1);
+});

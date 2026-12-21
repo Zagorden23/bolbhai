@@ -1,0 +1,1236 @@
+/* ==========================================================================
+   Responsive - every breakpoint for BolBhai lives in this file.
+   Ordered widest -> narrowest so later blocks refine earlier ones.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   <= 1180px : Mission Control turns into an overlay drawer over the stage
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 1180px) {
+  .ws-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    width: min(364px, 92vw);
+    height: 100%;
+    border-left-color: var(--line-2);
+    box-shadow: -34px 0 80px -28px rgba(0, 0, 0, 0.92), -1px 0 0 rgba(255, 255, 255, 0.04);
+  }
+
+  .ws-panel-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    background: rgba(3, 5, 9, 0.58);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    animation: wsFadeIn 0.18s ease both;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 1020px : landing stacks, dashboard grids collapse, settings nav scrolls
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 1020px) {
+  /* Landing ---------------------------------------------------------------- */
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 44px;
+  }
+
+  .hero-stage {
+    width: 100%;
+    max-width: 780px;
+    margin: 0 auto;
+  }
+
+  .float-card-a {
+    top: 14px;
+    right: 10px;
+  }
+
+  .float-card-b {
+    bottom: 14px;
+    left: 10px;
+  }
+
+  .bento {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bento-card,
+  .bento-card.bento-wide,
+  .bento-card:last-child {
+    grid-column: span 1;
+  }
+
+  .bento-card.bento-wide,
+  .bento-card:last-child {
+    grid-column: span 2;
+  }
+
+  .mode-showcase {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Autopilot --------------------------------------------------------------- */
+  .auto-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .template-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Library ----------------------------------------------------------------- */
+  .lib-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lib-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lib-grid.lib-grid-memories {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Settings ---------------------------------------------------------------- */
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .settings-nav {
+    position: static;
+    gap: 10px;
+  }
+
+  .settings-nav-list {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 5px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .settings-nav-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .settings-nav-item {
+    flex: 0 0 auto;
+    width: auto;
+    padding: 8px 12px;
+    border-radius: 9px;
+    white-space: nowrap;
+  }
+
+  .settings-nav-item.is-active {
+    background: linear-gradient(180deg, rgba(var(--amber-rgb), 0.16), rgba(var(--amber-rgb), 0.05));
+    box-shadow: inset 0 0 0 1px rgba(var(--amber-rgb), 0.24);
+  }
+
+  .settings-nav-card {
+    display: none;
+  }
+
+  .settings-card {
+    scroll-margin-top: 14px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 960px : auth loses its art panel and centers a single form column
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 960px) {
+  .auth {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: visible;
+  }
+
+  .auth-art {
+    display: none;
+  }
+
+  .auth-main {
+    justify-content: flex-start;
+    gap: 16px;
+    padding: clamp(24px, 6vh, 56px) 20px 34px;
+    overflow-y: visible;
+  }
+
+  .auth-mobile-brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    margin-bottom: 2px;
+  }
+
+  .auth-card {
+    padding: 28px 28px 26px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 900px : shell sidebar becomes an off-canvas drawer + mobile topbar
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 80;
+    width: min(304px, 86vw);
+    padding-top: 14px;
+    transform: translateX(-105%);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 0.28s var(--ease), visibility 0s linear 0.28s;
+    box-shadow: 26px 0 70px -22px rgba(0, 0, 0, 0.88);
+    will-change: transform;
+    overscroll-behavior: contain;
+  }
+
+  .sidebar.is-open {
+    transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+    transition: transform 0.28s var(--ease), visibility 0s;
+  }
+
+  .sidebar-mobile-close {
+    display: inline-flex;
+  }
+
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 75;
+    background: rgba(3, 5, 9, 0.62);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    animation: fade-in 0.18s ease both;
+  }
+
+  .mobile-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex: 0 0 auto;
+    min-height: 54px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(8, 11, 17, 0.84);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .mobile-topbar-title {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+    font-size: 13.5px;
+    font-weight: 700;
+    letter-spacing: -0.012em;
+    color: var(--text);
+  }
+
+  .mobile-topbar-title span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .convo-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .convo-item.is-active .convo-actions {
+    opacity: 1;
+  }
+
+  .ws {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 860px : landing links hide, single-column how-grid, toolbars stack
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 860px) {
+  .landing-links {
+    display: none;
+  }
+
+  .how-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .landing-foot-inner {
+    flex-direction: column;
+    gap: 28px;
+  }
+
+  .foot-brand {
+    max-width: 440px;
+  }
+
+  /* Shared page header + Autopilot toolbar -------------------------------- */
+  .page-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 14px;
+  }
+
+  .page-head-copy {
+    flex: 1 1 260px;
+  }
+
+  .auto-section-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .auto-toolbar {
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .auto-toolbar .segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .auto-toolbar .segmented::-webkit-scrollbar {
+    display: none;
+  }
+
+  .auto-toolbar .search-field {
+    flex: 1 1 180px;
+    width: auto;
+    min-width: 0;
+    max-width: 300px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 760px : type grid, stat strip, mock preview, icon-only panel toggle
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 760px) {
+  /* Landing stat strip -> 2 x 2 ------------------------------------------- */
+  .stat-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stat {
+    padding: 20px 12px;
+  }
+
+  .stat + .stat {
+    border-left: 0;
+  }
+
+  .stat:nth-child(even) {
+    border-left: 1px solid var(--line);
+  }
+
+  .stat:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* Landing mock preview loses its right panel ----------------------------- */
+  .mock-body {
+    grid-template-columns: 132px minmax(0, 1fr);
+  }
+
+  .mock-panel {
+    display: none;
+  }
+
+  /* Autopilot schedule picker ---------------------------------------------- */
+  .type-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* Workspace header: Mission Control toggle goes icon-only ----------------- */
+  .ws-panel-toggle {
+    width: 38px;
+    padding: 0;
+  }
+
+  .ws-panel-toggle-label {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 700px : workspace mobile layout, modals go edge to edge, page gutters
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 700px) {
+  /* Workspace header -------------------------------------------------------- */
+  .ws-head {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 14px;
+  }
+
+  .ws-head-left {
+    flex: 1 1 140px;
+  }
+
+  .ws-title {
+    max-width: 100%;
+    font-size: 19px;
+  }
+
+  .ws-head-right {
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  .ws-mode-blurb {
+    display: none;
+  }
+
+  /* Model menu anchors to the header so it never clips off-screen ----------- */
+  .model-picker {
+    position: static;
+  }
+
+  .model-menu {
+    top: calc(100% + 6px);
+    right: 10px;
+    left: 10px;
+    width: auto;
+    max-width: none;
+  }
+
+  .model-btn-text strong,
+  .model-btn-text em {
+    max-width: 116px;
+  }
+
+  /* Welcome / messages ------------------------------------------------------ */
+  .ws-welcome-scroll {
+    padding: 22px 14px 18px;
+  }
+
+  .welcome-mark {
+    width: 64px;
+    height: 64px;
+    margin-bottom: 12px;
+    border-radius: 20px;
+  }
+
+  .welcome-title {
+    font-size: clamp(30px, 8.4vw, 42px);
+  }
+
+  .welcome-sub {
+    margin-top: 12px;
+    font-size: 13.5px;
+  }
+
+  .suggest-head {
+    margin-top: 22px;
+    text-align: left;
+  }
+
+  .suggest-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .ws-messages {
+    padding: 20px 14px 14px;
+  }
+
+  .ws-messages-inner {
+    gap: 22px;
+  }
+
+  .ws-loading {
+    padding: 20px 14px;
+  }
+
+  .msg-user-inner {
+    max-width: 88%;
+  }
+
+  .msg-assistant {
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  /* Composer ---------------------------------------------------------------- */
+  .composer-wrap {
+    padding: 6px 12px 10px;
+  }
+
+  .composer {
+    padding: 8px 9px 7px;
+    border-radius: 18px;
+  }
+
+  .composer-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .composer-right {
+    display: contents;
+  }
+
+  .composer-tools {
+    order: 1;
+  }
+
+  .composer-right > .mode-pills {
+    order: 2;
+    flex: 1 1 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .composer-right > .mode-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mode-pill {
+    flex: 0 0 auto;
+    height: 30px;
+    padding: 0 10px;
+  }
+
+  .composer-right > .send-btn {
+    order: 3;
+    margin-left: auto;
+  }
+
+  .composer-listening {
+    display: none;
+  }
+
+  .composer-hint {
+    margin-top: 6px;
+    padding: 0 2px;
+  }
+
+  .jump-latest {
+    bottom: 10px;
+  }
+
+  /* Shared page scaffolding ------------------------------------------------- */
+  .page-inner {
+    padding: 20px 14px 42px;
+  }
+
+  .page-head {
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .page-title {
+    font-size: clamp(25px, 7vw, 32px);
+  }
+
+  .page-sub {
+    font-size: 13px;
+  }
+
+  .page-head-actions {
+    gap: 7px;
+  }
+
+  /* Modals ------------------------------------------------------------------ */
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .modal-panel {
+    max-height: calc(100dvh - 20px);
+    border-radius: 18px;
+  }
+
+  .modal-palette {
+    margin-top: min(8vh, 58px);
+    max-height: calc(100dvh - 20px);
+  }
+
+  .palette {
+    max-height: calc(100dvh - 24px);
+  }
+
+  .modal-artifact {
+    width: 100%;
+    max-height: calc(100dvh - 20px);
+  }
+
+  .modal-panel.artifact-modal-expanded {
+    inset: 6px;
+    border-radius: 14px;
+  }
+
+  /* Artifact viewer / editor ------------------------------------------------ */
+  .artifact-topbar {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 12px 12px 14px;
+  }
+
+  .artifact-ident {
+    flex: 1 1 220px;
+  }
+
+  .artifact-title-input {
+    flex: 1;
+    max-width: none;
+  }
+
+  .artifact-actions {
+    flex: 1 0 auto;
+    justify-content: flex-end;
+  }
+
+  .artifact-tabs {
+    padding: 8px 12px 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .artifact-stage {
+    padding: 12px;
+  }
+
+  .artifact-edit {
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .artifact-edit-area {
+    min-height: 240px;
+  }
+
+  .artifact-desc {
+    padding: 10px 12px 0;
+  }
+
+  .artifact-doc {
+    padding: 18px 14px 22px;
+  }
+
+  .artifact-frame {
+    min-height: 200px;
+  }
+
+  /* iOS: keep inputs at 16px so focusing does not auto-zoom ---------------- */
+  .input:not(.artifact-title-input),
+  .composer-input,
+  .search-field input,
+  .side-search input {
+    font-size: 16px;
+  }
+
+  /* Autopilot cards --------------------------------------------------------- */
+  .auto-card-main {
+    padding: 13px 13px 12px;
+  }
+
+  .auto-history {
+    padding: 11px 12px 12px;
+  }
+
+  .auto-card-top {
+    gap: 10px;
+  }
+
+  .auto-prompt,
+  .auto-actions,
+  .auto-facts {
+    margin-left: 0;
+  }
+
+  .auto-actions {
+    padding-top: 11px;
+  }
+
+  .run-row {
+    padding: 10px 10px 9px;
+  }
+
+  .auto-empty {
+    padding: 34px 16px;
+  }
+
+  /* Library cards ----------------------------------------------------------- */
+  .lib-card {
+    padding: 13px;
+  }
+
+  .lib-grid {
+    gap: 10px;
+  }
+
+  .lib-empty {
+    padding: 34px 16px;
+  }
+
+  .lib-banner {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .lib-banner > div {
+    flex: 1 1 180px;
+  }
+
+  /* Settings ---------------------------------------------------------------- */
+  .settings-card-head {
+    gap: 10px;
+    padding: 14px 15px 12px;
+  }
+
+  .settings-card-body {
+    gap: 15px;
+    padding: 15px 15px 17px;
+  }
+
+  .mode-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .profile-avatar-row {
+    padding: 12px;
+  }
+
+  .provider-list {
+    padding: 11px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 680px : single-column bento / library grids, 2x2 category picker
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 680px) {
+  .bento {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bento-card,
+  .bento-card.bento-wide,
+  .bento-card:last-child {
+    grid-column: auto;
+  }
+
+  .lib-grid,
+  .lib-grid.lib-grid-memories {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .category-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 640px : library tabs stack above a full-width search field
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 640px) {
+  .lib-tabs-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .lib-tabs {
+    align-self: flex-start;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .lib-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .lib-tools {
+    flex: 1 1 auto;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .lib-tools .search-field {
+    width: 100%;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 620px : landing compaction begins
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 620px) {
+  .landing-nav {
+    height: 62px;
+    gap: 10px;
+    padding: 0 14px;
+  }
+
+  .landing-nav-actions {
+    gap: 6px;
+  }
+
+  .landing-nav-actions .btn {
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 10px;
+    font-size: 12.5px;
+  }
+
+  .hero {
+    gap: 34px;
+    padding: 32px 16px 46px;
+  }
+
+  .hero-copy h1 {
+    margin: 16px 0 16px;
+  }
+
+  .hero-cta {
+    gap: 10px;
+    margin-top: 24px;
+  }
+
+  .hero-cta .btn {
+    flex: 1 1 180px;
+  }
+
+  .hero-proof {
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: 26px;
+  }
+
+  .hero-proof p {
+    font-size: 11.5px;
+  }
+
+  .float-card {
+    display: none;
+  }
+
+  .section {
+    padding: 56px 16px 0;
+  }
+
+  .section-head {
+    margin-bottom: 26px;
+  }
+
+  .bento-card {
+    padding: 20px;
+  }
+
+  .how-card {
+    padding: 20px;
+  }
+
+  .mode-showcase {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mode-showcase .mode-card {
+    padding: 18px 16px 20px;
+  }
+
+  .cap-artifact-row {
+    flex-direction: column;
+  }
+
+  .mock-body {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .mock-side {
+    display: none;
+  }
+
+  .autopilot-band-inner {
+    padding: 30px 18px;
+    border-radius: 22px;
+  }
+
+  .landing-foot {
+    margin-top: 56px;
+  }
+
+  .landing-foot-inner {
+    padding: 34px 16px 26px;
+  }
+
+  .foot-links {
+    flex-wrap: wrap;
+    gap: 24px 36px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 560px : tighter cards, single-column templates, data rows wrap
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 560px) {
+  .template-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auto-toolbar .search-field {
+    max-width: none;
+  }
+
+  .composer-hint > span:first-child {
+    display: none;
+  }
+
+  .composer-hint {
+    justify-content: center;
+  }
+
+  .run-row-top {
+    gap: 5px 7px;
+  }
+
+  .lib-banner .btn {
+    margin-left: 23px;
+  }
+
+  .data-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .data-row-copy {
+    flex: 1 1 170px;
+  }
+
+  .data-row > .btn {
+    flex: 1 1 100%;
+    margin-top: 2px;
+  }
+
+  .profile-avatar-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .profile-avatar-picker {
+    flex: 1 1 190px;
+  }
+
+  .pref-model-select {
+    max-width: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 520px : status tiles go single column, settings toggles + landing CTAs
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 520px) {
+  .status-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pref-toggle-row {
+    align-items: flex-start;
+    padding: 10px 11px;
+  }
+
+  .pref-toggle-row .switch {
+    margin-top: 1px;
+  }
+
+  .autopilot-band-cta {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .autopilot-band-cta .btn {
+    width: 100%;
+  }
+
+  .autopilot-band-cta .autopilot-note {
+    justify-content: center;
+  }
+
+  .auth-card {
+    padding: 24px 20px 22px;
+  }
+
+  .auth-main {
+    padding: 22px 14px 28px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 480px : small phones
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 480px) {
+  .landing-nav-actions .btn-ghost {
+    padding: 0 10px;
+  }
+
+  .artifact-actions {
+    flex-basis: 100%;
+  }
+
+  .artifact-kind-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+
+  .modal-head {
+    padding: 18px 16px 0;
+  }
+
+  .modal-title {
+    font-size: 23px;
+  }
+
+  .modal-body {
+    padding: 14px 16px 18px;
+  }
+
+  .modal-foot {
+    padding: 12px 16px;
+  }
+
+  .palette-foot {
+    gap: 8px 10px;
+    padding: 8px 12px;
+  }
+
+  .palette-brand {
+    margin-left: 0;
+  }
+
+  .verify-form-row .verify-otp {
+    flex: 1 1 150px;
+    width: auto;
+  }
+
+  .lib-banner .btn {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+
+  .auto-stat {
+    padding: 12px;
+    gap: 9px;
+  }
+
+  .auto-stat strong {
+    font-size: 19px;
+  }
+
+  .lib-stat {
+    padding: 11px 12px;
+    gap: 9px;
+  }
+
+  .settings-card-icon {
+    width: 34px;
+    height: 34px;
+  }
+
+  .type-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mode-cards .mode-card {
+    padding: 11px 10px 12px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 420px : compact model button + header actions
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 420px) {
+  .landing-nav {
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .landing-nav-actions {
+    gap: 5px;
+  }
+
+  .landing-nav-actions .btn {
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .model-btn {
+    gap: 6px;
+    padding: 4px 7px 4px 5px;
+  }
+
+  .model-btn-glyph {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+  }
+
+  .model-btn-text em {
+    display: none;
+  }
+
+  .model-btn-text strong {
+    max-width: 92px;
+  }
+
+  .ws-head-right {
+    gap: 4px;
+  }
+
+  .ws-panel-toggle {
+    width: 34px;
+    height: 34px;
+  }
+
+  .settings-head-user {
+    padding: 6px 10px 6px 7px;
+  }
+
+  .auto-section-head h2 {
+    font-size: 16px;
+  }
+
+  .profile-avatar-preview {
+    width: 54px;
+    height: 54px;
+    border-radius: 15px;
+    font-size: 19px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   <= 380px : very small phones
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 380px) {
+  .landing-links {
+    display: none;
+  }
+
+  .hero-copy h1 {
+    font-size: clamp(38px, 12vw, 48px);
+  }
+
+  .hero-stage .mock-window {
+    border-radius: 14px;
+  }
+
+  .stat strong {
+    font-size: 28px;
+  }
+
+  .lib-stats,
+  .auto-stats {
+    gap: 8px;
+  }
+
+  .ws-head {
+    padding: 9px 10px;
+  }
+
+  .composer-wrap {
+    padding: 5px 8px 8px;
+  }
+
+  .ws-messages {
+    padding: 16px 10px 12px;
+  }
+
+  .ws-welcome-scroll {
+    padding: 18px 10px 14px;
+  }
+
+  .page-inner {
+    padding: 16px 10px 36px;
+  }
+
+  .settings-card-head {
+    padding: 12px 12px 10px;
+  }
+
+  .settings-card-body {
+    padding: 12px 12px 14px;
+  }
+
+  .artifact-topbar {
+    padding: 10px 10px 10px 12px;
+  }
+
+  .artifact-ident {
+    gap: 9px;
+    flex-basis: 180px;
+  }
+
+  .artifact-tabs {
+    padding: 6px 8px 0;
+  }
+
+  .artifact-stage,
+  .artifact-edit {
+    padding: 10px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Touch devices: conversation row actions are always reachable
+   -------------------------------------------------------------------------- */
+
+@media (hover: none) and (pointer: coarse) {
+  .convo-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

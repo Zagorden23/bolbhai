@@ -1,0 +1,36 @@
+import { Link } from 'react-router-dom';
+
+export function LogoMark({ size = 30, glow = false }) {
+  return (
+    <span className={`logo-mark ${glow ? 'logo-mark-glow' : ''}`} style={{ width: size, height: size }} aria-hidden="true">
+      <svg viewBox="0 0 64 64" width={size} height={size}>
+        <defs>
+          <linearGradient id="bb-logo-grad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="#ffd98a" />
+            <stop offset="0.52" stopColor="#ffb347" />
+            <stop offset="1" stopColor="#ff6b2c" />
+          </linearGradient>
+        </defs>
+        <rect width="64" height="64" rx="17" fill="#10141d" />
+        <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="16.25" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1.5" />
+        <path
+          d="M17 15.5h19.2c9.2 0 14.1 4.7 14.1 11.6 0 4.4-2.3 7.6-5.8 9.2 4.6 1.5 7.5 5 7.5 10.1 0 7.9-5.9 12.6-15.6 12.6H17V15.5Zm10.5 8.8v8.9h7.4c2.8 0 4.4-1.6 4.4-4.5 0-2.9-1.6-4.4-4.4-4.4h-7.4Zm0 16.8v9.3h8.5c3.1 0 4.9-1.7 4.9-4.6 0-3-1.8-4.7-4.9-4.7h-8.5Z"
+          fill="url(#bb-logo-grad)"
+        />
+      </svg>
+    </span>
+  );
+}
+
+export function Logo({ to = '/', compact = false, size = 30 }) {
+  return (
+    <Link to={to} className="brand" aria-label="BolBhai home">
+      <LogoMark size={size} />
+      {!compact ? (
+        <span className="brand-word">
+          Bol<span>Bhai</span>
+        </span>
+      ) : null}
+    </Link>
+  );
+}

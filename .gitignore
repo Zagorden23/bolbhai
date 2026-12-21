@@ -1,21 +1,47 @@
-.omni/
-.claude/
-.github/
-.cursor/
-.kiro/
-.agents/
-.env.omni
-.omni/collector.json
+# dependencies
+node_modules/
+.pnpm-store/
+
+# env & secrets
 .env
 .env.*
 !.env.example
-.bolbhai-tokens.json
-.bolbhai-agents.json
-.bolbhai-users.json
-.bolbhai-macros.json
-.bolbhai-pipelines.json
+*.pem
+*.key
+
+# build output
+client/dist/
+dist/
+coverage/
+*.log
+
+# local data / legacy workspace artifacts (not part of the MERN app)
+.runs/
 runs/
-vendor/
 rea/
-__pycache__/
+vendor/
+app/
+bolbhai/
+tests/BolBhai.SelfTest/
+bolbhai.cmd
+.omni/
+.agents/
+.kiro/
+.claude/
+.cursor/
+.vscode/
+.github/
+.bolbhai-*
 *.pyc
+__pycache__/
+
+# local tooling
+.mcp.json
+server/.dev-*
+client/.vite-*
+
+# os
+.DS_Store
+Thumbs.db
+.env.omni
+.omni/collector.json
