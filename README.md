@@ -1,6 +1,6 @@
-# BolBhai — Skydive-Class Autonomous AI Workspace (Pure JS/JSX MERN)
+# BolBhai — an autonomous interactive AI agent
 
-BolBhai is a full-stack **MERN (MongoDB, Express, React 19, Node.js)** pure **JavaScript / JSX** (zero `.ts`/`.tsx`) agentic AI platform inspired by **OpenAI Skydive**.
+BolBhai is an autonomous interactive AI agent platform built on **MERN (MongoDB, Express, React 19, Node.js)** in pure **JavaScript / JSX** (zero `.ts`/`.tsx`).
 
 ## Core Real Features
 
