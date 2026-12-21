@@ -262,7 +262,7 @@ export default function SkydiveStudio() {
   const [timelineFilter, setTimelineFilter] = useState('all');
   const [routines, setRoutines] = useState([]);
   const [routineForm, setRoutineForm] = useState({ name: '', prompt: '', description: '' });
-  const [companionBridgeStatus, setCompanionBridgeStatus] = useState('checking');
+  const [companionBridgeStatus, setCompanionBridgeStatus] = useState('cloud');
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -320,14 +320,14 @@ export default function SkydiveStudio() {
   useEffect(() => {
     if (dockTab === 'timeline') refreshTimeline(timelineFilter);
     if (dockTab === 'routines') refreshRoutines();
-    if (dockTab === 'guard') {
-      // Honest probe for optional local Windows Companion Bridge
-      setCompanionBridgeStatus('checking');
-      fetch('http://127.0.0.1:8765/health', { signal: AbortSignal.timeout(900) })
-        .then((r) => setCompanionBridgeStatus(r.ok ? 'connected' : 'cloud'))
-        .catch(() => setCompanionBridgeStatus('cloud'));
-    }
   }, [dockTab, timelineFilter, refreshTimeline, refreshRoutines]);
+
+  const probeCompanionBridge = () => {
+    setCompanionBridgeStatus('checking');
+    fetch('http://127.0.0.1:8765/health', { signal: AbortSignal.timeout(900) })
+      .then((r) => setCompanionBridgeStatus(r.ok ? 'connected' : 'cloud'))
+      .catch(() => setCompanionBridgeStatus('cloud'));
+  };
 
   /* Listen for live DOM snapshots from the sandbox iframe */
   useEffect(() => {
@@ -1288,6 +1288,9 @@ export default function SkydiveStudio() {
                           : 'Cloud Browser Mode (Full web vision, voice & sandbox active)'}
                     </strong>
                   </span>
+                  <button type="button" className="btn btn-outline btn-sm" onClick={probeCompanionBridge} disabled={companionBridgeStatus === 'checking'}>
+                    Check local bridge (:8765)
+                  </button>
                 </div>
               </>
             ) : null}
