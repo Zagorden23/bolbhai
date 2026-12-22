@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import mongoose from 'mongoose';
 import { bridgeStatus, deliverDesktopEvents, deliverDesktopResult, pollForCommand } from './desktopBridge.js';
 import { resolveApproval } from './safetyGate.js';
-import { limitMs, pcPrompt, pcResting, runPcAgent } from './pcAgent.js';
+import { freePcModel, limitMs, pcPrompt, pcResting, runPcAgent } from './pcAgent.js';
 
 mongoose.set('bufferCommands', false); // the flight recorder is best-effort; there is no database here
 
@@ -123,6 +123,24 @@ test('a model that used up its quota rests until the time it names', async () =>
   assert.equal(out.status, 'error');
   assert.equal(pcResting(user, MODEL), true);
   assert.equal(pcResting(user, 'opencode:opencode/b-free'), false);
+});
+
+test('Auto takes a free OpenCode model, DeepSeek first, and leaves one that just failed alone', async () => {
+  const user = { _id: 'u4', prefs: { deviceId: 'pc4' } };
+  assert.equal(freePcModel(user), '', 'no computer');
+  const models = [['opencode/gpt-9', false], ['opencode/muse-ember-1.1-free', true], ['opencode/deepseek-v4.1-flash-free', true]].map(([id, free]) => ({ id, name: id, free }));
+  const engines = [{ id: 'agy', name: 'Antigravity', models: [{ id: 'x', name: 'x', free: true }] }, { id: 'opencode', name: 'OpenCode', models }];
+  const stop = fakeBridge('pc4', (cmd) => {
+    deliverDesktopResult('pc4', cmd.action === 'agent' ? { id: cmd.id, ok: false, error: 'It crashed.' } : { id: cmd.id, ok: true, engines });
+  });
+  for (let i = 0; i < 200 && !bridgeStatus('pc4').engines; i += 1) await tick();
+  const first = freePcModel(user);
+  assert.equal(first, 'opencode:opencode/deepseek-v4.1-flash-free');
+  await runPcAgent({ user, model: first, userText: 'hi' });
+  assert.equal(freePcModel(user), first, 'one crash of a model the user picked changes nothing');
+  await runPcAgent({ user, model: first, userText: 'hi', auto: true });
+  assert.equal(freePcModel(user), 'opencode:opencode/muse-ember-1.1-free');
+  stop();
 });
 
 test('pcPrompt carries the conversation, the new message and the files', () => {

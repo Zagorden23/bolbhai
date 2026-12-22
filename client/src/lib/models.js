@@ -13,6 +13,12 @@ export const EFFORTS = [
 /** Models that run in OpenCode or Antigravity on the user's own computer. */
 export const isPcModel = (id) => /^(agy|opencode):/.test(String(id || ''));
 
+/** Goes to OpenRouter's own sign-in page. It sends the browser back to Settings, connected. */
+export async function connectOpenRouter() {
+  const { url } = await api.post('/openrouter/connect', {});
+  window.location.assign(url);
+}
+
 /** The name to show for a model id. '' is Auto; an unknown id (for example a PC model while the PC is off) is shortened. */
 export function modelName(id, meta, bridge) {
   if (!id) return 'Auto';

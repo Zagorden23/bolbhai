@@ -22,6 +22,7 @@ test('thinkingLevel: never above the ask, and the lowest level when the ask is b
   assert.equal(thinkingLevel(helium, 'low'), 'low');
   assert.equal(thinkingLevel(['low', 'medium', 'high'], 'max'), 'high');
   assert.equal(thinkingLevel(['high'], 'low'), 'high');
+  assert.deepEqual(['low', 'medium', 'very_high', 'max'].map((e) => thinkingLevel(['low', 'high', 'max'], e)), ['low', 'low', 'high', 'max']);
   assert.equal(thinkingLevel(undefined, 'high'), undefined);
 });
 

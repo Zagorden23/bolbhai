@@ -11,8 +11,8 @@ import { cleanString, truncate } from '../utils/validate.js';
 // Google's and OpenCode's terms do not allow using those accounts as a model API for another agent, so
 // never feed BolBhai's tools, or another user's messages, through here.
 
-const RUN_LIMIT_MS = 15 * 60_000;
-const HISTORY_CHARS = 24_000;
+const RUN_LIMIT_MS = 60 * 60_000;
+const HISTORY_CHARS = 400_000; // about 100,000 tokens, which every model there can read next to its own work
 const ENGINE_NAMES = { opencode: 'OpenCode', agy: 'Google Antigravity' };
 const MODE_HINT = {
   chat: 'Answer the user directly.',
@@ -37,6 +37,22 @@ export function limitMs(message) {
 }
 
 export const pcResting = (user, model) => (resting.get(`${activeDevice(user)}|${model}`) || 0) > Date.now();
+
+// OpenCode's free models only work inside OpenCode itself, so Auto can use them on a connected computer only.
+// https://opencode.ai/docs/zen/ ("Free-tier chat models require OpenCode"). DeepSeek first: strong, and it keeps nothing.
+const FREE_FIRST = ['deepseek', 'muse-ember', 'mimo'];
+const AUTO_REST_MS = 10 * 60_000;
+
+/** The free OpenCode model Auto may use on the user's computer right now, or ''. */
+export function freePcModel(user) {
+  if (!pcReady(user)) return '';
+  const rank = (m) => (FREE_FIRST.findIndex((name) => m.id.includes(name)) + 1 || FREE_FIRST.length + 1);
+  const free = (bridgeStatus(activeDevice(user)).engines || [])
+    .filter((e) => e.id === 'opencode')
+    .flatMap((e) => e.models)
+    .filter((m) => m.free && !pcResting(user, m.id));
+  return free.sort((a, b) => rank(a) - rank(b))[0]?.id || '';
+}
 
 export function pcModelName(user, model) {
   const known = bridgeStatus(activeDevice(user)).engines?.flatMap((e) => e.models).find((m) => m.id === model);
@@ -65,6 +81,7 @@ export async function runPcAgent({
   history = [],
   userText = '',
   assets = [],
+  auto = false, // Auto picked this model, not the user
   signal,
   emit = () => {},
 }) {
@@ -204,7 +221,7 @@ export async function runPcAgent({
     else {
       status = 'error';
       error = err.message;
-      const rest = limitMs(error);
+      const rest = limitMs(error) || (auto ? AUTO_REST_MS : 0); // Auto does not run into the same wall every time
       if (rest) resting.set(`${device}|${model}`, Date.now() + rest);
     }
     if (bridgeStatus(device).info?.agents) {

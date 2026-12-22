@@ -7,9 +7,10 @@ import { Asset } from '../models/Asset.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
 import { findModel, isPcModel, modelChoice, resolveModel } from '../services/providers.js';
+import { openRouterKey } from '../services/openRouter.js';
 import { cleanEffort } from '../services/effort.js';
 import { runAgent, extractFinalText, deriveTitle } from '../services/agent.js';
-import { runPcAgent, pcModelName, pcReady, pcResting } from '../services/pcAgent.js';
+import { freePcModel, runPcAgent, pcModelName, pcReady, pcResting } from '../services/pcAgent.js';
 import { resolveApproval, cancelApprovalsForUser } from '../services/safetyGate.js';
 import { trackRun, stopRuns } from '../services/desktopBridge.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
@@ -19,10 +20,14 @@ export const chatRouter = Router();
 chatRouter.use(requireAuth);
 
 const MODES = ['chat', 'agent', 'research', 'create', 'guide', 'act'];
+const MAX_MESSAGE = 200_000;
+const HISTORY_CHARS = 2_500_000; // as much as the largest model can read; providers.js cuts it down for the others
+const HISTORY_MESSAGES = 1000;
 
 const chatLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
-  limit: 90,
+  limit: 300,
+  keyGenerator: (req) => String(req.user._id),
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { error: 'You are sending requests very quickly. Take a short breather and try again.' },
@@ -43,7 +48,7 @@ chatRouter.post(
   asyncHandler(async (req, res) => {
     const rawMessage = typeof req.body?.message === 'string' ? req.body.message : '';
     const message = rawMessage.trim();
-    if (message.length > 20000) throw new HttpError(400, 'Message is too long (max 20,000 characters).');
+    if (message.length > MAX_MESSAGE) throw new HttpError(400, 'Message is too long (max 200,000 characters).');
     if (!message && !(Array.isArray(req.body?.attachments) && req.body.attachments.length) && !req.body?.inlineFrame?.dataUrl) {
       throw new HttpError(400, 'Write a message, share a live screen frame, or attach a file first.');
     }
@@ -90,30 +95,38 @@ chatRouter.post(
     if (isPcModel(choice) && (mode === 'guide' || mode === 'act')) choice = '';
     // That computer is off, or the model there is at its limit: BolBhai's own AI answers this one, and the choice stays.
     const pcOff = isPcModel(choice) && (!pcReady(req.user) || pcResting(req.user, choice));
-    const onPc = isPcModel(choice) && !pcOff;
-    const selected = onPc ? { id: choice, name: pcModelName(req.user, choice) } : resolveModel(pcOff ? '' : choice, effort);
+    const eyes = Boolean(inlineFrame) || assets.some((a) => /^image\//.test(a.mime));
+    const best = resolveModel(pcOff ? '' : choice, effort, { key: openRouterKey(req.user), eyes });
+    // Auto: free OpenRouter models, then free OpenCode models on the user's computer, then Gemini. OpenCode cannot use
+    // BolBhai's own tools, so outside Chat and Research it only steps in when nothing else is left.
+    const spare = !isPcModel(choice) && mode !== 'guide' && mode !== 'act' ? freePcModel(req.user) : '';
+    const autoPc = !choice && spare && !eyes && ['chat', 'research'].includes(mode) && best?.provider !== 'openrouter';
+    const pcModel = autoPc ? spare : isPcModel(choice) && !pcOff ? choice : '';
+    const selected = pcModel ? { id: pcModel, name: pcModelName(req.user, pcModel) } : best;
     if (!selected) {
       const err = new HttpError(503, 'No AI provider is configured on this server yet. Add GEMINI_API_KEY and restart.', 'no_provider');
       throw err;
     }
 
     // Load prior history before writing the new user message.
-    let history = [];
+    const history = [];
     if (convo) {
-      const prior = await Message.find({ conversationId: convo._id, userId: req.user._id })
-        .sort({ createdAt: -1, _id: -1 })
-        .limit(28)
-        .lean();
-      history = prior
-        .reverse()
-        .filter((m) => m.status !== 'error' && (m.content || '').trim())
-        .map((m) => ({
-          role: m.role,
-          content:
-            m.role === 'assistant'
-              ? m.content.slice(0, 12000)
-              : `${m.content}${m.attachments?.length ? `\n[User attached ${m.attachments.length} file(s)]` : ''}`.slice(0, 12000),
-        }));
+      // Sorted by the index alone, because a long chat is too large to sort in memory.
+      const newestFirst = Message.find({ conversationId: convo._id, userId: req.user._id })
+        .sort({ createdAt: -1 })
+        .limit(HISTORY_MESSAGES)
+        .select('role content status attachments')
+        .lean()
+        .cursor();
+      let room = HISTORY_CHARS;
+      for await (const m of newestFirst) {
+        if (m.status === 'error' || !(m.content || '').trim()) continue;
+        room -= m.content.length;
+        if (room < 0) break;
+        const files = m.role === 'user' && m.attachments?.length ? `\n[User attached ${m.attachments.length} file(s)]` : '';
+        history.push({ role: m.role, content: m.content + files });
+      }
+      history.reverse();
     }
 
     if (!convo) {
@@ -213,17 +226,20 @@ chatRouter.post(
         signal: ac.signal,
         emit: (event) => writeEvent(res, event),
       };
-      result = await (onPc ? runPcAgent : runAgent)(run);
-      const standIn = onPc && result.status === 'error' && !ac.signal.aborted && resolveModel('', effort);
-      if (standIn) {
-        // The program on the PC gave up (often its own quota). The user still gets an answer, and is told who gives it.
+      result = await (pcModel ? runPcAgent({ ...run, model: pcModel, auto: autoPc }) : runAgent(run));
+      // One side gave up (often a used-up quota). The user still gets an answer, and is told who gives it.
+      const standIn = pcModel ? best && { run: runAgent, model: '' } : result.limited && spare && { run: runPcAgent, model: spare, auto: true };
+      if (standIn && result.status === 'error' && !ac.signal.aborted) {
         const first = result;
-        const text = `_${selected.name} stopped: ${first.error} BolBhai's own AI is carrying on._\n\n`;
+        const text = pcModel
+          ? `_${selected.name} stopped: ${first.error} BolBhai's own AI is carrying on._\n\n`
+          : `_BolBhai's own free AI models are at their limit, so ${pcModelName(req.user, spare)} on your computer is carrying on._\n\n`;
         run.emit({ type: 'delta', text });
         const tried = first.blocks.filter((b) => b.type === 'tool').map((b) => `- ${b.label} (${b.status})`);
-        result = await runAgent({
+        result = await standIn.run({
           ...run,
-          model: '',
+          model: standIn.model,
+          auto: standIn.auto,
           userText: tried.length
             ? `${message}\n\n[Another AI program began this and had to stop. Steps it tried:\n${tried.join('\n')}\nCheck what is already done before you repeat anything.]`
             : message,

@@ -257,8 +257,12 @@
   vertical-align: -2px;
 }
 
-.model-menu-note a {
+.model-menu-note a,
+.model-menu-note button {
   justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
   font-weight: 700;
   color: var(--amber-2);
 }

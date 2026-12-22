@@ -62,6 +62,7 @@ import {
 } from '../lib/utils.js';
 
 const MODE_ORDER = ['chat', 'agent', 'research', 'create'];
+const MAX_MESSAGE = 200_000; // the server refuses more (routes/chat.js)
 
 const MODE_META = {
   chat: { label: 'Chat', icon: MessageSquare, blurb: 'Quick, focused answers', color: '#7cc4ff' },
@@ -757,8 +758,8 @@ export default function Workspace() {
     }
     const ready = current.filter((a) => a.id);
     if (!text && !ready.length) return;
-    if (text.length > 20000) {
-      notify('Message is too long (max 20,000 characters).', 'warning');
+    if (text.length > MAX_MESSAGE) {
+      notify('Message is too long (max 200,000 characters).', 'warning');
       return;
     }
 
@@ -1473,7 +1474,7 @@ export default function Workspace() {
                         : PLACEHOLDERS[mode] || 'Ask BolBhai anything…'
                   }
                   rows={1}
-                  maxLength={20000}
+                  maxLength={MAX_MESSAGE}
                   aria-label="Message BolBhai"
                   disabled={loading}
                 />

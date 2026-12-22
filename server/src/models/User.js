@@ -43,6 +43,8 @@ const userSchema = new mongoose.Schema(
     // Pairing from before an account could have several computers; moved to a Device on its next poll.
     bridgeTokenHash: { type: String, select: false, index: true, sparse: true },
     lastActiveAt: { type: Date },
+    // The key of the user's own OpenRouter account, encrypted (services/openRouter.js). Never send it anywhere else.
+    openRouterKey: { type: String },
     // Suggested automations the user said no to, as their key words (see services/habits.js).
     dismissedHabits: { type: [String], default: [] },
   },
@@ -66,6 +68,7 @@ userSchema.methods.toPublic = function toPublic() {
       autoScreenContext: Boolean(this.prefs?.autoScreenContext),
       guardMode: this.prefs?.guardMode !== false,
     },
+    openRouter: Boolean(this.openRouterKey),
     createdAt: this.createdAt,
   };
 };

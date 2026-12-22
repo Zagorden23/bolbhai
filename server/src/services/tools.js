@@ -17,7 +17,8 @@ import { sendDesktopCommand } from './desktopBridge.js';
 import { computeNextRun, normalizeTimezone, parseTime, describeSchedule } from '../utils/scheduleUtils.js';
 import { truncate, clampInt, cleanString, escapeRegex } from '../utils/validate.js';
 
-const MAX_TOOL_RESULT = 14000;
+const MAX_TOOL_RESULT = 60_000;
+const READ_CHARS = 50_000; // the most text one tool hands to the AI
 
 /* ------------------------------------------------------------------ */
 /* Tool schemas                                                        */
@@ -36,7 +37,7 @@ const readUrlSchema = {
   type: 'object',
   properties: {
     url: { type: 'string', description: 'Full http(s) URL to read.' },
-    max_chars: { type: 'integer', description: 'Maximum characters of page text to return (1000-12000).' },
+    max_chars: { type: 'integer', description: 'Maximum characters of page text to return (1000-50000). Default 12000.' },
   },
   required: ['url'],
 };
@@ -736,7 +737,7 @@ async function implReadUrl(args, ctx) {
   if (!raw) throw new Error('A URL is required.');
   let normalized = raw;
   if (!/^https?:\/\//i.test(normalized)) normalized = `https://${normalized}`;
-  const maxChars = clampInt(args.max_chars, 1000, 12000, 7000);
+  const maxChars = clampInt(args.max_chars, 1000, READ_CHARS, 12_000);
 
   const { res, finalUrl } = await safeFetch(normalized, { signal: ctx.signal, timeoutMs: 18000 });
   if (!res.ok) {
@@ -919,7 +920,7 @@ async function implReadArtifact(args, ctx) {
       kind: doc.kind,
       description: doc.description,
       language: doc.language,
-      content: full.length > 16000 ? `${full.slice(0, 16000)}\n\n[Truncated ${full.length - 16000} chars]` : full,
+      content: truncate(full, READ_CHARS),
     },
     display: { artifact: doc.toPublic(), readOnly: true },
   };

@@ -4,7 +4,8 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, Check, ChevronDown, Laptop, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { cn } from '../lib/utils.js';
-import { EFFORTS, isPcModel, modelName, useBridge } from '../lib/models.js';
+import { useApp } from '../context/AppContext.jsx';
+import { connectOpenRouter, EFFORTS, isPcModel, modelName, useBridge } from '../lib/models.js';
 
 /**
  * Button + dropdown shared by the model and the effort picker.
@@ -136,6 +137,36 @@ function Option({ active, name, tag, text, onPick }) {
   );
 }
 
+const isFreeOpenCode = (m) => m.free && m.id.startsWith('opencode:');
+
+/** One provider's models under its name. */
+function ModelGroup({ name, models, value, pick }) {
+  if (!models.length) return null;
+  return (
+    <div role="group" aria-label={name}>
+      <div className="model-menu-engine">{name}</div>
+      {models.map((m) => (
+        <Option key={m.id} active={value === m.id} name={m.name} tag={m.tag || (m.free ? 'Free' : 'Your plan')} text={m.description} onPick={() => pick(m.id)} />
+      ))}
+    </div>
+  );
+}
+
+function ConnectOpenRouter() {
+  const { notify } = useApp();
+  return (
+    <div role="group" aria-label="OpenRouter">
+      <div className="model-menu-engine">OpenRouter · free</div>
+      <div className="model-menu-note">
+        <span>GLM 5.3, INTELLECT-4, Particle-1 and more, with your own free requests every day. Connect a free account once.</span>
+        <button type="button" onClick={() => connectOpenRouter().catch((err) => notify(err.message, 'error'))}>
+          Connect OpenRouter
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ComputerModels({ bridge, value, pick }) {
   const connect = (text, action) => (
     <div className="model-menu-note">
@@ -169,28 +200,30 @@ function ComputerModels({ bridge, value, pick }) {
       </div>
     );
   }
-  return bridge.engines.map((engine) => (
-    <div key={engine.id} role="group" aria-label={engine.name}>
-      <div className="model-menu-engine">{engine.name}</div>
-      {engine.error ? (
+  return bridge.engines.map((engine) =>
+    engine.error ? (
+      <div key={engine.id} role="group" aria-label={engine.name}>
+        <div className="model-menu-engine">{engine.name}</div>
         <div className="model-menu-note">
           <span>{engine.error}</span>
         </div>
-      ) : null}
-      {engine.models.map((m) => (
-        <Option key={m.id} active={value === m.id} name={m.name} tag={m.free ? 'Free' : 'Your plan'} onPick={() => pick(m.id)} />
-      ))}
-    </div>
-  ));
+      </div>
+    ) : (
+      <ModelGroup key={engine.id} name={engine.name} models={engine.models.filter((m) => !isFreeOpenCode(m))} value={value} pick={pick} />
+    ),
+  );
 }
 
 export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
+  const { user } = useApp();
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [overrideBridge, setOverrideBridge] = useState(null);
   const polledBridge = useBridge(open || isPcModel(value));
   const bridge = overrideBridge?.lastSeen && (!polledBridge?.lastSeen || overrideBridge.lastSeen >= polledBridge.lastSeen) ? overrideBridge : polledBridge;
   const models = meta?.models || [];
+  const openRouter = user?.openRouter || meta?.openRouterShared;
+  const freeOnPc = (bridge?.engines || []).flatMap((e) => e.models).filter(isFreeOpenCode);
   const onPc = isPcModel(value);
   const pick = (id) => {
     onChange(id);
@@ -232,12 +265,16 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
             active={!value}
             name="Auto"
             tag="Recommended"
-            text="Starts with the best model for your effort level and switches if one reaches its free limit."
+            text="Free OpenRouter models first, then free OpenCode models on your PC, then Gemini. It switches by itself when one reaches its limit."
             onPick={() => pick('')}
           />
-          {models.map((m) => (
-            <Option key={m.id} active={value === m.id} name={m.name} tag={m.tag} text={m.description} onPick={() => pick(m.id)} />
-          ))}
+          {openRouter ? (
+            <ModelGroup name="OpenRouter · free" models={models.filter((m) => m.provider === 'openrouter')} value={value} pick={pick} />
+          ) : (
+            <ConnectOpenRouter />
+          )}
+          <ModelGroup name="OpenCode on your PC · free" models={freeOnPc} value={value} pick={pick} />
+          <ModelGroup name="Google Gemini · free" models={models.filter((m) => m.provider !== 'openrouter')} value={value} pick={pick} />
         </>
       ) : (
         <div className="model-menu-empty">

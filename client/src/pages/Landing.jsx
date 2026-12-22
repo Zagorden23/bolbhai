@@ -198,7 +198,7 @@ export default function Landing() {
                 {liveStatus ? (
                   <>
                     MongoDB {liveStatus.db ? 'connected' : 'offline'} ·{' '}
-                    {liveStatus.providerConfigured ? `${liveStatus.modelCount || 5} live Gemini models ready` : 'Configure GEMINI_API_KEY'} · v{liveStatus.version}
+                    {liveStatus.providerConfigured ? `${liveStatus.modelCount || 5} live AI models ready` : 'Configure GEMINI_API_KEY'} · v{liveStatus.version}
                   </>
                 ) : (
                   <>

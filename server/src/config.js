@@ -36,6 +36,10 @@ export const GEMINI_BASE_URL = (
   process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai'
 ).replace(/\/$/, '');
 
+// Optional: one OpenRouter key for everybody who has not connected their own free account.
+export const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
+export const OPENROUTER_BASE_URL = (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '');
+
 export const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 export const OPENAI_BASE_URL = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
 export const OPENAI_MODEL = process.env.OPENAI_MODEL || '';
@@ -69,6 +73,6 @@ export function publicConfig() {
     version: APP_VERSION,
     env: nodeEnv,
     mailConfigured: MAIL_CONFIGURED,
-    providerConfigured: Boolean(GEMINI_API_KEY || (OPENAI_API_KEY && OPENAI_MODEL)),
+    providerConfigured: Boolean(GEMINI_API_KEY || OPENROUTER_API_KEY || (OPENAI_API_KEY && OPENAI_MODEL)),
   };
 }

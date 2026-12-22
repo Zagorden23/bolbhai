@@ -5,12 +5,12 @@ import { Conversation } from '../models/Conversation.js';
 import { Schedule, ScheduleRun } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { AuditEvent } from '../models/AuditEvent.js';
-import { availableModels, providerStatus, resolveModel } from '../services/providers.js';
+import { allCatalogModels, availableModels, providerStatus, resolveModel } from '../services/providers.js';
 import { EFFORTS } from '../services/effort.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/validate.js';
 import { isDbReady } from '../db.js';
-import { APP_VERSION, MAIL_CONFIGURED, GEMINI_API_KEY, OPENAI_API_KEY, OPENAI_MODEL } from '../config.js';
+import { APP_VERSION, OPENROUTER_API_KEY, publicConfig } from '../config.js';
 import { toolsForMode } from '../services/tools.js';
 
 export const metaRouter = Router();
@@ -62,8 +62,9 @@ export const MODES = [
 
 metaRouter.get('/models', (req, res) => {
   res.json({
-    models: availableModels(),
-    defaultModel: resolveModel('', 'high')?.id || '',
+    models: allCatalogModels(), // the OpenRouter ones need the user's own account, unless the server shares one
+    openRouterShared: Boolean(OPENROUTER_API_KEY),
+    defaultModel: resolveModel('', 'high', { key: OPENROUTER_API_KEY })?.id || '',
     efforts: EFFORTS,
     providers: providerStatus(),
     modes: MODES,
@@ -73,14 +74,14 @@ metaRouter.get('/models', (req, res) => {
 });
 
 metaRouter.get('/status', (req, res) => {
-  const models = availableModels();
+  const { providerConfigured, mailConfigured } = publicConfig();
   res.json({
     ok: true,
     db: isDbReady(),
-    providerConfigured: Boolean(GEMINI_API_KEY || (OPENAI_API_KEY && OPENAI_MODEL)),
-    modelCount: models.length,
-    topModel: resolveModel('', 'high')?.name || '',
-    mailConfigured: MAIL_CONFIGURED,
+    providerConfigured,
+    modelCount: availableModels(OPENROUTER_API_KEY).length,
+    topModel: resolveModel('', 'high', { key: OPENROUTER_API_KEY })?.name || '',
+    mailConfigured,
     version: APP_VERSION,
     time: new Date().toISOString(),
   });

@@ -19,6 +19,7 @@ import { bridgeRouter } from './routes/bridge.js';
 import { cloudRouter } from './routes/cloud.js';
 import { insightsRouter } from './routes/insights.js';
 import { voiceRouter } from './routes/voice.js';
+import { openRouterRouter } from './routes/openRouter.js';
 import { openIdConfiguration, publicKeys } from './services/cloudIdentity.js';
 import { isDbReady } from './db.js';
 import { log } from './utils/logger.js';
@@ -89,7 +90,7 @@ export function createApp() {
 
   const apiLimiter = rateLimit({
     windowMs: 5 * 60 * 1000,
-    limit: 900,
+    limit: 3000,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     skip: (req) => req.path === '/health' || req.path === '/bridge/event',
@@ -115,6 +116,7 @@ export function createApp() {
   app.use('/api/cloud', cloudRouter);
   app.use('/api/insights', insightsRouter);
   app.use('/api/voice', voiceRouter);
+  app.use('/api/openrouter', openRouterRouter);
 
   app.use('/api', (req, res) => {
     res.status(404).json({ error: 'API route not found.' });

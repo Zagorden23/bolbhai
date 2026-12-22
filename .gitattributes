@@ -1,0 +1,5 @@
+# Keep every text file LF on all platforms (Windows checkouts included).
+* text=auto eol=lf
+*.png binary
+*.woff binary
+*.woff2 binary

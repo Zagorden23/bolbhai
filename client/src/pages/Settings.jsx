@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   AudioLines,
@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import Modal from '../components/Modal.jsx';
 import { BrandName, withBrand } from '../components/Logo.jsx';
+import OpenRouterAccount from '../components/OpenRouterAccount.jsx';
 import Orrery from '../components/Orrery.jsx';
 import { EFFORTS, isPcModel, modelName, useBridge } from '../lib/models.js';
 import { useApp } from '../context/AppContext.jsx';
@@ -461,6 +462,17 @@ export default function Settings() {
     document.title = 'Settings · BolBhai';
   }, []);
 
+  // Back from OpenRouter's sign-in page.
+  const [search, setSearch] = useSearchParams();
+  const openRouterResult = search.get('openrouter');
+  useEffect(() => {
+    if (!openRouterResult) return;
+    if (openRouterResult === 'connected') notify('OpenRouter is connected. Auto now starts with its free models.', 'success');
+    else notify('OpenRouter could not be connected. Please try again.', 'error');
+    setSearch({}, { replace: true });
+    document.getElementById('preferences')?.scrollIntoView({ block: 'start' });
+  }, [openRouterResult, notify, setSearch]);
+
   // Highlight the section currently in view.
   useEffect(() => {
     const root = mainRef.current;
@@ -488,7 +500,10 @@ export default function Settings() {
 
   const modes = meta?.modes?.length ? [...meta.modes].sort((a, b) => MODE_ORDER.indexOf(a.id) - MODE_ORDER.indexOf(b.id)) : MODE_ORDER.map((id) => ({ id, ...MODE_META[id] }));
   const models = meta?.models || [];
-  const providers = meta?.providers || [];
+  const openRouter = user.openRouter || meta?.openRouterShared;
+  const providers = (meta?.providers || []).map((p) =>
+    p.id === 'openrouter' && user.openRouter ? { ...p, configured: true, detail: 'Your own free account is connected' } : p,
+  );
 
   /* ---------------------------- handlers ---------------------------- */
 
@@ -832,11 +847,17 @@ export default function Settings() {
                         aria-label="Default model"
                       >
                         <option value="">Auto — let BolBhai pick (recommended)</option>
-                        {models.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name}
-                            {m.tag ? ` · ${m.tag}` : ''}
-                          </option>
+                        {[...new Set(models.map((m) => m.providerName))].map((name) => (
+                          <optgroup key={name} label={name === 'OpenRouter' && !openRouter ? 'OpenRouter (connect it below)' : name}>
+                            {models
+                              .filter((m) => m.providerName === name)
+                              .map((m) => (
+                                <option key={m.id} value={m.id} disabled={m.provider === 'openrouter' && !openRouter}>
+                                  {m.name}
+                                  {m.tag ? ` · ${m.tag}` : ''}
+                                </option>
+                              ))}
+                          </optgroup>
                         ))}
                         {(bridge?.engines || []).map((engine) => (
                           <optgroup key={engine.id} label={`${engine.name} on your PC (Chat only)`}>
@@ -869,6 +890,7 @@ export default function Settings() {
                         {models.length ? `${models.length} model${models.length === 1 ? '' : 's'} available on this workspace` : 'Models load from the workspace provider'}
                       </span>
                     </div>
+                    <OpenRouterAccount />
                   </div>
 
                   {bridge?.cloud?.available ? (
@@ -1107,7 +1129,7 @@ export default function Settings() {
                     <div className="status-tile-copy">
                       <span className="status-tile-label">AI provider</span>
                       <strong>{status ? (aiOk ? 'Connected' : 'Not configured') : '—'}</strong>
-                      <em>{providers[0]?.detail || (aiOk ? 'Ready to run agents' : 'Add an API key on the server')}</em>
+                      <em>{providers.find((p) => p.configured)?.detail || (aiOk ? 'Ready to run agents' : 'Add an API key on the server')}</em>
                     </div>
                     <span className="status-dot" />
                   </div>

@@ -3,7 +3,21 @@ import assert from 'node:assert/strict';
 
 process.env.GEMINI_API_KEY = 'test-key';
 process.env.OPENAI_API_KEY = '';
-const { cooldownMs, firstContentMs, isPcModel, modelChain, modelChoice, streamChat, totalCallMs } = await import('./providers.js');
+process.env.OPENROUTER_API_KEY = '';
+const {
+  chainWaitMs,
+  cooldownMs,
+  firstContentMs,
+  fitHistory,
+  isPcModel,
+  modelChain,
+  modelChoice,
+  openRouterRest,
+  OPENROUTER_MODELS,
+  streamChat,
+  toolCallsFor,
+  totalCallMs,
+} = await import('./providers.js');
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -33,6 +47,72 @@ test('modelChoice: Auto is empty, unknown ids are refused, models on the PC are 
   assert.equal(modelChoice('opencode:opencode/deepseek-v4.1-flash-free'), 'opencode:opencode/deepseek-v4.1-flash-free');
   assert.equal(modelChoice('gemini-2.5-flash-lite'), null);
   assert.equal(isPcModel('agy:gemini-4-neon & calc'), false);
+});
+
+test('with an OpenRouter account the free models there come before Gemini; pictures start with Gemini', () => {
+  assert.ok(OPENROUTER_MODELS.every((m) => m.id.endsWith(':free')), 'nothing that could cost money');
+  for (const effort of ['low', 'medium', 'high', 'max']) {
+    const chain = modelChain('', effort, { key: 'k' }).map((m) => m.provider);
+    assert.equal(chain.lastIndexOf('openrouter') + 1, chain.indexOf('google'), effort);
+  }
+  assert.equal(modelChain('', 'high', { key: 'k' })[0].id, 'z-ai/glm-5.3:free');
+  assert.equal(modelChain('', 'low', { key: 'k' })[0].id, 'particle-ai/particle-1:free');
+  assert.equal(modelChain('gemini-helium', 'low', { key: 'k' })[0].id, 'gemini-helium', "the user's pick goes first");
+  assert.ok(modelChain('z-ai/glm-5.3:free', 'high').every((m) => m.provider === 'google'), 'no account, no OpenRouter');
+  const eyes = modelChain('z-ai/glm-5.3:free', 'high', { key: 'k', eyes: true });
+  assert.equal(eyes[0].provider, 'google');
+  assert.ok(eyes.every((m) => m.vision) && eyes.some((m) => m.provider === 'openrouter'));
+});
+
+test('openRouterRest: the free requests of the day or minute and a refused key rest the whole account', () => {
+  const now = Date.parse('2026-12-22T22:00:00Z');
+  const rest = (status, raw, headers) => openRouterRest(status, raw, new Headers(headers), now);
+  assert.deepEqual(rest(429, 'Rate limit exceeded: free-models-per-day'), { ms: 2 * 3600_000, account: true });
+  assert.deepEqual(rest(429, 'Rate limit exceeded: free-models-per-min'), { ms: 60_000, account: true });
+  assert.deepEqual(rest(429, 'Rate limit exceeded', { 'x-ratelimit-reset': String(now + 5000) }), { ms: 5000, account: true });
+  assert.deepEqual(rest(429, 'Provider returned error', { 'retry-after': '7' }), { ms: 7000, account: false });
+  assert.deepEqual(rest(401, ''), { ms: 3600_000, account: true });
+  assert.deepEqual(rest(404, 'No endpoints found'), { ms: 3600_000, account: false });
+  assert.deepEqual(rest(400, ''), { ms: 0, account: false });
+});
+
+test('one used-up OpenRouter account moves on to Gemini at once, and other accounts are not affected', async () => {
+  const asked = [];
+  globalThis.fetch = async (url, init) => {
+    const { model } = JSON.parse(init.body);
+    asked.push([new URL(url).host, model, init.headers.Authorization]);
+    return init.headers.Authorization === 'Bearer empty' ? new Response('{"error":{"message":"free-models-per-day"}}', { status: 429 }) : sse(`from ${model}`);
+  };
+  const last = () => asked.at(-1);
+  await collect({ effort: 'high', key: 'empty' });
+  assert.equal(asked.length, 2, 'one refusal is enough for all models of that account');
+  assert.equal(last()[0], 'generativelanguage.googleapis.com');
+  assert.equal(last()[2], 'Bearer test-key', 'each key only goes to its own service');
+  await collect({ effort: 'high', key: 'empty' });
+  assert.equal(asked.length, 3, 'not asked again today');
+  await collect({ effort: 'high', key: 'full' });
+  assert.deepEqual(last(), ['openrouter.ai', 'z-ai/glm-5.3:free', 'Bearer full']);
+});
+
+test('fitHistory leaves out the oldest chat only, and never the system prompt, the question or this run', () => {
+  const say = (role, n) => ({ role, content: role[0].repeat(n) });
+  const all = [say('system', 300), say('user', 3000), say('assistant', 3000), say('user', 300), say('user', 300)];
+  assert.equal(fitHistory(all, 1_000_000, 3), all);
+  assert.deepEqual(fitHistory(all, 2000, 3), [all[0], all[2], all[3], all[4]]); // 1,600 tokens fit: 100 + 1,000 + 100 + 100
+  assert.deepEqual(fitHistory(all, 10, 3), [all[0], all[4]]);
+  const seen = { role: 'user', content: [{ type: 'image_url', image_url: { url: 'x'.repeat(900_000) } }] };
+  assert.equal(fitHistory([all[0], all[3], seen], 10_000, 1).length, 3, 'a picture is not counted by its bytes');
+});
+
+test('a run can move between providers: Gemini gets its signatures, the others get none', () => {
+  const call = (id, extra) => ({ id, type: 'function', function: { name: 'f', arguments: '{}' }, ...(extra ? { extra_content: extra } : {}) });
+  const own = { google: { thought_signature: 'real' } };
+  const messages = [{ role: 'user', content: 'hi' }, { role: 'assistant', content: null, tool_calls: [call('a'), call('b')] }, { role: 'assistant', content: null, tool_calls: [call('c', own)] }];
+  const [, first, second] = toolCallsFor('google', messages);
+  assert.equal(first.tool_calls[0].extra_content.google.thought_signature, 'skip_thought_signature_validator');
+  assert.equal(first.tool_calls[1].extra_content, undefined);
+  assert.deepEqual(second.tool_calls[0].extra_content, own);
+  assert.ok(toolCallsFor('openrouter', messages).slice(1).every((m) => m.tool_calls.every((c) => !('extra_content' in c))));
 });
 
 test('cooldownMs: a daily limit rests until midnight Pacific, a minute limit for the delay Google gives', () => {
@@ -208,4 +288,60 @@ test('when every model is at its daily limit, it says so at once', async (t) => 
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON_2099 + 3600_000 });
   globalThis.fetch = async () => refuse('PerDay', 43200);
   await assert.rejects(collect({ model: '', effort: 'low' }), { code: 'rate_limited' });
+});
+
+test('silent models are tried once and the whole first round stays within its deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON_2099 + 24 * 3600_000 });
+  const asked = [];
+  globalThis.fetch = (url, { body, signal }) => {
+    asked.push(JSON.parse(body).model);
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  };
+  const run = collect({ model: '', effort: 'low' });
+  let over = false;
+  const failed = assert.rejects(run.finally(() => { over = true; }), { code: 'timeout' });
+  await settle();
+  let waited = 0;
+  while (!over && waited < 120_000) {
+    t.mock.timers.tick(5_000);
+    waited += 5_000;
+    await settle();
+  }
+  await failed;
+  assert.equal(waited, chainWaitMs('low'), 'gives up at the round deadline, not after minutes');
+  assert.equal(new Set(asked).size, asked.length, 'a silent model is not asked twice');
+  assert.equal(asked.length, 5, 'four silent models then the last one gets the remaining time');
+});
+
+test('a timed-out model is left alone while a busy model gets another chance', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON_2099 + 2 * 24 * 3600_000 });
+  t.mock.method(Math, 'random', () => 0);
+  const asked = [];
+  let busy = 1;
+  globalThis.fetch = (url, { body, signal }) => {
+    const { model } = JSON.parse(body);
+    asked.push(model);
+    if (model === 'gemini-3.8-flash') {
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    }
+    if (model === 'gemini-3.6-flash') {
+      if (busy > 0) {
+        busy -= 1;
+        return new Response('busy', { status: 503 });
+      }
+      return sse('from the busy model');
+    }
+    return refuse('PerDay', 43200);
+  };
+  const run = collect({ model: '', effort: 'low' });
+  await settle();
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.equal(new Set(asked).size, asked.length, 'the first round asked every model once');
+  assert.equal(asked.length, 7);
+  t.mock.timers.tick(4_000);
+  const events = await run;
+  assert.equal(events.find((e) => e.type === 'text').text, 'from the busy model');
+  assert.equal(asked.filter((m) => m === 'gemini-3.8-flash').length, 1, 'the silent model is not asked again');
+  assert.equal(asked.filter((m) => m === 'gemini-3.6-flash').length, 2, 'the busy model is retried');
 });

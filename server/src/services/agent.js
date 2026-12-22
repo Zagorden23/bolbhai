@@ -7,6 +7,7 @@ import { cloudAvailable } from './cloudComputer.js';
 import { activeDevice, computerMode } from './computers.js';
 import { bridgeStatus } from './desktopBridge.js';
 import { fileQuestion } from './pcFiles.js';
+import { openRouterKey } from './openRouter.js';
 import { autoEffort, cleanEffort, stepLimit } from './effort.js';
 import { describeHabits, habitsOf } from './habits.js';
 import { describeMood, lastMood } from './voice.js';
@@ -22,8 +23,10 @@ const SPAN_TEXT_MAX = 4000;
 const genAiMessages = (role, text) =>
   JSON.stringify([{ role, parts: [{ type: 'text', content: truncate(text, SPAN_TEXT_MAX) }] }]);
 
-// Act needs room: real desktop work is one verified action per step.
-const MAX_STEPS = { chat: 5, agent: 10, research: 14, create: 10, guide: 8, act: 25 };
+// Ceilings, not targets: a run ends as soon as the work is done. Act needs the most room: real desktop work is one
+// verified action per step.
+const MAX_STEPS = { chat: 10, agent: 25, research: 30, create: 25, guide: 15, act: 60 };
+const FILE_CHARS = 400_000; // all attached text files together
 const MODE_BLURB = {
   chat: 'Quick, direct answers. Use search or code only when it genuinely improves accuracy.',
   agent: 'An autonomous generalist. Plan, use tools in sequence, verify results, and finish the job end to end.',
@@ -128,7 +131,7 @@ async function buildSystemPrompt({ user, mode, effort, timezone, screenContext, 
     'You are BolBhai — a real-time, screen-aware autonomous AI agent. You see live screens, project interactive on-screen visual annotations, operate interfaces with your dedicated companion cursor, research the live web, run sandboxed JavaScript, build complete working apps/artifacts, remember user context, and automate recurring tasks.',
     '',
     `Current date & time: ${now.toFormat('cccc, LLLL d, yyyy • h:mm a')} (${now.zoneName}; IANA zone: ${timezone}).`,
-    `User: ${user.name} <${user.email}>.`,
+    `User: ${user.name}.`, // not the email address: the AI does not need it, and free models may keep what they read
     `Mode: ${mode.toUpperCase()} — ${MODE_BLURB[mode] || MODE_BLURB.agent}`,
     `Effort: ${effort.replace('_', ' ')} — ${EFFORT_BLURB[effort]}`,
     '',
@@ -284,21 +287,22 @@ function approvalSummary(name, args) {
 }
 
 /** Attachments as prompt text plus base64 images. */
-export function assetParts(assets, vision = true) {
+export function assetParts(assets) {
   const text = [];
   const images = [];
+  const room = Math.floor(FILE_CHARS / Math.max(1, assets.length));
   for (const asset of assets) {
     const mime = String(asset.mime || '').toLowerCase();
     const data = asset.data || Buffer.alloc(0);
     if (mime.startsWith('image/')) {
-      if (vision && data.length) {
+      if (data.length) {
         images.push({ mimeType: asset.mime, data: data.toString('base64') });
         text.push(`- Image: ${asset.name} (${asset.source === 'screen' ? 'live screen capture' : 'uploaded image'}) — inspect it carefully.`);
       } else {
-        text.push(`- Image attached: ${asset.name} (vision unavailable on this model).`);
+        text.push(`- Image attached: ${asset.name} (it is empty).`);
       }
     } else if (mime.startsWith('text/') || /json|csv|xml|javascript|markdown/.test(mime)) {
-      text.push(`- File: ${asset.name}\n\`\`\`\n${truncate(data.toString('utf8'), 20000)}\n\`\`\``);
+      text.push(`- File: ${asset.name}\n\`\`\`\n${truncate(data.toString('utf8'), room)}\n\`\`\``);
     } else {
       text.push(`- File attached: ${asset.name} (${asset.mime || 'binary'}, ${asset.size || data.length} bytes).`);
     }
@@ -361,7 +365,8 @@ async function runAgentLoop({
     cleanEffort(askedEffort) === 'auto'
       ? autoEffort({ mode, text: userText, attachments: assets.length })
       : askedEffort;
-  const selected = resolveModel(model, effort);
+  const key = openRouterKey(user);
+  const selected = resolveModel(model, effort, { key });
   if (!selected) {
     return {
       blocks: [],
@@ -375,7 +380,6 @@ async function runAgentLoop({
   }
 
   const tz = normalizeTimezone(timezone);
-  const summaryModel = selected;
   const desktopAllowed = !unattended && isToolAllowed(mode, 'desktop');
 
   let systemPrompt;
@@ -391,28 +395,26 @@ async function runAgentLoop({
 
   // Transient zero-retention live Karjak frame (never stored in MongoDB).
   if (inlineFrame?.dataUrl && /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(inlineFrame.dataUrl)) {
-    if (summaryModel.vision !== false) {
-      imageParts.push({
-        type: 'image_url',
-        image_url: { url: inlineFrame.dataUrl },
-      });
-      textParts.push(
-        `\n[Live Karjak Visual Stream — transient frame, zero retention${inlineFrame.resolution ? `, ${inlineFrame.resolution}` : ''}${inlineFrame.deltaPct != null ? `, delta ${inlineFrame.deltaPct}%` : ''}] Inspect this live frame carefully.`,
-      );
-      recordAudit(user._id, {
-        conversationId,
-        runId,
-        kind: 'frame',
-        mode,
-        title: 'Live visual frame analyzed (zero retention)',
-        detail: `${inlineFrame.resolution || 'screen'} · transient only, not stored`,
-        status: 'ok',
-      });
-    }
+    imageParts.push({
+      type: 'image_url',
+      image_url: { url: inlineFrame.dataUrl },
+    });
+    textParts.push(
+      `\n[Live Karjak Visual Stream — transient frame, zero retention${inlineFrame.resolution ? `, ${inlineFrame.resolution}` : ''}${inlineFrame.deltaPct != null ? `, delta ${inlineFrame.deltaPct}%` : ''}] Inspect this live frame carefully.`,
+    );
+    recordAudit(user._id, {
+      conversationId,
+      runId,
+      kind: 'frame',
+      mode,
+      title: 'Live visual frame analyzed (zero retention)',
+      detail: `${inlineFrame.resolution || 'screen'} · transient only, not stored`,
+      status: 'ok',
+    });
   }
 
   if (assets.length) {
-    const attached = assetParts(assets, summaryModel.vision !== false);
+    const attached = assetParts(assets);
     textParts.push('', '[Attached files]', ...attached.text);
     imageParts.push(...attached.images.map((img) => ({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.data}` } })));
   }
@@ -443,6 +445,7 @@ async function runAgentLoop({
   let modelUsed = selected.id;
   let status = 'done';
   let error = '';
+  let limited = false; // it stopped because every model was at its free limit
   let steps = 0;
 
   // Runaway loop detector (same tool + identical args 3x in a row).
@@ -483,7 +486,7 @@ async function runAgentLoop({
         'llm.model_name': selected.id,
         'agent.step': steps,
         'gen_ai.operation.name': 'chat',
-        'gen_ai.provider.name': 'gcp.gemini',
+        'gen_ai.provider.name': selected.provider === 'google' ? 'gcp.gemini' : selected.provider,
         'gen_ai.request.model': selected.id,
       },
     });
@@ -495,6 +498,8 @@ async function runAgentLoop({
         messages: providerMessages,
         tools,
         signal,
+        key,
+        older: history.length,
       })) {
         if (ev.type === 'status') {
           emit({ type: 'status', message: ev.message });
@@ -522,7 +527,7 @@ async function runAgentLoop({
       }
       status = 'error';
       error = err?.message || 'The agent run failed unexpectedly.';
-      if (err instanceof ProviderError) error = err.message;
+      limited = err instanceof ProviderError && err.code === 'rate_limited';
       break;
     } finally {
       const stepOutput = stepText || toolCalls.map((tc) => tc.function?.name).join(', ');
@@ -781,7 +786,7 @@ async function runAgentLoop({
 
     // Tool results must stay contiguous after the assistant turn, so the screenshot follows them as a user turn.
     // Only the newest frame is kept: older ones cost tokens and are already superseded.
-    if (stepFrame && selected.vision !== false) {
+    if (stepFrame) {
       if (lastFrameIndex >= 0) providerMessages[lastFrameIndex].content = '[Earlier desktop screenshot omitted]';
       lastFrameIndex = providerMessages.length;
       providerMessages.push({
@@ -825,6 +830,7 @@ async function runAgentLoop({
     model: modelUsed,
     status,
     error,
+    limited,
     steps,
     durationMs,
   };
