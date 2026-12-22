@@ -1,0 +1,79 @@
+/* ==========================================================================
+   3D effects: the armillary sphere (components/Orrery.jsx) and cards that lean toward the pointer (lib/tilt.js)
+   ========================================================================== */
+
+.orrery {
+  position: relative;
+  flex-shrink: 0;
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+.orrery canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: orrery-in 0.9s var(--ease) both;
+}
+/* Shown until the 3D scene is ready, and instead of it when the browser has no WebGL. */
+.orrery:not(:has(canvas))::before,
+.orrery:not(:has(canvas))::after {
+  content: '';
+  position: absolute;
+  inset: 20%;
+  border-radius: 50%;
+  border: 1px solid rgba(var(--amber-rgb), 0.45);
+  background: radial-gradient(circle, rgba(var(--amber-rgb), 0.5), transparent 46%);
+}
+.orrery:not(:has(canvas))::after {
+  background: none;
+  transform: rotate(-23deg) scaleY(0.34);
+}
+@keyframes orrery-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+.orrery-hero {
+  position: absolute;
+  z-index: 0;
+  top: 50%;
+  left: 50%;
+  width: min(860px, 128%);
+  transform: translate(-50%, -50%);
+  opacity: 0.9;
+}
+.orrery-welcome {
+  z-index: 1;
+  width: 210px;
+  margin: -18px 0 -6px;
+}
+.orrery-auth {
+  position: absolute;
+  top: -40px;
+  right: -110px;
+  width: min(520px, 62%);
+}
+.orrery-title {
+  width: 54px;
+  margin: -8px -4px;
+}
+.orrery-dock {
+  width: 190px;
+  margin: -6px auto -2px;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .bento-card:hover,
+  .mode-card:hover,
+  .suggest-card:hover,
+  .template-card:hover,
+  .lib-card:hover,
+  .auth-points li:hover {
+    transform: perspective(900px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(-3px);
+    transition-duration: 0.12s;
+  }
+}

@@ -13,6 +13,7 @@ import {
   FileCode2,
   FileText,
   Globe,
+  Laptop,
   Layers,
   Loader2,
   Mail,
@@ -45,11 +46,12 @@ const TOOL_META = {
   send_email: { icon: Mail, tint: 'pink' },
   annotate_screen: { icon: Eye, tint: 'cyan' },
   clear_annotations: { icon: Eraser, tint: 'cyan' },
-  skydive_cursor_action: { icon: MousePointerClick, tint: 'amber' },
+  karjak_cursor_action: { icon: MousePointerClick, tint: 'amber' },
   web_inspect_dom: { icon: Globe, tint: 'blue' },
   save_routine: { icon: Bookmark, tint: 'violet' },
   list_routines: { icon: Layers, tint: 'violet' },
   delete_routine: { icon: Trash2, tint: 'red' },
+  pc_tool: { icon: Laptop, tint: 'mint' },
 };
 
 function shortenArgs(args = {}) {

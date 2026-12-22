@@ -5,13 +5,11 @@ import {
   AlertTriangle,
   AppWindow,
   BookmarkPlus,
-  Check,
   Copy,
   Download,
   Eraser,
   Eye,
   EyeOff,
-  Gauge,
   History,
   Laptop,
   Layers,
@@ -24,7 +22,6 @@ import {
   Play,
   RefreshCw,
   Send,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Square,
@@ -34,13 +31,18 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
-import SkydiveOverlay from '../components/SkydiveOverlay.jsx';
+import KarjakOverlay from '../components/KarjakOverlay.jsx';
 import CompanionCursor from '../components/CompanionCursor.jsx';
 import VoiceWaveform from '../components/VoiceWaveform.jsx';
 import Message from '../components/Message.jsx';
 import ArtifactModal from '../components/ArtifactModal.jsx';
+import ApprovalCard from '../components/ApprovalCard.jsx';
+import { EffortPicker } from '../components/ModelPicker.jsx';
+import { BrandName, withBrand } from '../components/Logo.jsx';
+import Orrery from '../components/Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api, streamChat } from '../lib/api.js';
+import { EFFORTS } from '../lib/models.js';
 import { cn, formatDuration, localTimezone, speakText, timeAgo } from '../lib/utils.js';
 
 const BUILTIN_SANDBOX_HTML = `<!doctype html>
@@ -52,7 +54,7 @@ const BUILTIN_SANDBOX_HTML = `<!doctype html>
 <style>
   :root { --bg:#0d1018; --card:#141926; --text:#eef2ff; --muted:#93a0b8; --accent:#ffb347; --border:rgba(255,255,255,.1); }
   body.light { --bg:#f5f7fb; --card:#ffffff; --text:#101524; --muted:#56627a; --accent:#d97706; --border:rgba(15,23,42,.12); }
-  * { box-sizing:border-box; font-family:Inter,system-ui,sans-serif; }
+  * { box-sizing:border-box; font-family:Century,'Century Schoolbook',Georgia,serif; }
   body { margin:0; padding:18px; background:var(--bg); color:var(--text); transition:background .2s,color .2s; }
   .top { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:16px; flex-wrap:wrap; }
   .brand { font-weight:800; font-size:16px; display:flex; align-items:center; gap:8px; }
@@ -220,18 +222,19 @@ function injectBridge(html) {
   return `${src}${BRIDGE_SCRIPT}`;
 }
 
-export default function SkydiveStudio() {
+export default function KarjakStudio() {
   const location = useLocation();
   const { user, meta, notify } = useApp();
 
   const [mode, setMode] = useState(location.state?.launchMode || 'act');
-  const [speed, setSpeed] = useState(user?.prefs?.speedTier || 'fastest');
+  const [effort, setEffort] = useState(user?.prefs?.effort || 'auto');
+  const [lastModel, setLastModel] = useState('');
   const [guardMode, setGuardMode] = useState(user?.prefs?.guardMode !== false);
   const [voiceOut, setVoiceOut] = useState(Boolean(user?.prefs?.voiceOutput));
   const [dockTab, setDockTab] = useState('live');
 
   // Stage state: 'sandbox' | 'screen'
-  const [stageSource, setStageSource] = useState('sandbox');
+  const [stageSource, setStageSource] = useState(location.state?.stage || 'sandbox');
   const [visionHeld, setVisionHeld] = useState(Boolean(location.state?.visionHeld));
   const [screenActive, setScreenActive] = useState(false);
   const [screenStats, setScreenStats] = useState({ resolution: '', deltaPct: 0, framesSampled: 0 });
@@ -246,9 +249,7 @@ export default function SkydiveStudio() {
   // Overlays, Companion Cursor & Safety Confirmation Pill
   const [annotations, setAnnotations] = useState([]);
   const [cursor, setCursor] = useState({ visible: false, x: 500, y: 500, label: '', clicking: false, thinking: false });
-  const [approval, setApproval] = useState(null);
-  const [approvalBusy, setApprovalBusy] = useState(false);
-  const [approvalCountdown, setApprovalCountdown] = useState(0);
+  const [approvals, setApprovals] = useState([]);
 
   // Conversation / Streaming
   const [conversationId, setConversationId] = useState(null);
@@ -283,7 +284,7 @@ export default function SkydiveStudio() {
   const bridgedSrcDoc = useMemo(() => injectBridge(sandboxHtml), [sandboxHtml]);
 
   useEffect(() => {
-    document.title = 'Skydive Live · BolBhai';
+    document.title = 'Karjak Live · BolBhai';
     return () => {
       document.title = 'BolBhai — The autonomous AI workspace';
     };
@@ -292,7 +293,7 @@ export default function SkydiveStudio() {
   /* Load HTML library artifacts, timeline & routines */
   const refreshTimeline = useCallback(async (kind = timelineFilter) => {
     try {
-      const data = await api.get(`/skydive/timeline?kind=${encodeURIComponent(kind)}&limit=80`);
+      const data = await api.get(`/karjak/timeline?kind=${encodeURIComponent(kind)}&limit=80`);
       setTimeline(data.events || []);
       if (data.summary) setTimelineSummary(data.summary);
     } catch {
@@ -302,7 +303,7 @@ export default function SkydiveStudio() {
 
   const refreshRoutines = useCallback(async () => {
     try {
-      const data = await api.get('/skydive/routines');
+      const data = await api.get('/karjak/routines');
       setRoutines(data.routines || []);
     } catch {
       /* best-effort */
@@ -416,15 +417,6 @@ export default function SkydiveStudio() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annotations.length, listening]);
-
-  /* Approval countdown */
-  useEffect(() => {
-    if (!approval?.expiresAt) return undefined;
-    const update = () => setApprovalCountdown(Math.max(0, Math.ceil((approval.expiresAt - Date.now()) / 1000)));
-    update();
-    const t = setInterval(update, 500);
-    return () => clearInterval(t);
-  }, [approval]);
 
   /* Change-gated live screen pixel-delta monitor */
   useEffect(() => {
@@ -564,7 +556,7 @@ export default function SkydiveStudio() {
     abortRef.current?.abort();
     setStreaming(false);
     setStatusNote('');
-    setApproval(null);
+    setApprovals([]);
     setCursor((c) => ({ ...c, thinking: false, clicking: false }));
   };
 
@@ -609,12 +601,12 @@ export default function SkydiveStudio() {
     }
   };
 
-  /* Handle real SSE Skydive execution */
+  /* Handle real SSE Karjak execution */
   const sendCommand = async (rawText, overrideOpts = {}) => {
     const trimmed = String(rawText ?? input).trim();
     if (!trimmed) return;
 
-    // Built-in Skydive slash commands
+    // Built-in Karjak slash commands
     if (trimmed.startsWith('/')) {
       const [cmd, ...rest] = trimmed.split(/\s+/);
       const arg = rest.join(' ').trim();
@@ -648,11 +640,15 @@ export default function SkydiveStudio() {
         notify(off ? 'Vision Blindfold ON — screen frames paused.' : 'Vision Blindfold OFF — live frames active.', 'info');
         return;
       }
-      if (cmd === '/speed') {
-        const fast = /fast/i.test(arg);
-        setSpeed(fast ? 'fastest' : 'default');
+      if (cmd === '/effort') {
+        const level = EFFORTS.find((e) => e.id === arg.toLowerCase().replace(/[\s-]+/g, '_'));
+        if (!level) {
+          notify('Use /effort auto, low, medium, high, very high or max.', 'warning');
+          return;
+        }
+        setEffort(level.id);
         setInput('');
-        notify(`Speed tier: ${fast ? 'Fastest' : 'Default'}.`, 'info');
+        notify(`Effort: ${level.label}.`, 'info');
         return;
       }
       if (cmd === '/run' && arg) {
@@ -662,8 +658,8 @@ export default function SkydiveStudio() {
           return;
         }
         setInput('');
-        api.post(`/skydive/routines/${found.id}/touch`, {}).catch(() => {});
-        await sendCommand(found.prompt, { mode: found.mode, speed: found.speed });
+        api.post(`/karjak/routines/${found.id}/touch`, {}).catch(() => {});
+        await sendCommand(found.prompt, { mode: found.mode, effort: found.effort });
         return;
       }
     }
@@ -674,7 +670,7 @@ export default function SkydiveStudio() {
     }
 
     const activeMode = overrideOpts.mode || mode;
-    const activeSpeed = overrideOpts.speed || speed;
+    const activeEffort = overrideOpts.effort || effort;
     const inlineFrame = captureLiveFrameDataUrl();
     const screenContext = {
       source:
@@ -730,7 +726,7 @@ export default function SkydiveStudio() {
           conversationId,
           message: trimmed,
           mode: activeMode,
-          speed: activeSpeed,
+          effort: activeEffort,
           guardMode,
           timezone: localTimezone(),
           inlineFrame,
@@ -741,7 +737,8 @@ export default function SkydiveStudio() {
           onEvent(ev) {
             if (ev.type === 'meta') {
               if (ev.conversationId) setConversationId(ev.conversationId);
-              updateAssistant((m) => ({ ...m, model: ev.model }));
+              setLastModel(ev.modelName || '');
+              updateAssistant((m) => ({ ...m, model: ev.model, modelName: ev.modelName }));
             } else if (ev.type === 'status') {
               setStatusNote(ev.message || 'Working…');
             } else if (ev.type === 'step') {
@@ -804,10 +801,10 @@ export default function SkydiveStudio() {
               });
               setTimeout(() => setCursor((c) => ({ ...c, clicking: false })), 650);
             } else if (ev.type === 'approval_required') {
-              setApproval(ev);
+              setApprovals((list) => [...list, ev]);
               setStatusNote('Paused — awaiting your Safety Gate approval…');
             } else if (ev.type === 'approval_resolved') {
-              setApproval(null);
+              setApprovals((list) => list.filter((a) => a.token !== ev.token));
             } else if (ev.type === 'error') {
               updateAssistant((m) => ({
                 ...m,
@@ -822,6 +819,7 @@ export default function SkydiveStudio() {
                 durationMs: ev.durationMs || 0,
                 usage: ev.usage || {},
                 model: ev.model || m.model,
+                modelName: !ev.model || ev.model === m.model ? m.modelName : '', // another model took over
               }));
               if (voiceOut && accumulatedText.trim()) {
                 speakText(accumulatedText);
@@ -832,7 +830,7 @@ export default function SkydiveStudio() {
       );
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        notify(err?.message || 'Skydive run failed.', 'error');
+        notify(err?.message || 'Karjak run failed.', 'error');
         updateAssistant((m) => ({
           ...m,
           status: 'error',
@@ -843,7 +841,7 @@ export default function SkydiveStudio() {
     } finally {
       setStreaming(false);
       setStatusNote('');
-      setApproval(null);
+      setApprovals([]);
       setCursor((c) => ({ ...c, thinking: false }));
       refreshTimeline(timelineFilter);
       window.dispatchEvent(new CustomEvent('bb:conversations-changed'));
@@ -858,10 +856,10 @@ export default function SkydiveStudio() {
       if (d.visionHeld !== undefined) setVisionHeld(Boolean(d.visionHeld));
       if (d.text) sendCommand(d.text, { mode: d.mode });
     };
-    window.addEventListener('bb:skydive-command', onCap);
-    return () => window.removeEventListener('bb:skydive-command', onCap);
+    window.addEventListener('bb:karjak-command', onCap);
+    return () => window.removeEventListener('bb:karjak-command', onCap);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId, stageSource, screenActive, visionHeld, domElements, mode, speed, guardMode, desktop.online]);
+  }, [conversationId, stageSource, screenActive, visionHeld, domElements, mode, effort, guardMode, desktop.online]);
 
   useEffect(() => {
     if (location.state?.launchPrompt && !launchHandledRef.current) {
@@ -871,21 +869,6 @@ export default function SkydiveStudio() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state]);
 
-  const handleApproval = async (approved) => {
-    if (!approval?.token || approvalBusy) return;
-    setApprovalBusy(true);
-    try {
-      await api.post(`/chat/confirm/${approval.token}`, { approved });
-      setApproval(null);
-      notify(approved ? 'Action approved — resuming BolBhai.' : 'Action rejected — BolBhai stood down.', approved ? 'success' : 'warning');
-    } catch (err) {
-      notify(err?.message || 'Confirmation expired.', 'error');
-      setApproval(null);
-    } finally {
-      setApprovalBusy(false);
-    }
-  };
-
   const saveRoutine = async (e) => {
     e.preventDefault();
     if (!routineForm.name.trim() || !routineForm.prompt.trim()) {
@@ -893,7 +876,7 @@ export default function SkydiveStudio() {
       return;
     }
     try {
-      await api.post('/skydive/routines', { ...routineForm, mode, speed });
+      await api.post('/karjak/routines', { ...routineForm, mode, effort });
       setRoutineForm({ name: '', prompt: '', description: '' });
       refreshRoutines();
       notify('Routine saved — replay anytime in one click or with /run.', 'success');
@@ -904,7 +887,7 @@ export default function SkydiveStudio() {
 
   const deleteRoutine = async (id) => {
     try {
-      await api.delete(`/skydive/routines/${id}`);
+      await api.delete(`/karjak/routines/${id}`);
       refreshRoutines();
       notify('Routine deleted.', 'success');
     } catch (err) {
@@ -917,13 +900,16 @@ export default function SkydiveStudio() {
       <header className="sd-topbar">
         <div className="sd-topbar-left">
           <div className="sd-title-group">
+            <Orrery className="orrery-title" mood={listening ? 'listening' : streaming ? 'working' : 'idle'} />
             <span className={cn('sd-title-badge', (screenActive || stageSource === 'sandbox') && 'is-live')}>
-              <Sparkles size={12} /> Skydive Live
+              <Sparkles size={12} /> Karjak Live
             </span>
-            <h1>BolBhai Command Center</h1>
+            <h1>
+              <BrandName /> Command Center
+            </h1>
           </div>
 
-          <div className="sd-seg" role="radiogroup" aria-label="Skydive Mode">
+          <div className="sd-seg" role="radiogroup" aria-label="Karjak Mode">
             <button type="button" className={cn(mode === 'guide' && 'is-active is-guide')} onClick={() => setMode('guide')}>
               <Eye size={13} /> Guide (Show)
             </button>
@@ -932,14 +918,7 @@ export default function SkydiveStudio() {
             </button>
           </div>
 
-          <div className="sd-seg" role="radiogroup" aria-label="Speed Tier">
-            <button type="button" className={cn(speed === 'default' && 'is-active')} onClick={() => setSpeed('default')}>
-              Default
-            </button>
-            <button type="button" className={cn(speed === 'fastest' && 'is-active is-fast')} onClick={() => setSpeed('fastest')}>
-              <Gauge size={13} /> Fastest
-            </button>
-          </div>
+          <EffortPicker value={effort} onChange={setEffort} disabled={streaming} />
         </div>
 
         <div className="sd-topbar-right">
@@ -977,7 +956,7 @@ export default function SkydiveStudio() {
       </header>
 
       <div className="sd-grid">
-        {/* LEFT: LIVE SKYDIVE STAGE */}
+        {/* LEFT: LIVE KARJAK STAGE */}
         <section className="sd-stage-col">
           <div className="sd-stage-toolbar">
             <div className="sd-stage-sources">
@@ -1064,7 +1043,7 @@ export default function SkydiveStudio() {
                     <>
                       <h2>Your computer is connected</h2>
                       <p>
-                        Ask in <strong>Act</strong> mode, e.g. “open Notepad and write a shopping list”. BolBhai takes a screenshot, then
+                        Ask in <strong>Act</strong> mode, e.g. “open Notepad and write a shopping list”. <BrandName /> takes a screenshot, then
                         clicks and types for real, checking a fresh screenshot after every step. Press <code>Esc</code> twice or move your mouse
                         to stop it.
                       </p>
@@ -1079,9 +1058,11 @@ export default function SkydiveStudio() {
                     </>
                   ) : (
                     <>
-                      <h2>Let BolBhai use this computer</h2>
+                      <h2>
+                        Let <BrandName /> use this computer
+                      </h2>
                       <p>
-                        Run a small bridge on your Windows PC (needs Node.js 18+). It connects out to BolBhai, so no ports are opened. It sends
+                        Run a small bridge on your Windows PC (needs Node.js 18+). It connects out to <BrandName />, so no ports are opened. It sends
                         screenshots only while a task runs, and nothing is stored.
                       </p>
                       {pairCommand ? (
@@ -1095,7 +1076,7 @@ export default function SkydiveStudio() {
                               <Loader2 size={12} className="spin" /> Waiting for the bridge…
                             </span>
                           </div>
-                          <p>Paste it into PowerShell and keep that window open. The token works for this account only; pairing again revokes it.</p>
+                          <p>Paste it into PowerShell and keep that window open. It also lets Chat use the OpenCode and Antigravity models on this PC. The token works for this account only; pairing again revokes it.</p>
                         </>
                       ) : (
                         <div className="sd-stage-empty-actions">
@@ -1116,7 +1097,7 @@ export default function SkydiveStudio() {
                   <MonitorUp size={34} color="#5ce1ff" />
                   <h2>Share any screen, window, or browser tab</h2>
                   <p>
-                    BolBhai streams transient live frames straight to Gemini Vision (never stored), projects glowing on-screen
+                    <BrandName /> streams transient live frames straight to Gemini Vision (never stored), projects glowing on-screen
                     annotations in <strong>Guide</strong> mode, and operates with its companion cursor in <strong>Act</strong> mode.
                   </p>
                   <div className="sd-stage-empty-actions">
@@ -1139,7 +1120,7 @@ export default function SkydiveStudio() {
               />
             )}
 
-            <SkydiveOverlay
+            <KarjakOverlay
               annotations={annotations}
               onDismiss={(id) => setAnnotations((prev) => prev.filter((a) => a.id !== id))}
             />
@@ -1157,29 +1138,17 @@ export default function SkydiveStudio() {
               </div>
             ) : null}
 
-            {approval ? (
-              <div className="sd-approval-pill" role="alertdialog" aria-label="BolBhai Safety Confirmation">
-                <div className="sd-approval-copy">
-                  <span className="sd-approval-kicker">
-                    <ShieldAlert size={12} /> Safety Gate · {approvalCountdown}s
-                  </span>
-                  <strong>{approval.title}</strong>
-                  <span>{approval.detail}</span>
-                </div>
-                <div className="sd-approval-actions">
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleApproval(false)} disabled={approvalBusy}>
-                    Reject
-                  </button>
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => handleApproval(true)} disabled={approvalBusy}>
-                    {approvalBusy ? <Loader2 size={13} className="spin" /> : <Check size={13} />} Approve
-                  </button>
-                </div>
-              </div>
+            {approvals[0] ? (
+              <ApprovalCard
+                key={approvals[0].token}
+                approval={approvals[0]}
+                onClose={() => setApprovals((list) => list.filter((a) => a.token !== approvals[0].token))}
+              />
             ) : null}
           </div>
         </section>
 
-        {/* RIGHT: SKYDIVE COMMAND DOCK */}
+        {/* RIGHT: KARJAK COMMAND DOCK */}
         <aside className="sd-dock-col">
           <div className="sd-dock-tabs" role="tablist">
             <button type="button" role="tab" aria-selected={dockTab === 'live'} className={cn(dockTab === 'live' && 'is-active')} onClick={() => setDockTab('live')}>
@@ -1201,12 +1170,15 @@ export default function SkydiveStudio() {
               <>
                 {messages.length === 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <Orrery className="orrery-dock" mood={listening ? 'listening' : 'idle'} />
                     <div className="sd-guard-card">
                       <strong>Ready for real-time {mode === 'guide' ? 'Visual Guidance' : 'Autonomous Action'}</strong>
                       <span className="sd-event-detail">
                         {stageSource === 'screen'
-                          ? 'Share your screen or switch to the Interactive Stage, then speak (Ctrl+D) or type what you want BolBhai to show or do.'
-                          : 'BolBhai sees every real button and input on the Interactive Stage and can highlight elements (Guide) or operate them live with its AI cursor (Act).'}
+                          ? withBrand('Share your screen or switch to the Interactive Stage, then speak (Ctrl+D) or type what you want BolBhai to show or do.')
+                          : withBrand(
+                              'BolBhai sees every real button and input on the Interactive Stage and can highlight elements (Guide) or operate them live with its AI cursor (Act).',
+                            )}
                       </span>
                     </div>
                     <div className="sd-quick-chips">
@@ -1227,7 +1199,7 @@ export default function SkydiveStudio() {
                         className="sd-quick-chip"
                         onClick={() =>
                           sendCommand(
-                            'Toggle Light Mode on the stage, filter to High priority, and add a new task called "Ship Skydive v2 on Render" using the AI cursor.',
+                            'Toggle Light Mode on the stage, filter to High priority, and add a new task called "Ship Karjak v2 on Render" using the AI cursor.',
                             { mode: 'act' },
                           )
                         }
@@ -1302,7 +1274,7 @@ export default function SkydiveStudio() {
                     <option value="guard">Guard trips</option>
                   </select>
                   <div style={{ display: 'flex', gap: 6 }}>
-                    <a className="btn btn-outline btn-sm" href="/api/skydive/report" download>
+                    <a className="btn btn-outline btn-sm" href="/api/karjak/report" download>
                       <Download size={13} /> Report
                     </a>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => refreshTimeline(timelineFilter)}>
@@ -1312,7 +1284,7 @@ export default function SkydiveStudio() {
                 </div>
                 <div className="sd-event-list">
                   {timeline.length === 0 ? (
-                    <div className="sd-event-detail">No Flight Recorder events recorded yet. Run a Skydive task to see real telemetry.</div>
+                    <div className="sd-event-detail">No Flight Recorder events recorded yet. Run a Karjak task to see real telemetry.</div>
                   ) : (
                     timeline.map((ev) => (
                       <div key={ev.id} className="sd-event-card">
@@ -1371,8 +1343,8 @@ export default function SkydiveStudio() {
                             className="btn btn-primary btn-sm"
                             onClick={() => {
                               setDockTab('live');
-                              api.post(`/skydive/routines/${r.id}/touch`, {}).catch(() => {});
-                              sendCommand(r.prompt, { mode: r.mode, speed: r.speed });
+                              api.post(`/karjak/routines/${r.id}/touch`, {}).catch(() => {});
+                              sendCommand(r.prompt, { mode: r.mode, effort: r.effort });
                             }}
                           >
                             <Play size={12} /> Run
@@ -1396,7 +1368,7 @@ export default function SkydiveStudio() {
                     <ShieldCheck size={14} style={{ verticalAlign: -2 }} /> Human-in-the-Loop Safety Gate
                   </strong>
                   <span className="sd-event-detail">
-                    When ON, BolBhai pauses on the server before executing sensitive cursor actions, sending emails, or deleting artifacts/schedules and shows an interactive Approval Pill on stage.
+                    When ON, <BrandName /> pauses on the server before executing sensitive cursor actions, sending emails, or deleting artifacts/schedules and shows an interactive Approval Pill on stage.
                   </span>
                   <button type="button" className={cn('btn btn-sm', guardMode ? 'btn-primary' : 'btn-outline')} onClick={() => setGuardMode((v) => !v)}>
                     {guardMode ? 'Guard Enabled (Protected)' : 'Enable Safety Guard'}
@@ -1428,7 +1400,7 @@ export default function SkydiveStudio() {
                     <strong>
                       {desktop.online
                         ? `Connected (${desktop.info?.platform || 'desktop'} ${desktop.info?.screen || ''})`
-                        : 'Not connected: BolBhai can only act inside the browser stage'}
+                        : withBrand('Not connected: BolBhai can only act inside the browser stage')}
                     </strong>
                     . On the computer, <code>Esc × 2</code> or moving your mouse stops a run instantly.
                   </span>
@@ -1481,7 +1453,7 @@ export default function SkydiveStudio() {
             </div>
             <div className="sd-composer-foot">
               <span>
-                {meta?.models?.length ? `Model: ${speed === 'fastest' ? meta.fastestModel : meta.defaultModel}` : 'Checking models…'}
+                {!meta ? 'Checking models…' : !meta.models?.length ? 'No AI model is set up' : lastModel ? `Model: ${lastModel}` : 'Model: best for your effort level'}
               </span>
               <span>Ctrl+D voice · Esc clear · Esc×2 stop</span>
             </div>

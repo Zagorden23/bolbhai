@@ -8,8 +8,6 @@ import {
   BookOpen,
   Brain,
   CalendarClock,
-  Check,
-  ChevronDown,
   Clock,
   Compass,
   ExternalLink,
@@ -33,11 +31,15 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { LogoMark } from '../components/Logo.jsx';
+import { BrandName } from '../components/Logo.jsx';
+import Orrery from '../components/Orrery.jsx';
+import ApprovalCard from '../components/ApprovalCard.jsx';
+import { EffortPicker, ModelPicker } from '../components/ModelPicker.jsx';
 import Message from '../components/Message.jsx';
 import ArtifactModal, { KIND_META } from '../components/ArtifactModal.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api, streamChat } from '../lib/api.js';
+import { modelName } from '../lib/models.js';
 import {
   artifactExtension,
   artifactMime,
@@ -176,13 +178,6 @@ const SUGGESTIONS = {
   ],
 };
 
-function modelDisplayName(meta, modelId) {
-  const models = meta?.models || [];
-  if (modelId) return models.find((m) => m.id === modelId)?.name || modelId;
-  const fallback = models.find((m) => m.id === meta?.defaultModel) || models[0];
-  return fallback ? `Auto · ${fallback.name}` : 'Auto';
-}
-
 function untilLabel(input) {
   if (!input) return '—';
   const diff = new Date(input).getTime() - Date.now();
@@ -194,118 +189,6 @@ function untilLabel(input) {
   if (hr < 24) return `in ${hr}h${min % 60 ? ` ${min % 60}m` : ''}`;
   const d = Math.floor(hr / 24);
   return `in ${d}d${hr % 24 ? ` ${hr % 24}h` : ''}`;
-}
-
-function ModelPicker({ value, onChange, meta, disabled }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDoc = (e) => {
-      if (!ref.current?.contains(e.target)) setOpen(false);
-    };
-    const onKey = (e) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDoc);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDoc);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (disabled) setOpen(false);
-  }, [disabled]);
-
-  const models = meta?.models || [];
-  const active = value ? models.find((m) => m.id === value) : null;
-  const defaultModel = models.find((m) => m.id === meta?.defaultModel) || models[0];
-  const label = active ? active.name : 'Auto';
-  const sub = active ? active.tag || 'Selected' : defaultModel ? `${defaultModel.name}` : 'Default routing';
-
-  return (
-    <div className="model-picker" ref={ref}>
-      <button
-        type="button"
-        className={cn('model-btn', open && 'is-open')}
-        onClick={() => setOpen((v) => !v)}
-        disabled={disabled}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        title="Choose the model for this chat"
-      >
-        <span className="model-btn-glyph">
-          <Sparkles size={15} />
-        </span>
-        <span className="model-btn-text">
-          <strong>{label}</strong>
-          <em>{sub}</em>
-        </span>
-        <ChevronDown size={14} className={cn('model-btn-chev', open && 'open')} />
-      </button>
-
-      {open ? (
-        <div className="model-menu" role="listbox" aria-label="Choose a model">
-          <div className="model-menu-head">
-            <span>Model</span>
-            <em>Google Gemini</em>
-          </div>
-          {models.length === 0 ? (
-            <div className="model-menu-empty">
-              <AlertTriangle size={15} />
-              <span>{meta?.error || 'No AI model is configured on the server. Add GEMINI_API_KEY and restart.'}</span>
-            </div>
-          ) : (
-            <>
-              <button
-                type="button"
-                role="option"
-                aria-selected={!value}
-                className={cn('model-option', !value && 'is-active')}
-                onClick={() => {
-                  onChange('');
-                  setOpen(false);
-                }}
-              >
-                <span className="model-option-main">
-                  <strong>Auto</strong>
-                  <span className="model-tag">Recommended</span>
-                </span>
-                <span className="model-option-desc">
-                  Smart default{defaultModel ? ` — ${defaultModel.name}` : ''}. Lets BolBhai use the best configured model.
-                </span>
-                {!value ? <Check size={15} className="model-option-check" /> : null}
-              </button>
-              {models.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  role="option"
-                  aria-selected={value === m.id}
-                  className={cn('model-option', value === m.id && 'is-active')}
-                  onClick={() => {
-                    onChange(m.id);
-                    setOpen(false);
-                  }}
-                >
-                  <span className="model-option-main">
-                    <strong>{m.name}</strong>
-                    {m.tag ? <span className="model-tag">{m.tag}</span> : null}
-                  </span>
-                  <span className="model-option-desc">{m.description}</span>
-                  {value === m.id ? <Check size={15} className="model-option-check" /> : null}
-                </button>
-              ))}
-            </>
-          )}
-          <div className="model-menu-foot">Models with vision, tool calling and long context. All included.</div>
-        </div>
-      ) : null}
-    </div>
-  );
 }
 
 function ModePills({ mode, onChange, disabled, meta }) {
@@ -346,6 +229,7 @@ export default function Workspace() {
   const prefs = user?.prefs || {};
   const defaultMode = prefs.defaultMode || 'agent';
   const defaultModelPref = prefs.defaultModel || '';
+  const defaultEffort = prefs.effort || 'auto';
   const firstName = (user?.name || 'there').split(/\s+/)[0];
 
   const [conversation, setConversation] = useState(null);
@@ -356,6 +240,7 @@ export default function Workspace() {
 
   const [mode, setMode] = useState(defaultMode);
   const [model, setModel] = useState(defaultModelPref);
+  const [effort, setEffort] = useState(defaultEffort);
   const modeRef = useRef(mode);
   const modelRef = useRef(model);
 
@@ -368,6 +253,7 @@ export default function Workspace() {
   const [streaming, setStreaming] = useState(false);
   const streamingRef = useRef(false);
   const [statusNote, setStatusNote] = useState('');
+  const [approvals, setApprovals] = useState([]);
   const [runStats, setRunStats] = useState(null);
   const [listening, setListening] = useState(false);
   const [capturing, setCapturing] = useState(false);
@@ -414,6 +300,7 @@ export default function Workspace() {
       const nextModel = convo?.model || '';
       modelRef.current = nextModel;
       setModel(nextModel);
+      setEffort(convo?.effort || 'auto');
     },
     [defaultMode],
   );
@@ -441,6 +328,8 @@ export default function Workspace() {
       modeRef.current = defaultMode;
       setModel(defaultModelPref);
       modelRef.current = defaultModelPref;
+      setEffort(defaultEffort);
+      setApprovals([]);
       stickRef.current = true;
       setShowJump(false);
       return undefined;
@@ -785,19 +674,22 @@ export default function Workspace() {
     }
   };
 
-  const changeModel = async (next) => {
+  const saveChoice = (patch) => {
+    const cid = convoIdRef.current;
+    if (cid) api.patch(`/conversations/${cid}`, patch).catch(() => {}); // non-fatal: every message carries the choice
+  };
+
+  const changeModel = (next) => {
     if (streamingRef.current) return;
     modelRef.current = next;
     setModel(next);
-    const cid = convoIdRef.current;
-    if (cid) {
-      try {
-        const data = await api.patch(`/conversations/${cid}`, { model: next });
-        setConversation((prev) => (prev ? { ...prev, model: data.conversation.model } : prev));
-      } catch {
-        /* non-fatal — chat payload carries the model */
-      }
-    }
+    saveChoice({ model: next });
+  };
+
+  const changeEffort = (next) => {
+    if (streamingRef.current) return;
+    setEffort(next);
+    saveChoice({ effort: next });
   };
 
   /* ------------------------------------------------------------------ */
@@ -850,7 +742,6 @@ export default function Workspace() {
       blocks: [],
       mode: nextMode,
       model: nextModel || undefined,
-      modelName: modelDisplayName(meta, nextModel),
       status: 'done',
       createdAt: new Date().toISOString(),
     };
@@ -866,7 +757,8 @@ export default function Workspace() {
     setShowJump(false);
     setStatusNote('Warming up the engine…');
     const startedAt = Date.now();
-    const initialModelName = modelDisplayName(meta, nextModel);
+    const initialModelName = modelName(nextModel, meta);
+    setApprovals([]);
     setRunStats({
       startedAt,
       mode: nextMode,
@@ -901,7 +793,6 @@ export default function Workspace() {
             id: ev.conversationId,
             title: ev.title,
             mode: ev.mode,
-            model: ev.model,
             lastMessageAt: new Date().toISOString(),
           }));
           setMessages((prev) =>
@@ -916,7 +807,7 @@ export default function Workspace() {
                   id: ev.assistantId,
                   mode: ev.mode,
                   model: ev.model,
-                  modelName: ev.modelName || modelDisplayName(meta, ev.model),
+                  modelName: ev.modelName,
                   runId: ev.runId,
                 };
               }
@@ -930,7 +821,7 @@ export default function Workspace() {
                   ...s,
                   mode: ev.mode,
                   model: ev.model,
-                  modelName: ev.modelName || modelDisplayName(meta, ev.model),
+                  modelName: ev.modelName,
                   conversationId: ev.conversationId,
                 }
               : s,
@@ -949,6 +840,16 @@ export default function Workspace() {
         }
         case 'status': {
           setStatusNote(ev.message || '');
+          break;
+        }
+        case 'approval_required': {
+          setApprovals((list) => [...list, ev]);
+          setStatusNote('Waiting for your approval…');
+          break;
+        }
+        case 'approval_resolved': {
+          setApprovals((list) => list.filter((a) => a.token !== ev.token));
+          setStatusNote('');
           break;
         }
         case 'delta': {
@@ -1047,6 +948,7 @@ export default function Workspace() {
               durationMs: ev.durationMs || 0,
               usage: ev.usage || m.usage || {},
               model: ev.model || m.model,
+              modelName: !ev.model || ev.model === m.model ? m.modelName : '', // another model took over
               error: ev.error || '',
             }));
           }
@@ -1059,6 +961,7 @@ export default function Workspace() {
                   usage: ev.usage || s.usage,
                   status: ev.status || 'done',
                   model: ev.model || s.model,
+                  modelName: !ev.model || ev.model === s.model ? s.modelName : modelName(ev.model, meta),
                 }
               : s,
           );
@@ -1076,7 +979,8 @@ export default function Workspace() {
           conversationId: convoIdRef.current || undefined,
           message: text,
           mode: nextMode,
-          model: nextModel || undefined,
+          model: nextModel, // '' is Auto
+          effort,
           attachments: ready.map((a) => a.id),
           timezone: localTimezone(),
         },
@@ -1153,6 +1057,7 @@ export default function Workspace() {
       if (runSeq.current === token) {
         streamingRef.current = false;
         setStreaming(false);
+        setApprovals([]);
         abortRef.current = null;
         if (assistantIdRef.current === 'pending-assistant') assistantIdRef.current = null;
       }
@@ -1239,7 +1144,7 @@ export default function Workspace() {
   const activeSchedules = schedules.filter((s) => s.enabled).slice(0, 3);
   const uploadingAny = attachments.some((a) => a.uploading);
   const canSend = !loading && !uploadingAny && (input.trim().length > 0 || attachments.some((a) => a.id));
-  const modelLabel = modelDisplayName(meta, model);
+  const modelLabel = modelName(model, meta);
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const statusLabel = streaming
@@ -1298,7 +1203,8 @@ export default function Workspace() {
             </div>
           </div>
           <div className="ws-head-right">
-            <ModelPicker value={model} onChange={changeModel} meta={{ ...(meta || {}), error: metaError }} disabled={streaming} />
+            <ModelPicker value={model} onChange={changeModel} meta={meta} metaError={metaError} disabled={streaming} />
+            <EffortPicker value={effort} onChange={changeEffort} disabled={streaming} />
             <button
               type="button"
               className={cn('icon-btn ws-panel-toggle', panelOpen && 'is-active')}
@@ -1347,9 +1253,7 @@ export default function Workspace() {
                 <div className="ws-welcome-scroll">
                   <div className="welcome">
                     <div className="welcome-glow" aria-hidden="true" />
-                    <span className="welcome-mark">
-                      <LogoMark size={54} glow />
-                    </span>
+                    <Orrery className="orrery-welcome" mood={listening ? 'listening' : 'idle'} />
                     <span className="welcome-eyebrow">
                       <Sparkles size={13} /> {greeting}, {firstName}
                     </span>
@@ -1357,7 +1261,7 @@ export default function Workspace() {
                       What should we <em>get done</em> today?
                     </h1>
                     <p className="welcome-sub">
-                      BolBhai researches the live web, sees your screen, runs code, builds real artifacts and puts whole tasks on
+                      <BrandName /> researches the live web, sees your screen, runs code, builds real artifacts and puts whole tasks on
                       autopilot.
                     </p>
 
@@ -1438,6 +1342,14 @@ export default function Workspace() {
             </div>
 
             <div className="composer-wrap">
+              {approvals[0] ? (
+                <ApprovalCard
+                  key={approvals[0].token}
+                  approval={approvals[0]}
+                  onClose={() => setApprovals((list) => list.filter((a) => a.token !== approvals[0].token))}
+                  inline
+                />
+              ) : null}
               <form className={cn('composer', listening && 'is-listening')} onSubmit={onSubmit}>
                 {attachments.length ? (
                   <div className="composer-atts">
@@ -1635,7 +1547,7 @@ export default function Workspace() {
                 </div>
                 {panelArtifacts.length === 0 ? (
                   <p className="panel-empty">
-                    Nothing yet. Artifacts BolBhai builds — HTML apps, dashboards, reports, SVG and code — appear here and in your Library.
+                    Nothing yet. Artifacts <BrandName /> builds — HTML apps, dashboards, reports, SVG and code — appear here and in your Library.
                   </p>
                 ) : (
                   <ul className="panel-artifacts">
@@ -1698,7 +1610,7 @@ export default function Workspace() {
                   </ul>
                 ) : (
                   <p className="panel-empty">
-                    Preferences and context BolBhai saves during chats show up here and are used in future conversations.
+                    Preferences and context <BrandName /> saves during chats show up here and are used in future conversations.
                   </p>
                 )}
                 <Link to="/library?tab=memories" className="panel-more">

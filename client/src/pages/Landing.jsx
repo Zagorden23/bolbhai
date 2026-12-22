@@ -19,8 +19,9 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
-import { Logo } from '../components/Logo.jsx';
-import SkydiveOverlay from '../components/SkydiveOverlay.jsx';
+import { BrandName, Logo } from '../components/Logo.jsx';
+import Orrery from '../components/Orrery.jsx';
+import KarjakOverlay from '../components/KarjakOverlay.jsx';
 import CompanionCursor from '../components/CompanionCursor.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
@@ -56,7 +57,7 @@ const CAPABILITIES = [
     icon: Layers,
     tint: 'mint',
     title: 'Real Working Artifacts & Routines',
-    text: 'Builds self-contained HTML apps, dashboards, SVGs, and reports — auto-mounted straight onto the Skydive Live Stage and saved in MongoDB.',
+    text: 'Builds self-contained HTML apps, dashboards, SVGs, and reports — auto-mounted straight onto the Karjak Live Stage and saved in MongoDB.',
   },
   {
     icon: Clock,
@@ -75,14 +76,15 @@ const MODES = [
   { id: 'chat', icon: MessageSquare, name: 'Chat', line: 'Fast direct answers with search and code sandbox.', color: '#ff8aa8' },
 ];
 
+// Positions are per mille of the demo app panel, whose rows keep their proportions at every width.
 const STAGE_PRESETS = {
   guide: {
     label: 'Guide (Show)',
     prompt: '“Where do I switch theme and filter high priority?”',
     overlays: [
-      { id: 'p1', kind: 'step', x: 760, y: 205, stepNumber: 1, label: 'Toggle theme here', color: 'cyan' },
-      { id: 'p2', kind: 'box', x: 45, y: 400, width: 495, height: 180, label: 'Priority queue', color: 'amber' },
-      { id: 'p3', kind: 'arrow', x: 560, y: 270, toX: 735, toY: 215, color: 'cyan' },
+      { id: 'p1', kind: 'step', x: 660, y: 240, stepNumber: 1, label: 'Toggle theme here', color: 'cyan' },
+      { id: 'p2', kind: 'box', x: 25, y: 545, width: 950, height: 165, label: 'Priority queue', color: 'amber' },
+      { id: 'p3', kind: 'arrow', x: 370, y: 140, toX: 640, toY: 125, color: 'cyan' },
     ],
     cursor: { visible: false, x: 500, y: 500, label: '' },
     status: 'Guide mode projects live SVG overlays — zero clicks executed.',
@@ -91,18 +93,18 @@ const STAGE_PRESETS = {
     label: 'Act (Do)',
     prompt: '“Switch to Light mode and add a deploy task.”',
     overlays: [
-      { id: 'a1', kind: 'pointer', x: 760, y: 210, label: 'Target button', color: 'amber' },
+      { id: 'a1', kind: 'pointer', x: 800, y: 125, color: 'amber' },
     ],
-    cursor: { visible: true, x: 760, y: 215, label: 'Clicking "Light Mode"', clicking: true },
+    cursor: { visible: true, x: 800, y: 125, label: 'Clicking "Light Mode"', clicking: true },
     status: 'Act mode animates the AI Companion Cursor and executes live DOM actions.',
   },
   guard: {
     label: 'Safety Guard',
     prompt: '“Email the Q4 summary to my inbox.”',
     overlays: [
-      { id: 'g1', kind: 'callout', x: 110, y: 470, label: 'Paused by Human-in-the-Loop Safety Gate', color: 'rose' },
+      { id: 'g1', kind: 'callout', x: 120, y: 495, label: 'Paused by the Safety Gate', color: 'rose' },
     ],
-    cursor: { visible: true, x: 500, y: 690, label: 'Waiting for Approve ✓', clicking: false },
+    cursor: { visible: true, x: 760, y: 660, label: 'Waiting for Approve ✓', clicking: false },
     status: 'Sensitive actions pause on the server until you click Approve or Reject.',
   },
 };
@@ -144,8 +146,8 @@ export default function Landing() {
               <Link to="/app" className="btn btn-ghost">
                 Chat workspace
               </Link>
-              <Link to="/skydive" className="btn btn-primary">
-                Launch Skydive Live <ArrowRight size={15} />
+              <Link to="/karjak" className="btn btn-primary">
+                Launch Karjak Live <ArrowRight size={15} />
               </Link>
             </>
           ) : (
@@ -154,7 +156,7 @@ export default function Landing() {
                 Sign in
               </Link>
               <Link to="/signup" className="btn btn-primary">
-                Launch Skydive Free <ArrowRight size={15} />
+                Launch Karjak Free <ArrowRight size={15} />
               </Link>
             </>
           )}
@@ -166,7 +168,7 @@ export default function Landing() {
           <div className="hero-copy">
             <div className="eyebrow">
               <span className="eyebrow-dot" />
-              OpenAI Skydive–class AI agent
+              Screen-aware AI agent
               <span className="eyebrow-sep" />
               <span className="eyebrow-muted">live screen · voice · cursor · guard</span>
             </div>
@@ -174,12 +176,12 @@ export default function Landing() {
               See your screen. Hear your voice. <em>Get it done live.</em>
             </h1>
             <p className="hero-sub">
-              BolBhai is a full-stack MERN AI agentic platform built for real-time screen vision, on-screen visual guidance,
+              <BrandName /> is a full-stack MERN AI agentic platform built for real-time screen vision, on-screen visual guidance,
               autonomous cursor execution, human-in-the-loop safety confirmations, sandboxed code, and scheduled autopilot.
             </p>
             <div className="hero-cta">
-              <Link to={user ? '/skydive' : '/signup'} className="btn btn-primary btn-lg">
-                {user ? 'Open Skydive Live Studio' : 'Start live session'} <ArrowRight size={17} />
+              <Link to={user ? '/karjak' : '/signup'} className="btn btn-primary btn-lg">
+                {user ? 'Open Karjak Live' : 'Start live session'} <ArrowRight size={17} />
               </Link>
               <Link to={user ? '/app' : '/login'} className="btn btn-outline btn-lg">
                 {user ? 'Open Chat & Artifacts' : 'Sign in'}
@@ -199,14 +201,17 @@ export default function Landing() {
                     {liveStatus.providerConfigured ? `${liveStatus.modelCount || 5} live Gemini models ready` : 'Configure GEMINI_API_KEY'} · v{liveStatus.version}
                   </>
                 ) : (
-                  'Connecting to BolBhai live server…'
+                  <>
+                    Connecting to the <BrandName /> live server…
+                  </>
                 )}
               </p>
             </div>
           </div>
 
-          <div className="hero-stage" aria-label="Interactive Skydive engine preview">
+          <div className="hero-stage" aria-label="Interactive Karjak engine preview">
             <div className="stage-glow" aria-hidden="true" />
+            <Orrery className="orrery-hero" />
             <div className="sd-landing-stage">
               <div className="sd-landing-bar">
                 <div className="sd-landing-tabs">
@@ -228,7 +233,7 @@ export default function Landing() {
                   </button>
                 </div>
                 <span className="sd-hud-chip is-zero">
-                  <Gauge size={11} /> {liveStatus?.fastestModel || 'gemini-3.1-flash-lite'}
+                  <Gauge size={11} /> {liveStatus?.topModel || 'Gemini'}
                 </span>
               </div>
 
@@ -238,27 +243,30 @@ export default function Landing() {
               >
                 <div className="sd-landing-app" style={previewLight ? { background: '#ffffff', borderColor: 'rgba(15,23,42,.12)' } : undefined}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <strong>Interactive Stage Target</strong>
+                    <strong>Demo app</strong>
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
+                      style={previewLight ? { color: 'inherit', borderColor: 'rgba(15,23,42,.25)' } : undefined}
                       onClick={() => setPreviewLight((v) => !v)}
                     >
                       {previewLight ? 'Light Mode' : 'Dark Mode'}
                     </button>
                   </div>
                   <div className="sd-landing-app-row">
-                    <span>Live Screen Stream (getDisplayMedia)</span>
+                    <span>Live screen stream</span>
                     <span className="pill pill-success">Zero retention</span>
                   </div>
                   <div className="sd-landing-app-row">
-                    <span>23 Real Agent Tools + QuickJS Sandbox</span>
+                    <span>23 real agent tools</span>
                     <span className="pill">Active</span>
                   </div>
                   <div className="sd-landing-app-row">
-                    <span>Human-in-the-Loop Confirmation Gate</span>
+                    <span>Human approval gate</span>
                     <span className="pill">Protected</span>
                   </div>
+                  <KarjakOverlay annotations={preset.overlays} />
+                  <CompanionCursor cursor={preset.cursor} />
                 </div>
 
                 <div className="sd-landing-log" style={{ color: '#e9eefc' }}>
@@ -269,13 +277,10 @@ export default function Landing() {
                     <strong>Prompt:</strong> {preset.prompt}
                   </div>
                   <div style={{ color: '#9aa7c2' }}>{preset.status}</div>
-                  <Link to={user ? '/skydive' : '/signup'} className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start', marginTop: 'auto' }}>
-                    Run for real in Skydive Live <ArrowRight size={13} />
+                  <Link to={user ? '/karjak' : '/signup'} className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start', marginTop: 'auto' }}>
+                    Run for real in Karjak Live <ArrowRight size={13} />
                   </Link>
                 </div>
-
-                <SkydiveOverlay annotations={preset.overlays} />
-                <CompanionCursor cursor={preset.cursor} />
               </div>
 
               <div className="sd-landing-foot">
@@ -288,12 +293,12 @@ export default function Landing() {
 
         <section className="stat-strip" aria-label="BolBhai capabilities">
           <div className="stat">
-            <strong>22</strong>
+            <strong>23</strong>
             <span>real backend & visual tools</span>
           </div>
           <div className="stat">
             <strong>6</strong>
-            <span>Skydive & agent modes</span>
+            <span>Karjak & agent modes</span>
           </div>
           <div className="stat">
             <strong>0 B</strong>
@@ -309,7 +314,7 @@ export default function Landing() {
           <div className="section-head">
             <span className="section-kicker">Real Architecture</span>
             <h2>
-              Built like OpenAI Skydive.
+              Real tools, real runs.
               <br />
               <em>Zero fake demos.</em>
             </h2>
@@ -333,7 +338,7 @@ export default function Landing() {
 
         <section id="modes" className="section modes-section">
           <div className="section-head">
-            <span className="section-kicker">Six modes, one Skydive workspace</span>
+            <span className="section-kicker">Six modes, one Karjak workspace</span>
             <h2>
               Show it, do it, research it, or <em>ship it.</em>
             </h2>
@@ -362,11 +367,18 @@ export default function Landing() {
               Save a routine once. <em>Run it anytime.</em>
             </h2>
             <p>
-              Trigger any multi-step workflow with <code>/run</code> from the Skydive Capsule, or schedule it daily/weekly with Brevo email delivery and a full Flight Recorder audit log.
+              Trigger any multi-step workflow with <code>/run</code> from the Karjak Capsule, or schedule it daily/weekly with Brevo email delivery and a full Flight Recorder audit log.
             </p>
             <div className="autopilot-band-cta">
-              <Link to={user ? '/skydive' : '/signup'} className="btn btn-primary btn-lg">
-                {user ? 'Open Skydive Live' : 'Launch BolBhai'} <ArrowRight size={17} />
+              <Link to={user ? '/karjak' : '/signup'} className="btn btn-primary btn-lg">
+                {user ? (
+                  'Open Karjak Live'
+                ) : (
+                  <span>
+                    Launch <BrandName />
+                  </span>
+                )}{' '}
+                <ArrowRight size={17} />
               </Link>
               <span className="autopilot-note">
                 <Check size={14} /> Pure JS/JSX MERN · Render-ready
@@ -380,7 +392,7 @@ export default function Landing() {
         <div className="landing-foot-inner">
           <div className="foot-brand">
             <Logo size={28} />
-            <p>Real-time screen-aware autonomous AI workspace powered by MERN + Gemini Vision + Skydive overlays.</p>
+            <p>Real-time screen-aware autonomous AI workspace powered by MERN + Gemini Vision + Karjak overlays.</p>
           </div>
           <div className="foot-links">
             <div>
@@ -391,14 +403,16 @@ export default function Landing() {
             </div>
             <div>
               <strong>Workspace</strong>
-              <Link to={user ? '/skydive' : '/signup'}>Skydive Live</Link>
+              <Link to={user ? '/karjak' : '/signup'}>Karjak Live</Link>
               <Link to={user ? '/app' : '/login'}>Chat Workspace</Link>
               <Link to={user ? '/library' : '/signup'}>Library</Link>
             </div>
           </div>
         </div>
         <div className="landing-foot-base">
-          <span>© {new Date().getFullYear()} BolBhai.</span>
+          <span>
+            © {new Date().getFullYear()} <BrandName />.
+          </span>
           <span className="foot-status">
             <i /> {liveStatus?.db ? 'Live & connected' : 'Ready'}
           </span>

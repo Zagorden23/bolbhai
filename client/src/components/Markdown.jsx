@@ -53,11 +53,18 @@ const components = {
   ),
 };
 
+/** Writes the product name in bold italic, except inside code, links and longer words. */
+const brandify = (text) =>
+  text
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .map((part, i) => (i % 2 ? part : part.replace(/(?<![\w*@/.-])BolBhai(?![\w*@/-]|\.\w)/g, '***BolBhai***')))
+    .join('');
+
 export default function Markdown({ children, className = '' }) {
   return (
     <div className={`markdown ${className}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeHighlight, { ignoreMissing: true, detect: false }]]} components={components}>
-        {String(children || '')}
+        {brandify(String(children || ''))}
       </ReactMarkdown>
     </div>
   );

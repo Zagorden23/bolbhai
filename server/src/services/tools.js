@@ -195,7 +195,7 @@ export const TOOL_SPECS = {
   },
   annotate_screen: {
     description:
-      'Project real-time interactive Skydive visual annotations directly onto the user\'s live screen stream or sandbox stage. Coordinates use a 0-1000 normalized grid (x=0 left, x=1000 right, y=0 top, y=1000 bottom). Use in Guide (Show) or Act (Do) mode to highlight UI controls, point with arrows, place numbered walkthrough steps, or explain screen regions without touching controls.',
+      'Project real-time interactive Karjak visual annotations directly onto the user\'s live screen stream or sandbox stage. Coordinates use a 0-1000 normalized grid (x=0 left, x=1000 right, y=0 top, y=1000 bottom). Use in Guide (Show) or Act (Do) mode to highlight UI controls, point with arrows, place numbered walkthrough steps, or explain screen regions without touching controls.',
     parameters: {
       type: 'object',
       properties: {
@@ -225,12 +225,12 @@ export const TOOL_SPECS = {
     },
   },
   clear_annotations: {
-    description: 'Clear all currently visible Skydive screen annotations.',
+    description: 'Clear all currently visible Karjak screen annotations.',
     parameters: { type: 'object', properties: {} },
   },
-  skydive_cursor_action: {
+  karjak_cursor_action: {
     description:
-      'Move BolBhai\'s dedicated AI Companion Cursor and execute an interactive UI action on the active Skydive stage (click, type, scroll, hover, focus, select, press). Use in Act (Do) mode. Set risk_level="sensitive" for destructive, submission, purchase, or external-send actions so the Human-in-the-Loop Safety Gate pauses for user approval.',
+      'Move BolBhai\'s dedicated AI Companion Cursor and execute an interactive UI action on the active Karjak stage (click, type, scroll, hover, focus, select, press). Use in Act (Do) mode. Set risk_level="sensitive" for destructive, submission, purchase, or external-send actions so the Human-in-the-Loop Safety Gate pauses for user approval.',
     parameters: {
       type: 'object',
       properties: {
@@ -281,7 +281,7 @@ export const TOOL_SPECS = {
     },
   },
   save_routine: {
-    description: 'Save a reusable one-click Skydive Routine so the user can replay a multi-step workflow anytime with /run <slug>.',
+    description: 'Save a reusable one-click Karjak Routine so the user can replay a multi-step workflow anytime with /run <slug>.',
     parameters: {
       type: 'object',
       properties: {
@@ -294,11 +294,11 @@ export const TOOL_SPECS = {
     },
   },
   list_routines: {
-    description: 'List the user\'s saved one-click Skydive routines.',
+    description: 'List the user\'s saved one-click Karjak routines.',
     parameters: { type: 'object', properties: {} },
   },
   delete_routine: {
-    description: 'Delete a saved Skydive routine by id or slug.',
+    description: 'Delete a saved Karjak routine by id or slug.',
     parameters: {
       type: 'object',
       properties: {
@@ -1140,7 +1140,7 @@ async function implSendEmail(args, ctx) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Skydive visual overlay, cursor operator, DOM inspector & routines   */
+/* Karjak visual overlay, cursor operator, DOM inspector & routines   */
 /* ------------------------------------------------------------------ */
 
 const OVERLAY_KINDS = new Set(['box', 'highlight', 'circle', 'arrow', 'step', 'callout', 'pointer']);
@@ -1185,7 +1185,7 @@ async function implClearAnnotations(args, ctx) {
   return { content: { ok: true }, display: { cleared: true } };
 }
 
-async function implSkydiveCursorAction(args, ctx) {
+async function implKarjakCursorAction(args, ctx) {
   const action = ['click', 'type', 'scroll', 'hover', 'focus', 'select', 'press'].includes(args.action) ? args.action : null;
   if (!action) throw new Error('Invalid cursor action.');
   const targetLabel = cleanString(args.target_label || args.selector || action, 120);
@@ -1204,7 +1204,7 @@ async function implSkydiveCursorAction(args, ctx) {
     content: {
       ok: true,
       dispatched: payload,
-      note: 'Dispatched to the live Skydive stage companion cursor and interactive sandbox bridge.',
+      note: 'Dispatched to the live Karjak stage companion cursor and interactive sandbox bridge.',
     },
     display: { cursorAction: payload },
   };
@@ -1379,7 +1379,7 @@ const IMPLEMENTATIONS = {
   send_email: implSendEmail,
   annotate_screen: implAnnotateScreen,
   clear_annotations: implClearAnnotations,
-  skydive_cursor_action: implSkydiveCursorAction,
+  karjak_cursor_action: implKarjakCursorAction,
   desktop: implDesktop,
   web_inspect_dom: implWebInspectDom,
   save_routine: implSaveRoutine,
@@ -1455,7 +1455,7 @@ export const TOOL_LABELS = {
   send_email: 'Send email',
   annotate_screen: 'Screen overlay',
   clear_annotations: 'Clear overlays',
-  skydive_cursor_action: 'AI cursor action',
+  karjak_cursor_action: 'AI cursor action',
   desktop: 'Desktop control',
   web_inspect_dom: 'Inspect webpage DOM',
   save_routine: 'Save routine',

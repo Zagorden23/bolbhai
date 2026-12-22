@@ -7,15 +7,17 @@ BolBhai is an autonomous interactive AI agent platform built on **MERN (MongoDB,
 ## Core Real Features
 
 - **Real desktop control (Act mode → My Computer)**: a small JS bridge you run on your Windows PC (`bridge/bolbhai-bridge.mjs`, no npm install) lets the agent's `desktop` tool take real screenshots, click, type, press keys, scroll and open apps or URLs. It checks a fresh screenshot after every step. The bridge connects out over HTTPS (no open ports) using a per-account pairing token stored only as a hash. Press `Esc` twice or move your mouse to stop a run instantly. Sensitive steps pause for your approval, screenshots are never stored, and scheduled Autopilot runs can never use the desktop.
-- **Skydive Live Studio (`/skydive`)**:
+- **Karjak Live (`/karjak`)**:
   - **Real Live Screen Vision (`getDisplayMedia`)**: streams transient screen/window/tab frames directly to Gemini Vision with a live change-gated pixel-delta HUD, **Zero-Retention** memory-only processing (frames are never written to MongoDB or disk), and a 1-click **Vision Blindfold** privacy shield.
   - **Guide (Show) Mode**: calls `annotate_screen` to project glowing SVG/DOM boxes, highlights, circles, animated curved arrows, numbered step badges, pointers, and callout cards directly over the live screen or interactive stage (per-overlay `✕` dismiss + `Esc` clear all).
   - **Act (Do) Mode**: deploys an animated **AI Companion Cursor** and executes real DOM interactions (`click`, `type`, `select`, `scroll`, `press`) inside the live interactive stage or newly generated HTML artifacts via `postMessage`.
   - **Human-in-the-Loop Safety Gate**: genuinely pauses sensitive server tool calls (`send_email`, `delete_artifact`, `delete_schedule`, sensitive cursor actions) and presents an interactive **Approve / Reject Confirmation Pill** (`POST /api/chat/confirm/:token`) with countdown and audit logging.
   - **Unified Voice + Text & Mid-Task Steering**: live 5-bar Web Audio API microphone waveform, `Ctrl+D` voice/text flip, spoken TTS output, instant mid-task interruption/redirect, and `Esc × 2` Emergency Stop.
-  - **Speed Tiers (`Default` vs `Fastest`)**: routes across verified Gemini models (`gemini-3.8-flash`, `gemini-3.5-flash`, `gemini-2.5-flash`, `gemini-3.1-pro-preview`, `gemini-2.5-flash-lite`) with automatic multi-model failover.
-- **Floating Skydive Top Capsule (`Ctrl+Shift+Space`)**: accessible from any route, dockable Top-Left / Top-Center / Top-Right, with quick voice/text commands, Guide/Act switch, Vision Blindfold, and Emergency Stop.
-- **Flight Recorder Timeline & Routines**: MongoDB-backed audit log (`GET /api/skydive/timeline`) with 1-click Markdown report download (`GET /api/skydive/report`) and reusable `/run <slug>` Routines (`GET/POST/DELETE /api/skydive/routines`).
+  - **Effort**: Auto, Low, Medium, High, Very high or Max, chosen on the page or with `/effort high`.
+- **Models and effort**: Auto starts with the strongest free Gemini model for the chosen effort (Gemini Helium and Gemini 4 Hydrogen first) and moves to the next one when a model reaches its free limit. Flash-Lite is only the backup. Higher effort means deeper thinking and more steps, and Max also checks its own answer.
+- **OpenCode and Antigravity models in Chat**: with your PC connected, Chat can also use the models of the OpenCode and Antigravity programs installed there (see below).
+- **Floating Karjak Top Capsule (`Ctrl+Shift+Space`)**: accessible from any route, dockable Top-Left / Top-Center / Top-Right, with quick voice/text commands, Guide/Act switch, Vision Blindfold, and Emergency Stop.
+- **Flight Recorder Timeline & Routines**: MongoDB-backed audit log (`GET /api/karjak/timeline`) with 1-click Markdown report download (`GET /api/karjak/report`) and reusable `/run <slug>` Routines (`GET/POST/DELETE /api/karjak/routines`).
 - **23 Live Agent Tools**: real desktop control, live web search, readable URL extraction, live webpage DOM inspection, QuickJS WebAssembly code sandbox (4s watchdog), persistent HTML/Markdown/SVG/Code Library artifacts, long-term Memory, scheduled Autopilot tasks, Brevo email delivery, visual overlays, companion cursor actions, and routines.
 - **Auth & Security**: JWT `httpOnly` cookie sessions, PBKDF2/scrypt password hashing, optional Brevo 6-digit email OTP verification & password reset, SSRF-blocked fetcher, and rate limiting.
 
@@ -28,15 +30,28 @@ npm run dev
 
 - API server: `http://localhost:5000`
 - React client: `http://localhost:5173`
-- Tests: `npm test` (bridge parsing and takeover rules, and the desktop relay)
+- Tests: `npm test` (bridge, desktop relay, model choice, effort levels and PC models). `node scripts/api-test.mjs` runs an end-to-end check against a local server.
 
 ## Connect your computer
 
-1. Open **Skydive Studio → My Computer → Connect this computer**.
+1. Open **Karjak Live → My Computer → Connect this computer**.
 2. Paste the shown command into PowerShell and keep the window open. It needs Node.js 18+ and downloads `bolbhai-bridge.mjs` from your BolBhai server.
 3. Ask in **Act** mode, e.g. "open Notepad and write a shopping list".
 
 Pairing again or pressing **Disconnect** revokes the token. The bridge drives Windows only for now, and the primary monitor only.
+
+### Use OpenCode and Antigravity models
+
+The same bridge (version 1.1 or newer) finds [OpenCode](https://opencode.ai) and [Antigravity](https://antigravity.google) on your PC and lists their models in the Chat model menu under **Your computer**, for example OpenCode's free DeepSeek and Muse models, and Gemini Neon or Claude through your Google plan.
+
+- Install the program and sign in to it once. BolBhai never sees those logins: the bridge starts the program itself on your PC and passes only your message and its answer.
+- They run only on your PC and only for your own account, because both services limit these models to their own programs and to personal use.
+- They work in the `BolBhai` folder in your home directory. Commands ask for your approval in the chat first. BolBhai's own tools, memory, Library and Autopilot are not available to them.
+- If the menu says your bridge is older, run the connect command again.
+
+## Fonts
+
+Headings use Algerian, labels use Centaur and text uses Century when the device has them. These are commercial fonts, so they are not in this repository. Other devices get free ones that look close: Cinzel Decorative, Cardo and Domine.
 
 ## Production Build & Render Deployment
 

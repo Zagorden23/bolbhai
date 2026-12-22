@@ -5,11 +5,12 @@ import { Conversation } from '../models/Conversation.js';
 import { Schedule, ScheduleRun } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { AuditEvent } from '../models/AuditEvent.js';
-import { availableModels, providerStatus } from '../services/providers.js';
+import { availableModels, providerStatus, resolveModel } from '../services/providers.js';
+import { EFFORTS } from '../services/effort.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/validate.js';
 import { isDbReady } from '../db.js';
-import { APP_VERSION, DEFAULT_MODEL, FASTEST_MODEL, MAIL_CONFIGURED, GEMINI_API_KEY, OPENAI_API_KEY, OPENAI_MODEL } from '../config.js';
+import { APP_VERSION, MAIL_CONFIGURED, GEMINI_API_KEY, OPENAI_API_KEY, OPENAI_MODEL } from '../config.js';
 import { toolsForMode } from '../services/tools.js';
 
 export const metaRouter = Router();
@@ -62,8 +63,8 @@ export const MODES = [
 metaRouter.get('/models', (req, res) => {
   res.json({
     models: availableModels(),
-    defaultModel: DEFAULT_MODEL,
-    fastestModel: FASTEST_MODEL,
+    defaultModel: resolveModel('', 'high')?.id || '',
+    efforts: EFFORTS,
     providers: providerStatus(),
     modes: MODES,
     toolsByMode: Object.fromEntries(MODES.map((m) => [m.id, toolsForMode(m.id).map((t) => t.function?.name)])),
@@ -78,8 +79,7 @@ metaRouter.get('/status', (req, res) => {
     db: isDbReady(),
     providerConfigured: Boolean(GEMINI_API_KEY || (OPENAI_API_KEY && OPENAI_MODEL)),
     modelCount: models.length,
-    defaultModel: DEFAULT_MODEL,
-    fastestModel: FASTEST_MODEL,
+    topModel: resolveModel('', 'high')?.name || '',
     mailConfigured: MAIL_CONFIGURED,
     version: APP_VERSION,
     time: new Date().toISOString(),

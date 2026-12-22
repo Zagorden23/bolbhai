@@ -16,10 +16,6 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
-      - key: DEFAULT_MODEL
-        value: gemini-3.5-flash-lite
-      - key: FASTEST_MODEL
-        value: gemini-3.1-flash-lite
       - key: BREVO_API_KEY
         sync: false
       - key: BREVO_SENDER_EMAIL

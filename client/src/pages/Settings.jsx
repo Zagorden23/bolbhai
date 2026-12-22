@@ -32,6 +32,8 @@ import {
   Zap,
 } from 'lucide-react';
 import Modal from '../components/Modal.jsx';
+import { BrandName, withBrand } from '../components/Logo.jsx';
+import { EFFORTS, isPcModel, modelName, useBridge } from '../lib/models.js';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { cn, downloadBlob, formatDateTime, initials } from '../lib/utils.js';
@@ -61,7 +63,7 @@ function prefsFromUser(user) {
   return {
     defaultMode: p.defaultMode || 'agent',
     defaultModel: p.defaultModel || '',
-    speedTier: p.speedTier === 'fastest' ? 'fastest' : 'default',
+    effort: p.effort || 'auto',
     voiceOutput: Boolean(p.voiceOutput),
     memoryEnabled: p.memoryEnabled !== false,
     autoScreenContext: Boolean(p.autoScreenContext),
@@ -387,6 +389,7 @@ function EraseModal({ open, onClose, onErased }) {
 
 export default function Settings() {
   const { user, setUser, logout, notify, meta, loadMeta } = useApp();
+  const bridge = useBridge(true);
   const navigate = useNavigate();
 
   const [activeSection, setActiveSection] = useState('profile');
@@ -603,7 +606,7 @@ export default function Settings() {
           <div className="page-head-copy">
             <span className="section-kicker">Account & workspace</span>
             <h1 className="page-title">Settings</h1>
-            <p className="page-sub">Tune how BolBhai works for you, verify your email, manage your password and control your data.</p>
+            <p className="page-sub">Tune how <BrandName /> works for you, verify your email, manage your password and control your data.</p>
           </div>
           <div className="page-head-actions">
             <span className="settings-head-user">
@@ -800,8 +803,8 @@ export default function Settings() {
 
                   <div className="pref-block">
                     <div className="pref-block-head">
-                      <strong>Default model</strong>
-                      <span>Which model new runs use unless you switch it in the composer.</span>
+                      <strong>Default model and effort</strong>
+                      <span>New chats start with these. You can change both at the top of any chat.</span>
                     </div>
                     <div className="pref-model-row">
                       <select
@@ -815,6 +818,31 @@ export default function Settings() {
                           <option key={m.id} value={m.id}>
                             {m.name}
                             {m.tag ? ` · ${m.tag}` : ''}
+                          </option>
+                        ))}
+                        {(bridge?.engines || []).map((engine) => (
+                          <optgroup key={engine.id} label={`${engine.name} on your PC (Chat only)`}>
+                            {engine.models.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name}
+                                {m.free ? ' · Free' : ''}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                        {isPcModel(prefs.defaultModel) && !bridge?.engines ? (
+                          <option value={prefs.defaultModel}>{modelName(prefs.defaultModel, meta)} · your PC is offline</option>
+                        ) : null}
+                      </select>
+                      <select
+                        className="input pref-effort-select"
+                        value={prefs.effort}
+                        onChange={(e) => setPrefs((p) => ({ ...p, effort: e.target.value }))}
+                        aria-label="Default effort"
+                      >
+                        {EFFORTS.map((e) => (
+                          <option key={e.id} value={e.id}>
+                            Effort: {e.label}
                           </option>
                         ))}
                       </select>
@@ -835,7 +863,7 @@ export default function Settings() {
                         icon={Brain}
                         tint="violet"
                         title="Memory"
-                        description="Let BolBhai remember durable facts and preferences across chats. Existing memories stay manageable in the Library."
+                        description={withBrand('Let BolBhai remember durable facts and preferences across chats. Existing memories stay manageable in the Library.')}
                         checked={prefs.memoryEnabled}
                         onChange={(v) => setPrefs((p) => ({ ...p, memoryEnabled: v }))}
                       />
@@ -851,7 +879,7 @@ export default function Settings() {
                         icon={MonitorUp}
                         tint="amber"
                         title="Screen context"
-                        description="Let BolBhai use a shared screen frame when you attach one, so it can see what you see."
+                        description={withBrand('Let BolBhai use a shared screen frame when you attach one, so it can see what you see.')}
                         checked={prefs.autoScreenContext}
                         onChange={(v) => setPrefs((p) => ({ ...p, autoScreenContext: v }))}
                       />
@@ -862,14 +890,6 @@ export default function Settings() {
                         description="Pause sensitive actions (emails, deletions, sensitive cursor clicks) and show an on-screen Approve/Reject pill."
                         checked={prefs.guardMode}
                         onChange={(v) => setPrefs((p) => ({ ...p, guardMode: v }))}
-                      />
-                      <ToggleRow
-                        icon={Zap}
-                        tint="violet"
-                        title="Fastest Skydive speed tier"
-                        description="Prefer the lowest-latency Gemini 3.8 Flash model by default for live screen and voice turns."
-                        checked={prefs.speedTier === 'fastest'}
-                        onChange={(v) => setPrefs((p) => ({ ...p, speedTier: v ? 'fastest' : 'default' }))}
                       />
                     </div>
                   </div>
@@ -1125,7 +1145,7 @@ export default function Settings() {
                 </div>
 
                 <p className="settings-fineprint">
-                  <Info size={13} /> Artifacts and memories created by BolBhai belong to you. Exporting before erasing is the only way to keep a copy.
+                  <Info size={13} /> Artifacts and memories created by <BrandName /> belong to you. Exporting before erasing is the only way to keep a copy.
                 </p>
               </div>
             </section>

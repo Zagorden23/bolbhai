@@ -6,8 +6,10 @@ import { Message } from '../models/Message.js';
 import { Asset } from '../models/Asset.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
-import { resolveModel, findModel } from '../services/providers.js';
+import { findModel, isPcModel, modelChoice, resolveModel } from '../services/providers.js';
+import { cleanEffort } from '../services/effort.js';
 import { runAgent, extractFinalText, deriveTitle } from '../services/agent.js';
+import { runPcAgent, pcModelName } from '../services/pcAgent.js';
 import { resolveApproval, cancelApprovalsForUser } from '../services/safetyGate.js';
 import { trackRun, stopRuns } from '../services/desktopBridge.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
@@ -47,7 +49,6 @@ chatRouter.post(
     }
 
     const mode = MODES.includes(req.body?.mode) ? req.body.mode : req.user.prefs?.defaultMode || 'agent';
-    const speed = req.body?.speed === 'fastest' ? 'fastest' : req.user.prefs?.speedTier === 'fastest' ? 'fastest' : 'default';
     const guardMode = req.body?.guardMode !== undefined ? Boolean(req.body.guardMode) : req.user.prefs?.guardMode !== false;
     const timezone = normalizeTimezone(req.body?.timezone || 'UTC');
 
@@ -83,8 +84,12 @@ chatRouter.post(
       ? await Asset.find({ _id: { $in: assetIds }, userId: req.user._id }).select('+data')
       : [];
 
-    const requestedModel = req.body?.model || convo?.model || req.user.prefs?.defaultModel || 'auto';
-    const selected = resolveModel(requestedModel, { speed });
+    const effort = cleanEffort(req.body?.effort, convo?.effort || req.user.prefs?.effort || 'auto');
+    let choice = modelChoice(req.body?.model ?? (convo ? convo.chosenModel() : req.user.prefs?.defaultModel)) || '';
+    // Guide and Act need BolBhai's own screen tools, which the programs on the user's computer do not have.
+    if (isPcModel(choice) && (mode === 'guide' || mode === 'act')) choice = '';
+    const onPc = isPcModel(choice);
+    const selected = onPc ? { id: choice, name: pcModelName(req.user._id, choice) } : resolveModel(choice, effort);
     if (!selected) {
       const err = new HttpError(503, 'No AI provider is configured on this server yet. Add GEMINI_API_KEY and restart.', 'no_provider');
       throw err;
@@ -114,7 +119,8 @@ chatRouter.post(
         userId: req.user._id,
         title: deriveTitle(message || assets[0]?.name || 'New chat'),
         mode,
-        model: selected.id,
+        model: choice,
+        effort,
         messageCount: 0,
         lastMessageAt: new Date(),
       });
@@ -174,7 +180,7 @@ chatRouter.post(
       assistantId: String(assistantId),
       runId,
       mode,
-      speed,
+      effort,
       model: selected.id,
       modelName: selected.name,
       title: convo.title,
@@ -182,14 +188,14 @@ chatRouter.post(
 
     let result;
     try {
-      result = await runAgent({
+      result = await (onPc ? runPcAgent : runAgent)({
         user: req.user,
         conversationId: convo._id,
         runId,
         mode,
-        speed,
+        effort,
         guardMode,
-        model: selected.id,
+        model: choice,
         history,
         userText: message,
         assets,
@@ -251,7 +257,8 @@ chatRouter.post(
           $set: {
             title: newTitle,
             mode,
-            model: result.model || selected.id,
+            model: choice,
+            effort,
             lastMessageAt: new Date(),
             messageCount: count,
           },

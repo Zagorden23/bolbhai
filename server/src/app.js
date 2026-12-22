@@ -14,7 +14,7 @@ import { memoriesRouter } from './routes/memories.js';
 import { schedulesRouter } from './routes/schedules.js';
 import { accountRouter } from './routes/account.js';
 import { metaRouter } from './routes/meta.js';
-import { skydiveRouter } from './routes/skydive.js';
+import { karjakRouter } from './routes/karjak.js';
 import { bridgeRouter } from './routes/bridge.js';
 import { isDbReady } from './db.js';
 import { log } from './utils/logger.js';
@@ -82,11 +82,15 @@ export function createApp() {
     limit: 900,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
-    skip: (req) => req.path === '/health',
+    skip: (req) => req.path === '/health' || req.path === '/bridge/event',
     message: { error: 'Too many requests. Please slow down for a moment.' },
   });
 
+  // Progress from an AI run on the user's computer arrives several times a second.
+  const bridgeEventLimiter = rateLimit({ windowMs: 5 * 60 * 1000, limit: 3000, standardHeaders: 'draft-7', legacyHeaders: false });
+
   app.use('/api', apiLimiter);
+  app.use('/api/bridge/event', bridgeEventLimiter);
   app.use('/api/auth', authRouter);
   app.use('/api/conversations', conversationsRouter);
   app.use('/api/chat', chatRouter);
@@ -96,7 +100,7 @@ export function createApp() {
   app.use('/api/schedules', schedulesRouter);
   app.use('/api/account', accountRouter);
   app.use('/api/meta', metaRouter);
-  app.use('/api/skydive', skydiveRouter);
+  app.use('/api/karjak', karjakRouter);
   app.use('/api/bridge', bridgeRouter);
 
   app.use('/api', (req, res) => {

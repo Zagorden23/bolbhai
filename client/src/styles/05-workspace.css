@@ -52,11 +52,11 @@
 
 .ws-title {
   margin: 0;
-  font-family: var(--font-display);
+  font-family: var(--font-body);
   font-size: 21px;
-  font-weight: 400;
+  font-weight: 700;
   line-height: 1.1;
-  letter-spacing: -0.005em;
+  letter-spacing: 0;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -83,7 +83,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -166,7 +166,7 @@
 }
 
 .model-btn-text em {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-style: normal;
   color: var(--text-4);
@@ -191,8 +191,11 @@
   top: calc(100% + 8px);
   right: 0;
   z-index: 70;
-  width: 328px;
-  max-width: min(328px, calc(100vw - 28px));
+  width: 348px;
+  max-width: min(348px, calc(100vw - 28px));
+  max-height: min(560px, calc(100dvh - 110px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px;
   border-radius: 16px;
   border: 1px solid var(--line-2);
@@ -210,7 +213,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 5px 8px 8px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.13em;
@@ -223,6 +226,63 @@
   color: var(--amber);
   letter-spacing: 0.08em;
 }
+
+.model-menu-head-pc {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.model-menu-engine {
+  padding: 6px 10px 3px;
+  font-family: var(--font-label);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.model-menu-note {
+  display: grid;
+  gap: 6px;
+  padding: 4px 10px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.model-menu-note svg {
+  display: inline-block;
+  vertical-align: -2px;
+}
+
+.model-menu-note a {
+  justify-self: start;
+  font-weight: 700;
+  color: var(--amber-2);
+}
+
+/* Five rising bars: how much effort is chosen. Auto shows them all, softly. */
+.effort-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 13px;
+}
+
+.effort-bars i {
+  width: 2.5px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.28;
+}
+
+.effort-bars i:nth-child(1) { height: 30%; }
+.effort-bars i:nth-child(2) { height: 47%; }
+.effort-bars i:nth-child(3) { height: 65%; }
+.effort-bars i:nth-child(4) { height: 82%; }
+.effort-bars i:nth-child(5) { height: 100%; }
+.effort-bars i.is-on { opacity: 1; }
+.effort-bars i.is-auto { opacity: 0.6; }
 
 .model-menu-empty {
   display: flex;
@@ -299,7 +359,7 @@
   border-radius: 5px;
   border: 1px solid rgba(var(--mint-rgb), 0.24);
   background: rgba(var(--mint-rgb), 0.09);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 8.5px;
   font-weight: 600;
   letter-spacing: 0.07em;
@@ -324,7 +384,7 @@
   margin-top: 6px;
   padding: 8px 8px 3px;
   border-top: 1px solid var(--line);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   line-height: 1.5;
   color: var(--text-4);
@@ -372,7 +432,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10.5px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -437,8 +497,8 @@
   margin: 6px 0 0;
   font-family: var(--font-display);
   font-size: 28px;
-  font-weight: 400;
-  letter-spacing: -0.005em;
+  font-weight: 700;
+  letter-spacing: 0;
 }
 
 .ws-error p {
@@ -491,24 +551,6 @@
   pointer-events: none;
 }
 
-.welcome-mark {
-  position: relative;
-  z-index: 1;
-  display: inline-grid;
-  place-items: center;
-  width: 80px;
-  height: 80px;
-  margin-bottom: 16px;
-  border-radius: 24px;
-  border: 1px solid rgba(var(--amber-rgb), 0.26);
-  background:
-    radial-gradient(circle at 30% 18%, rgba(var(--amber-rgb), 0.22), rgba(255, 255, 255, 0.03) 68%),
-    var(--panel);
-  box-shadow:
-    0 22px 48px -20px rgba(var(--amber-rgb), 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.09);
-}
-
 .welcome-eyebrow {
   position: relative;
   z-index: 1;
@@ -521,7 +563,7 @@
   border: 1px solid rgba(var(--amber-rgb), 0.24);
   background: rgba(var(--amber-rgb), 0.07);
   color: var(--amber-2);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -537,10 +579,10 @@
   z-index: 1;
   margin: 14px 0 0;
   font-family: var(--font-display);
-  font-weight: 400;
+  font-weight: 700;
   font-size: clamp(36px, 4.6vw, 54px);
   line-height: 1.04;
-  letter-spacing: -0.012em;
+  letter-spacing: 0;
   color: var(--text);
   text-wrap: balance;
 }
@@ -579,7 +621,7 @@
 }
 
 .suggest-head em {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   font-style: normal;
   letter-spacing: 0.02em;
@@ -595,6 +637,7 @@
 }
 
 .suggest-card {
+  text-align: left;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -665,7 +708,7 @@
   align-items: center;
   gap: 4px;
   margin-top: 5px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -699,7 +742,7 @@
   border-radius: 999px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.024);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   letter-spacing: 0.02em;
   color: var(--text-3);
@@ -744,7 +787,7 @@
   border: 1px solid rgba(var(--amber-rgb), 0.34);
   background: rgba(13, 17, 25, 0.92);
   color: var(--amber-2);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -797,7 +840,7 @@
   align-items: center;
   gap: 6px;
   padding-right: 2px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   color: var(--text-4);
 }
@@ -839,7 +882,7 @@
   right: 0;
   bottom: 0;
   padding: 12px 8px 5px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   color: #fff;
   white-space: nowrap;
@@ -948,7 +991,7 @@
   border-radius: 6px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.025);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   color: var(--text-4);
   max-width: 230px;
@@ -1020,7 +1063,7 @@
   flex-wrap: wrap;
   gap: 8px;
   align-self: flex-start;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10.5px;
   letter-spacing: 0.02em;
   color: var(--text-3);
@@ -1079,7 +1122,7 @@
 }
 
 .thinking-copy span {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   letter-spacing: 0.03em;
   color: var(--text-4);
@@ -1190,7 +1233,7 @@
 }
 
 .tool-preview {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10.5px;
   color: var(--text-3);
   white-space: nowrap;
@@ -1208,7 +1251,7 @@
   gap: 6px;
   flex-shrink: 0;
   color: var(--tool-tint);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
 }
 
@@ -1280,7 +1323,7 @@
 
 .tool-artifact-info span:not(.tool-artifact-glyph) {
   display: block;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   color: var(--text-4);
   white-space: nowrap;
@@ -1329,7 +1372,7 @@
 }
 
 .tool-detail-label {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.13em;
@@ -1429,7 +1472,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   color: var(--text-4);
 }
@@ -1686,7 +1729,7 @@
 
 .composer-listening {
   margin-left: 3px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -1797,7 +1840,7 @@
   width: min(840px, 100%);
   margin: 8px auto 0;
   padding: 0 6px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   color: var(--text-4);
 }
@@ -1848,7 +1891,7 @@
 .panel-eyebrow {
   display: block;
   margin-bottom: 3px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.16em;
@@ -1890,7 +1933,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.12em;
@@ -1964,7 +2007,7 @@
 }
 
 .metric-tile span {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 8.5px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -2043,7 +2086,7 @@
 }
 
 .panel-artifact-text em {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9px;
   font-style: normal;
   color: var(--text-4);
@@ -2124,7 +2167,7 @@
   border-radius: 5px;
   border: 1px solid rgba(var(--gray-rgb), 0.26);
   background: rgba(var(--gray-rgb), 0.1);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 8.5px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -2189,7 +2232,7 @@
 }
 
 .panel-schedule-text em {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9px;
   font-style: normal;
   color: var(--text-4);
@@ -2257,12 +2300,12 @@
 .ws-drop-card strong {
   font-family: var(--font-display);
   font-size: 28px;
-  font-weight: 400;
+  font-weight: 700;
   color: var(--text);
 }
 
 .ws-drop-card span {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10.5px;
   color: var(--text-3);
 }

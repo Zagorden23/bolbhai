@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { EFFORTS } from '../services/effort.js';
 
 const routineSchema = new mongoose.Schema(
   {
@@ -8,7 +9,7 @@ const routineSchema = new mongoose.Schema(
     description: { type: String, default: '', trim: true, maxlength: 240 },
     prompt: { type: String, required: true, maxlength: 4000 },
     mode: { type: String, enum: ['chat', 'agent', 'research', 'create', 'guide', 'act'], default: 'act' },
-    speed: { type: String, enum: ['default', 'fastest'], default: 'default' },
+    effort: { type: String, enum: EFFORTS, default: 'auto' },
     runCount: { type: Number, default: 0 },
     lastRunAt: { type: Date, default: null },
   },
@@ -25,7 +26,7 @@ routineSchema.methods.toPublic = function toPublic() {
     description: this.description,
     prompt: this.prompt,
     mode: this.mode,
-    speed: this.speed,
+    effort: this.effort,
     runCount: this.runCount,
     lastRunAt: this.lastRunAt,
     createdAt: this.createdAt,

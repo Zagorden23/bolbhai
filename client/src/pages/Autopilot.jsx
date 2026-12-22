@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import Modal from '../components/Modal.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import { BrandName, withBrand } from '../components/Logo.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { cn, formatDateTime, formatDuration, formatNumber, isoToZonedInputs, localTimezone, timeAgo, timezoneList, zonedWallToIso } from '../lib/utils.js';
@@ -276,7 +277,7 @@ function AutomationModal({ editing, template, meta, mailConfigured, notify, onCl
       subtitle={
         editing
           ? 'Changes apply from the next run. Prompts and timing can be edited anytime.'
-          : 'Describe the task once. BolBhai runs the whole agent loop on schedule and files each result as a chat.'
+          : withBrand('Describe the task once. BolBhai runs the whole agent loop on schedule and files each result as a chat.')
       }
       size="lg"
       footer={
@@ -452,7 +453,7 @@ function AutomationModal({ editing, template, meta, mailConfigured, notify, onCl
               <strong>Email me a summary when each run finishes</strong>
               <em>
                 {mailConfigured
-                  ? 'Sent to your account email with a link back to the full result in BolBhai.'
+                  ? withBrand('Sent to your account email with a link back to the full result in BolBhai.')
                   : 'Email delivery is not configured on this server yet, so summaries will only appear in your chats.'}
               </em>
             </span>
@@ -507,7 +508,7 @@ function RunRow({ run, scheduleTitle, showSchedule = false }) {
       </div>
       {pending ? (
         <p className="run-summary run-summary-pending">
-          <span className="live-dot" /> {status === 'queued' ? 'Waiting for a worker…' : 'BolBhai is working on this run — the result will land here and in your chats.'}
+          <span className="live-dot" /> {status === 'queued' ? 'Waiting for a worker…' : withBrand('BolBhai is working on this run — the result will land here and in your chats.')}
         </p>
       ) : run.error || run.status === 'failed' ? (
         <p className="run-summary run-summary-error">
@@ -840,7 +841,7 @@ export default function Autopilot() {
               Your workspace, <em>working while you sleep.</em>
             </h1>
             <p className="page-sub">
-              Schedule briefs, monitors and research sprints. BolBhai runs the full agent loop on time, files every result as a chat,
+              Schedule briefs, monitors and research sprints. <BrandName /> runs the full agent loop on time, files every result as a chat,
               and can email you the summary.
             </p>
           </div>
@@ -1215,7 +1216,7 @@ export default function Autopilot() {
           <div className="auto-tip">
             <Layers size={15} />
             <p>
-              Tip: ask BolBhai in chat to “email me a weekly digest every Monday at 8 AM” — it creates the automation for you and shows
+              Tip: ask <BrandName /> in chat to “email me a weekly digest every Monday at 8 AM” — it creates the automation for you and shows
               up here. Results are also saved as chats, so you can reply and keep working from any run.
             </p>
           </div>

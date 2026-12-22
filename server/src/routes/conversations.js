@@ -5,7 +5,8 @@ import { Message } from '../models/Message.js';
 import { Artifact } from '../models/Artifact.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, cleanString, escapeRegex, HttpError } from '../utils/validate.js';
-import { resolveModel } from '../services/providers.js';
+import { modelChoice } from '../services/providers.js';
+import { cleanEffort, EFFORTS } from '../services/effort.js';
 
 export const conversationsRouter = Router();
 conversationsRouter.use(requireAuth);
@@ -40,9 +41,10 @@ conversationsRouter.post(
   '/',
   asyncHandler(async (req, res) => {
     const mode = MODES.includes(req.body?.mode) ? req.body.mode : req.user.prefs?.defaultMode || 'agent';
-    const model = resolveModel(req.body?.model || req.user.prefs?.defaultModel)?.id || '';
+    const model = modelChoice(req.body?.model ?? req.user.prefs?.defaultModel) || '';
+    const effort = cleanEffort(req.body?.effort, req.user.prefs?.effort || 'auto');
     const title = cleanString(req.body?.title, 120) || 'New chat';
-    const doc = await Conversation.create({ userId: req.user._id, title, mode, model });
+    const doc = await Conversation.create({ userId: req.user._id, title, mode, model, effort });
     res.status(201).json({ conversation: doc.toPublic() });
   }),
 );
@@ -77,8 +79,14 @@ conversationsRouter.patch(
     if (typeof req.body?.pinned === 'boolean') convo.pinned = req.body.pinned;
     if (MODES.includes(req.body?.mode)) convo.mode = req.body.mode;
     if (typeof req.body?.model === 'string') {
-      const resolved = resolveModel(req.body.model);
-      if (resolved) convo.model = resolved.id;
+      const choice = modelChoice(req.body.model);
+      if (choice === null) throw new HttpError(400, 'Unknown model.');
+      convo.model = choice;
+      convo.effort ||= 'auto';
+    }
+    if (EFFORTS.includes(req.body?.effort)) {
+      convo.model = convo.chosenModel();
+      convo.effort = req.body.effort;
     }
     await convo.save();
     res.json({ conversation: convo.toPublic() });

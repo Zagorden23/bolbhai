@@ -12,7 +12,7 @@ function pct(n) {
   return `${Math.max(0, Math.min(100, Number(n || 0) / 10))}%`;
 }
 
-export default function SkydiveOverlay({ annotations = [], onDismiss }) {
+export default function KarjakOverlay({ annotations = [], onDismiss }) {
   if (!annotations.length) return null;
 
   const arrows = annotations.filter((a) => a.kind === 'arrow');

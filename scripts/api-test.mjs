@@ -122,7 +122,7 @@ async function main() {
   ok('auth config', cfg.status === 200 && cfg.data.mailConfigured === false, JSON.stringify(cfg.data));
 
   const meta = await api('/api/meta/models');
-  ok('models catalog', meta.status === 200 && meta.data.models.length === 3 && meta.data.models[0].id === 'gemini-3.1-flash-lite', JSON.stringify(meta.data).slice(0, 200));
+  ok('models catalog', meta.status === 200 && meta.data.models[0]?.tier === 'top' && meta.data.models.at(-1).tier === 'light' && meta.data.efforts.length === 6, JSON.stringify(meta.data).slice(0, 200));
 
   const reg = await api('/api/auth/register', { method: 'POST', body: { name: 'Test Pilot', email, password } });
   ok('register', reg.status === 201 && reg.data.user?.email === email, JSON.stringify(reg.data));
@@ -137,6 +137,11 @@ async function main() {
 
   const prefs = await api('/api/account/prefs', { method: 'PATCH', body: { memoryEnabled: true, defaultMode: 'agent' } });
   ok('prefs patch', prefs.status === 200 && prefs.data.user.prefs.memoryEnabled === true);
+  const effortPref = await api('/api/account/prefs', { method: 'PATCH', body: { effort: 'high', defaultModel: 'opencode:opencode/big-pickle' } });
+  ok('prefs keep effort and a PC model', effortPref.data.user?.prefs.effort === 'high' && effortPref.data.user.prefs.defaultModel === 'opencode:opencode/big-pickle', JSON.stringify(effortPref.data).slice(0, 300));
+  const badModel = await api('/api/account/prefs', { method: 'PATCH', body: { defaultModel: 'no-such-model' } });
+  ok('unknown model is not saved', badModel.data.user?.prefs.defaultModel !== 'no-such-model', JSON.stringify(badModel.data).slice(0, 300));
+  await api('/api/account/prefs', { method: 'PATCH', body: { effort: 'auto', defaultModel: '' } });
 
   const profile = await api('/api/account/profile', { method: 'PATCH', body: { name: 'Test Pilot Pro', avatarColor: '#7cf5c4' } });
   ok('profile patch', profile.status === 200 && profile.data.user.name === 'Test Pilot Pro');
@@ -179,7 +184,8 @@ async function main() {
   const chat = await sseChat({
     message: 'What color is the small square in this image? Reply in one short sentence. Also remember via save_memory that I love filter coffee, and create an HTML artifact titled "Smoke Dashboard" with a dark page that says "Live". Do web search only if needed.',
     mode: 'agent',
-    model: 'gemini-3.1-flash-lite',
+    model: '', // Auto: the strongest free model that still has quota
+    effort: 'medium',
     attachments: [assetId],
     timezone: 'Asia/Kolkata',
   });
@@ -193,6 +199,9 @@ async function main() {
   ok('vision answered orange', /orange/i.test(deltas), deltas.slice(0, 400));
   const conversationId = chat.events.find((e) => e.type === 'meta')?.conversationId;
   ok('conversation id emitted', Boolean(conversationId));
+  const metaEv = chat.events.find((e) => e.type === 'meta');
+  ok('run reports its model and effort', metaEv?.effort === 'medium' && Boolean(metaEv.modelName), JSON.stringify(metaEv).slice(0, 300));
+  console.log(`     answered by ${doneEv?.model}`);
 
   const arts = await api('/api/artifacts?q=Smoke Dashboard');
   ok('agent created artifact', arts.status === 200 && arts.data.artifacts.length >= 1, JSON.stringify(arts.data).slice(0, 300));
@@ -200,6 +209,7 @@ async function main() {
   ok('agent saved memory', mems.status === 200 && mems.data.memories.length >= 1, JSON.stringify(mems.data).slice(0, 300));
 
   const convo = await api(`/api/conversations/${conversationId}`);
+  ok('chat remembers Auto and its effort', convo.data.conversation?.model === '' && convo.data.conversation.effort === 'medium', JSON.stringify(convo.data.conversation));
   ok('conversation detail', convo.status === 200 && convo.data.messages.length >= 2 && convo.data.messages.at(-1).role === 'assistant', JSON.stringify(convo.data).slice(0, 300));
   ok('assistant blocks persisted', Array.isArray(convo.data.messages.at(-1)?.blocks) && convo.data.messages.at(-1).blocks.some((b) => b.type === 'tool'));
 
@@ -240,6 +250,7 @@ async function main() {
     message: 'Use web_search for "ISRO latest mission 2026" and then use run_javascript to compute 17*23. Reply with the number and one cited line about ISRO.',
     mode: 'agent',
     model: 'gemini-3.1-flash-lite',
+    effort: 'low',
     timezone: 'UTC',
   });
   const done2 = chat2.events.find((e) => e.type === 'done');

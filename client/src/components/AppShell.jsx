@@ -25,20 +25,20 @@ import {
 import { Logo, LogoMark } from './Logo.jsx';
 import CommandPalette from './CommandPalette.jsx';
 import ConfirmDialog from './ConfirmDialog.jsx';
-import SkydiveCapsule from './SkydiveCapsule.jsx';
+import KarjakCapsule from './KarjakCapsule.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { cn, initials, timeAgo } from '../lib/utils.js';
 
 const NAV = [
-  { to: '/skydive', label: 'Skydive Live', icon: Sparkles },
+  { to: '/karjak', label: 'Karjak Live', icon: Sparkles },
   { to: '/app', label: 'Chat', icon: MessageSquare, end: false, match: (p) => p.startsWith('/app') },
   { to: '/autopilot', label: 'Autopilot', icon: Zap },
   { to: '/library', label: 'Library', icon: Library },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
-const PAGE_TITLES = { '/skydive': 'Skydive Live', '/app': 'Workspace', '/autopilot': 'Autopilot', '/library': 'Library', '/settings': 'Settings' };
+const PAGE_TITLES = { '/karjak': 'Karjak Live', '/app': 'Workspace', '/autopilot': 'Autopilot', '/library': 'Library', '/settings': 'Settings' };
 
 function sortConversations(list) {
   return [...list].sort((a, b) => {
@@ -348,7 +348,7 @@ export default function AppShell() {
         <Outlet context={{ openPalette: () => setPaletteOpen(true) }} />
       </div>
 
-      <SkydiveCapsule />
+      <KarjakCapsule />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
 
       <ConfirmDialog

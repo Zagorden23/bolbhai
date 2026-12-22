@@ -1,11 +1,14 @@
+import { BrandName } from './Logo.jsx';
+
 export default function CompanionCursor({ cursor }) {
   if (!cursor?.visible) return null;
   const xPct = `${Math.max(1, Math.min(99, Number(cursor.x || 500) / 10))}%`;
+  const flip = Number(cursor.x) > 650; // near the right edge the name goes to the left, or it is cut off
   const yPct = `${Math.max(1, Math.min(99, Number(cursor.y || 500) / 10))}%`;
 
   return (
     <div
-      className={`sd-cursor ${cursor.clicking ? 'is-clicking' : ''} ${cursor.thinking ? 'is-thinking' : ''}`}
+      className={`sd-cursor ${cursor.clicking ? 'is-clicking' : ''} ${cursor.thinking ? 'is-thinking' : ''} ${flip ? 'is-flipped' : ''}`}
       style={{ left: xPct, top: yPct }}
       aria-live="polite"
     >
@@ -28,7 +31,9 @@ export default function CompanionCursor({ cursor }) {
       </svg>
       <div className="sd-cursor-pill">
         <span className="sd-cursor-dot" />
-        <strong>BolBhai</strong>
+        <strong>
+          <BrandName />
+        </strong>
         {cursor.label ? <em>{cursor.label}</em> : null}
       </div>
     </div>

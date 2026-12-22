@@ -4,9 +4,10 @@ import { AuditEvent } from '../models/AuditEvent.js';
 import { Routine } from '../models/Routine.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
+import { cleanEffort } from '../services/effort.js';
 
-export const skydiveRouter = Router();
-skydiveRouter.use(requireAuth);
+export const karjakRouter = Router();
+karjakRouter.use(requireAuth);
 
 const MODES = ['chat', 'agent', 'research', 'create', 'guide', 'act'];
 
@@ -24,7 +25,7 @@ function slugify(name) {
 /* Flight Recorder Timeline                                            */
 /* ------------------------------------------------------------------ */
 
-skydiveRouter.get(
+karjakRouter.get(
   '/timeline',
   asyncHandler(async (req, res) => {
     const filter = { userId: req.user._id };
@@ -46,7 +47,7 @@ skydiveRouter.get(
   }),
 );
 
-skydiveRouter.delete(
+karjakRouter.delete(
   '/timeline',
   asyncHandler(async (req, res) => {
     await AuditEvent.deleteMany({ userId: req.user._id });
@@ -54,12 +55,12 @@ skydiveRouter.delete(
   }),
 );
 
-skydiveRouter.get(
+karjakRouter.get(
   '/report',
   asyncHandler(async (req, res) => {
     const events = await AuditEvent.find({ userId: req.user._id }).sort({ createdAt: -1 }).limit(200).lean();
     const lines = [
-      '# BolBhai Skydive — Flight Recorder Report',
+      '# BolBhai Karjak — Flight Recorder Report',
       '',
       `- **User:** ${req.user.name} (${req.user.email})`,
       `- **Generated:** ${new Date().toISOString()}`,
@@ -84,10 +85,10 @@ skydiveRouter.get(
 );
 
 /* ------------------------------------------------------------------ */
-/* Skydive Routines                                                    */
+/* Karjak Routines                                                    */
 /* ------------------------------------------------------------------ */
 
-skydiveRouter.get(
+karjakRouter.get(
   '/routines',
   asyncHandler(async (req, res) => {
     const docs = await Routine.find({ userId: req.user._id }).sort({ updatedAt: -1 }).limit(50);
@@ -95,7 +96,7 @@ skydiveRouter.get(
   }),
 );
 
-skydiveRouter.post(
+karjakRouter.post(
   '/routines',
   asyncHandler(async (req, res) => {
     const name = cleanString(req.body?.name, 80);
@@ -103,7 +104,7 @@ skydiveRouter.post(
     if (name.length < 2) throw new HttpError(400, 'Routine name must be at least 2 characters.');
     if (prompt.length < 4) throw new HttpError(400, 'Routine prompt is required.');
     const mode = MODES.includes(req.body?.mode) ? req.body.mode : 'act';
-    const speed = req.body?.speed === 'fastest' ? 'fastest' : 'default';
+    const effort = cleanEffort(req.body?.effort);
     const slug = slugify(req.body?.slug || name);
     const doc = await Routine.findOneAndUpdate(
       { userId: req.user._id, slug },
@@ -114,7 +115,7 @@ skydiveRouter.post(
           prompt,
           description: cleanString(req.body?.description || '', 240),
           mode,
-          speed,
+          effort,
         },
       },
       { upsert: true, new: true },
@@ -123,7 +124,7 @@ skydiveRouter.post(
   }),
 );
 
-skydiveRouter.post(
+karjakRouter.post(
   '/routines/:id/touch',
   asyncHandler(async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, 'Routine not found.');
@@ -137,7 +138,7 @@ skydiveRouter.post(
   }),
 );
 
-skydiveRouter.delete(
+karjakRouter.delete(
   '/routines/:id',
   asyncHandler(async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, 'Routine not found.');

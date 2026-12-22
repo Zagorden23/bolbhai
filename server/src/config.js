@@ -32,8 +32,6 @@ export const GEMINI_API_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_A
 export const GEMINI_BASE_URL = (
   process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai'
 ).replace(/\/$/, '');
-export const DEFAULT_MODEL = process.env.DEFAULT_MODEL || 'gemini-3.5-flash-lite';
-export const FASTEST_MODEL = process.env.FASTEST_MODEL || 'gemini-3.1-flash-lite';
 
 export const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 export const OPENAI_BASE_URL = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');

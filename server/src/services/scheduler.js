@@ -3,6 +3,7 @@ import { Conversation } from '../models/Conversation.js';
 import { Message } from '../models/Message.js';
 import { User } from '../models/User.js';
 import { runAgent, extractFinalText } from './agent.js';
+import { isPcModel } from './providers.js';
 import { computeNextRun } from '../utils/scheduleUtils.js';
 import { log } from '../utils/logger.js';
 import { truncate } from '../utils/validate.js';
@@ -33,7 +34,10 @@ async function executeClaimed(schedule, run, trigger) {
     if (!user) throw new Error('The schedule owner no longer exists.');
 
     const mode = schedule.mode || 'agent';
-    const model = schedule.model || user.prefs?.defaultModel || '';
+    // Autopilot must run while the user's computer is off, so a saved "your computer" model falls back to Auto.
+    const saved = schedule.model || user.prefs?.defaultModel || '';
+    const model = isPcModel(saved) ? '' : saved;
+    const effort = user.prefs?.effort || 'auto';
     const title = `Autopilot · ${schedule.title}`.slice(0, 110);
 
     const conversation = await Conversation.create({
@@ -41,6 +45,7 @@ async function executeClaimed(schedule, run, trigger) {
       title,
       mode,
       model,
+      effort,
       messageCount: 1,
       lastMessageAt: new Date(),
     });
@@ -60,6 +65,7 @@ async function executeClaimed(schedule, run, trigger) {
       conversationId: conversation._id,
       mode,
       model,
+      effort,
       history: [],
       userText: schedule.prompt,
       assets: [],
@@ -87,7 +93,7 @@ async function executeClaimed(schedule, run, trigger) {
 
     await Conversation.updateOne(
       { _id: conversation._id },
-      { $set: { messageCount: 2, lastMessageAt: new Date(), model: result.model || model } },
+      { $set: { messageCount: 2, lastMessageAt: new Date() } },
     );
 
     const failed = result.status === 'error';

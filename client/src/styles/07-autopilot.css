@@ -60,9 +60,9 @@
 .page-title em {
   font-family: var(--font-display);
   font-style: italic;
-  font-weight: 400;
+  font-weight: 700;
   font-size: 1.1em;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
   padding-right: 0.06em;
   background: linear-gradient(100deg, var(--amber-2), var(--amber) 48%, var(--amber-deep));
   -webkit-background-clip: text;
@@ -185,8 +185,8 @@
 .auto-stat span:not(.auto-stat-icon) {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
+  white-space: normal;
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.09em;
@@ -215,12 +215,13 @@
 }
 
 .auto-section-head h2 {
+  font-family: var(--font-body);
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 0;
   font-size: 17px;
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: -0.022em;
   color: var(--text);
 }
@@ -344,7 +345,7 @@
   border-radius: 999px;
   border: 1px solid var(--line-2);
   background: rgba(255, 255, 255, 0.05);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.07em;
@@ -371,7 +372,7 @@
   gap: 5px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.05em;
@@ -467,7 +468,7 @@
 
 .auto-facts .auto-next em {
   font-style: normal;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   color: rgba(var(--amber-rgb), 0.72);
 }
@@ -537,7 +538,7 @@
 
 .auto-history-head em {
   font-style: normal;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   font-weight: 500;
   letter-spacing: 0.03em;
@@ -619,7 +620,7 @@
   border-radius: 999px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.05);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -667,7 +668,7 @@
   border-radius: 6px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.03);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   letter-spacing: 0.03em;
   color: var(--text-3);
@@ -675,7 +676,7 @@
 }
 
 .run-time {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   color: var(--text-4);
   white-space: nowrap;
@@ -686,7 +687,7 @@
 }
 
 .run-meta {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   color: var(--text-4);
   white-space: nowrap;
@@ -736,7 +737,7 @@
 }
 
 .run-abs-time {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   color: var(--text-4);
 }
@@ -896,7 +897,7 @@
   align-items: center;
   gap: 4px;
   margin-top: 4px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -954,7 +955,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.13em;

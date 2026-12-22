@@ -2,14 +2,15 @@ import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AppProvider, useApp } from './context/AppContext.jsx';
 import AppShell from './components/AppShell.jsx';
-import { LogoMark } from './components/Logo.jsx';
+import { BrandName, LogoMark } from './components/Logo.jsx';
 import Landing from './pages/Landing.jsx';
 import AuthPage from './pages/AuthPage.jsx';
 import Workspace from './pages/Workspace.jsx';
-import SkydiveStudio from './pages/SkydiveStudio.jsx';
+import KarjakStudio from './pages/KarjakStudio.jsx';
 import Autopilot from './pages/Autopilot.jsx';
 import Library from './pages/Library.jsx';
 import Settings from './pages/Settings.jsx';
+import { startTilt } from './lib/tilt.js';
 
 function BootScreen({ label = 'Warming up your workspace…' }) {
   return (
@@ -19,7 +20,7 @@ function BootScreen({ label = 'Warming up your workspace…' }) {
         <LogoMark size={58} glow />
       </div>
       <div className="boot-word">
-        Bol<span>Bhai</span>
+        <BrandName />
       </div>
       <div className="boot-bar" aria-hidden="true">
         <span />
@@ -69,6 +70,7 @@ function ScrollToTop() {
 }
 
 export default function App() {
+  useEffect(startTilt, []);
   return (
     <BrowserRouter>
       <AppProvider>
@@ -81,7 +83,7 @@ export default function App() {
             <Route element={<AppShell />}>
               <Route path="/app" element={<Workspace />} />
               <Route path="/app/c/:id" element={<Workspace />} />
-              <Route path="/skydive" element={<SkydiveStudio />} />
+              <Route path="/karjak" element={<KarjakStudio />} />
               <Route path="/autopilot" element={<Autopilot />} />
               <Route path="/library" element={<Library />} />
               <Route path="/settings" element={<Settings />} />

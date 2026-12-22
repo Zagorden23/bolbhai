@@ -18,7 +18,8 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { Logo } from '../components/Logo.jsx';
+import { BrandName, withBrand, Logo } from '../components/Logo.jsx';
+import Orrery from '../components/Orrery.jsx';
 import { api } from '../lib/api.js';
 import { useApp } from '../context/AppContext.jsx';
 
@@ -428,7 +429,7 @@ export default function AuthPage({ mode = 'signin' }) {
             <h2>{reset.step === 1 ? 'Reset your password' : 'Set a new password'}</h2>
             <p>
               {reset.step === 1
-                ? 'Enter the email linked to your BolBhai account and we’ll send a 6-digit reset code.'
+                ? withBrand('Enter the email linked to your BolBhai account and we’ll send a 6-digit reset code.')
                 : (
                   <>
                     Enter the code sent to <strong>{reset.email}</strong> and choose a new password.
@@ -578,7 +579,9 @@ export default function AuthPage({ mode = 'signin' }) {
       <div className="auth-view" key="signin">
         <div className="auth-head">
           <span className="section-kicker">Welcome back</span>
-          <h2>Sign in to BolBhai</h2>
+          <h2>
+            Sign in to <BrandName />
+          </h2>
           <p>Pick up where you left off — your chats, artifacts and automations are waiting.</p>
         </div>
         <FormError>{error}</FormError>
@@ -607,7 +610,7 @@ export default function AuthPage({ mode = 'signin' }) {
           </button>
         </form>
         <div className="auth-switch">
-          New to BolBhai?{' '}
+          New to <BrandName />?{' '}
           <Link to="/signup" state={location.state}>
             Create a free account
           </Link>
@@ -623,6 +626,7 @@ export default function AuthPage({ mode = 'signin' }) {
           <i className="auth-orb auth-orb-1" />
           <i className="auth-orb auth-orb-2" />
           <span className="auth-art-grid" />
+          <Orrery className="orrery-auth" />
         </div>
         <div className="auth-art-top">
           <Logo to="/" size={32} />
@@ -635,7 +639,9 @@ export default function AuthPage({ mode = 'signin' }) {
           <h1>
             Think it.
             <br />
-            <em>Ask BolBhai.</em>
+            <em>
+              Ask <BrandName />.
+            </em>
           </h1>
           <p className="auth-art-lead">
             Research the live web, see your screen, run code, build working artifacts and automate whole tasks — in one
@@ -660,9 +666,9 @@ export default function AuthPage({ mode = 'signin' }) {
         </div>
         <div className="auth-art-foot">
           <span className="live-dot" />
-          <span>15 agent tools</span>
+          <span>23 agent tools</span>
           <i />
-          <span>4 work modes</span>
+          <span>6 work modes</span>
           <i />
           <span>24/7 autopilot</span>
           <i />

@@ -7,6 +7,7 @@
 }
 
 .lib-stats {
+  margin-bottom: 26px;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
@@ -72,7 +73,7 @@
 }
 
 .lib-stat > div > span {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -85,6 +86,7 @@
 /* ---- Tabs + search ---------------------------------------------------- */
 
 .lib-tabs-row {
+  margin-bottom: 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -179,7 +181,7 @@
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   letter-spacing: 0.02em;
   color: var(--text-4);
@@ -315,7 +317,7 @@
   margin-top: auto;
   padding-top: 10px;
   border-top: 1px solid var(--line);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   color: var(--text-4);
 }
@@ -339,7 +341,7 @@
   border-radius: 5px;
   border: 1px solid var(--line-2);
   background: var(--surface-2);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 8.5px;
   font-weight: 600;
   letter-spacing: 0.07em;
@@ -408,7 +410,7 @@
   gap: 6px 10px;
   padding-top: 9px;
   border-top: 1px solid var(--line);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9px;
   color: var(--text-4);
 }
@@ -462,8 +464,8 @@
   margin: 8px 0 0;
   font-family: var(--font-display);
   font-size: 27px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
+  font-weight: 700;
+  letter-spacing: 0;
   color: var(--text);
 }
 

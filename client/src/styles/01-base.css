@@ -45,8 +45,9 @@
   --yellow-rgb: 255, 209, 102;
   --gray-rgb: 150, 160, 178;
 
-  --font-body: 'Manrope Variable', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-display: 'Instrument Serif', 'Iowan Old Style', Georgia, 'Times New Roman', serif;
+  --font-body: 'BB Century', 'BB Domine', Georgia, 'Times New Roman', serif;
+  --font-label: 'BB Centaur', 'BB Cardo', Georgia, 'Times New Roman', serif;
+  --font-display: 'BB Algerian', 'BB Cinzel', Georgia, 'Times New Roman', serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 
   --r-xs: 8px;
@@ -82,7 +83,6 @@ body {
   font-family: var(--font-body);
   font-size: 14.5px;
   line-height: 1.55;
-  font-feature-settings: 'ss01' 1, 'cv11' 1;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -130,6 +130,22 @@ h4,
 h5,
 p {
   margin: 0;
+}
+h1,
+h2 {
+  font-family: var(--font-display);
+}
+h3,
+h4,
+h5 {
+  font-family: var(--font-label);
+}
+/* The product name is always bold italic (components/Logo.jsx). */
+.brand-name {
+  font-family: var(--font-body);
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: 0;
 }
 a {
   color: inherit;
@@ -193,7 +209,7 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.14em;
@@ -226,7 +242,7 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.15em;
@@ -440,7 +456,7 @@ em {
   height: 21px;
   padding: 0 8px;
   border-radius: 6px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.07em;
@@ -460,7 +476,7 @@ em {
   height: 20px;
   padding: 0 7px;
   border-radius: 6px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.05em;
@@ -543,7 +559,7 @@ em {
 }
 .field-counter {
   font-style: normal;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10.5px;
   font-weight: 500;
   color: var(--text-4);
@@ -816,7 +832,7 @@ select.input option {
 }
 .segmented-btn > span,
 .segmented-btn .seg-count {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   font-weight: 600;
   padding: 1px 5px;
@@ -910,7 +926,7 @@ select.input option {
 }
 .filter-chip em {
   font-style: normal;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   padding: 1px 4px;
   border-radius: 4px;
@@ -947,7 +963,7 @@ select.input option {
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.07);
   border: 1px solid var(--line);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10.5px;
   font-weight: 600;
   color: var(--text-2);
@@ -1031,10 +1047,10 @@ select.input option {
 }
 .modal-title {
   font-family: var(--font-display);
-  font-weight: 400;
+  font-weight: 700;
   font-size: 27px;
   line-height: 1.12;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
   color: var(--text);
 }
 .modal-subtitle {
@@ -1174,13 +1190,8 @@ select.input option {
   font-family: var(--font-display);
   font-size: 44px;
   line-height: 1;
-  letter-spacing: -0.015em;
+  letter-spacing: 0;
   color: var(--text);
-}
-.boot-word span {
-  color: var(--amber);
-  font-style: italic;
-  margin-left: 2px;
 }
 .boot-bar {
   position: relative;
@@ -1200,7 +1211,7 @@ select.input option {
 }
 .boot-screen p {
   position: relative;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1217,16 +1228,14 @@ select.input option {
   flex-shrink: 0;
 }
 .brand-word {
-  font-family: var(--font-display);
-  font-size: 25px;
+  font-size: 23px;
   line-height: 1;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
   color: var(--text);
 }
-.brand-word span {
+.brand-word .brand-name span,
+.boot-word .brand-name span {
   color: var(--amber);
-  font-style: italic;
-  margin-left: 1px;
 }
 .logo-mark {
   display: inline-flex;
@@ -1270,13 +1279,13 @@ select.input option {
 }
 .markdown h1 {
   font-family: var(--font-display);
-  font-weight: 400;
+  font-weight: 700;
   font-size: 1.75em;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
 }
 .markdown h2 {
   font-family: var(--font-display);
-  font-weight: 400;
+  font-weight: 700;
   font-size: 1.48em;
 }
 .markdown h3 {

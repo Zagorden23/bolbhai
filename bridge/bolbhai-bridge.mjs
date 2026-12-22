@@ -1,14 +1,18 @@
 #!/usr/bin/env node
-// BolBhai desktop bridge: lets your own BolBhai account see and operate THIS computer.
+// BolBhai desktop bridge: lets your own BolBhai account see and operate THIS computer,
+// and chat with the AI programs installed on it (OpenCode, Google Antigravity).
 //   node bolbhai-bridge.mjs --server https://your-bolbhai-host --token <pairing token from BolBhai>
 // Stop any time: press Esc twice quickly, move your mouse while BolBhai is acting, or press Ctrl+C here.
 // No npm install needed (Node 18+). Windows only for now.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import { existsSync, mkdirSync } from 'node:fs';
+import os from 'node:os';
 import readline from 'node:readline';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 
@@ -330,13 +334,316 @@ export function createRunner(native, screen, onTakeover) {
 }
 
 /* ------------------------------------------------------------------ */
+/* AI programs on this computer (OpenCode, Google Antigravity)         */
+/* ------------------------------------------------------------------ */
+
+// Both speak the Agent Client Protocol (ACP): JSON-RPC, one message per line, over stdin/stdout.
+// They run unmodified, with your own account, and only for the BolBhai account this bridge is paired with.
+const AGENT_DIR = path.join(os.homedir(), 'BolBhai');
+const AGENT_IDLE_MS = 10 * 60_000;
+const AGENT_ACTIONS = new Set(['models', 'agent', 'agent_cancel', 'agent_permission']);
+
+const onPath = (name) => spawnSync('where.exe', [name], { windowsHide: true }).status === 0;
+const AGY = path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe');
+
+const ENGINES = {
+  opencode: {
+    name: 'OpenCode',
+    installed: () => onPath('opencode'),
+    command: ['cmd.exe', ['/d', '/s', '/c', 'opencode acp']],
+    env: {
+      OPENCODE_DISABLE_CLAUDE_CODE: '1',
+      // Reading is free; commands, edits and anything outside the folder ask you first.
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        permissions: [
+          { action: '*', resource: '*', effect: 'ask' },
+          ...['read', 'glob', 'grep', 'websearch', 'webfetch'].map((action) => ({ action, resource: '*', effect: 'allow' })),
+          { action: 'external_directory', resource: '*', effect: 'ask' },
+        ],
+      }),
+    },
+    // Only OpenCode's own models. Other providers connected there would spend their own keys.
+    keep: (id) => id.startsWith('opencode/'),
+    free: (id) => /-free$|\/big-pickle$/.test(id),
+  },
+  agy: {
+    name: 'Google Antigravity',
+    installed: () => existsSync(AGY) || onPath('agy'),
+    command: [existsSync(AGY) ? AGY : 'agy.exe', ['acp', '--include-default-customizations=false']],
+    env: {},
+    keep: () => true,
+    free: () => false,
+  },
+};
+
+const LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+/** The program's own thinking level for a BolBhai effort: the highest it offers that is not above the ask. */
+export function pickLevel(offered, effort) {
+  const wanted = LEVELS.indexOf(effort === 'very_high' ? 'xhigh' : effort);
+  const known = LEVELS.filter((l) => offered.includes(l));
+  return known.filter((l) => LEVELS.indexOf(l) <= wanted).at(-1) || known[0];
+}
+
+/** JSON-RPC over a child process. handlers(sessionId) returns { onUpdate, onPermission } for that session. */
+export function connectAcp(child, handlers) {
+  const waiting = new Map();
+  let nextId = 0;
+  let closed = null;
+  const write = (msg) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
+  const close = (why) => {
+    closed ||= new Error(why);
+    for (const { reject } of waiting.values()) reject(closed);
+    waiting.clear();
+  };
+  child.stdin.on('error', () => {}); // a write after the program died is reported through 'exit'
+  child.stderr.resume();
+  child.on('error', (err) => close(`It could not be started (${err.message}).`));
+  child.on('exit', () => close('The program closed.'));
+  readline.createInterface({ input: child.stdout }).on('line', async (line) => {
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return; // not a protocol message
+    }
+    if (!msg.method) {
+      const entry = waiting.get(msg.id);
+      waiting.delete(msg.id);
+      if (msg.error) entry?.reject(new Error(msg.error.data?.message || msg.error.message || 'The program reported an error.'));
+      else entry?.resolve(msg.result || {});
+    } else if (msg.method === 'session/update') {
+      handlers(msg.params.sessionId)?.onUpdate(msg.params.update);
+    } else if (msg.method === 'session/request_permission') {
+      const outcome = (await handlers(msg.params.sessionId)?.onPermission(msg.params)) || { outcome: 'cancelled' };
+      write({ id: msg.id, result: { outcome } });
+    } else if (msg.id != null) {
+      write({ id: msg.id, error: { code: -32601, message: 'Not supported' } });
+    }
+  });
+  return {
+    get closed() {
+      return Boolean(closed);
+    },
+    notify: (method, params) => write({ method, params }),
+    request: (method, params) =>
+      new Promise((resolve, reject) => {
+        if (closed) return reject(closed);
+        waiting.set(++nextId, { resolve, reject });
+        return write({ id: nextId, method, params });
+      }),
+  };
+}
+
+const optionOf = (state, category) => state?.configOptions?.find((o) => o.category === category);
+const valuesOf = (option) => (option?.options || []).flatMap((o) => o.options || [o]);
+
+/** What the program will do, as the user should read it before approving. */
+function describeInput(input) {
+  if (!input || typeof input !== 'object') return '';
+  const { cwd, ...rest } = input;
+  const only = Object.keys(rest).length === 1 ? Object.values(rest)[0] : null;
+  return typeof only === 'string' ? only : JSON.stringify(rest, null, 2);
+}
+
+function describeOutput(update) {
+  return (update.content || [])
+    .map((c) => (c.type === 'diff' ? `${c.path}\n${c.newText || ''}` : c.content?.text || ''))
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function createAgentRunner({ sendEvents, specs = ENGINES, dir = AGENT_DIR }) {
+  const engines = new Map(); // engine id -> { child, acp, sessions, idle }
+  const runs = new Map(); // command id -> { cancelled, engine, sessionId, permissions }
+
+  function stopEngine(id) {
+    const e = engines.get(id);
+    if (!e) return;
+    engines.delete(id);
+    clearTimeout(e.idle);
+    e.child.stdin.end();
+    // cmd.exe starts OpenCode as its own child, so close the whole tree we started.
+    if (e.child.pid && e.child.exitCode === null) spawnSync('taskkill', ['/PID', String(e.child.pid), '/T', '/F'], { windowsHide: true });
+  }
+
+  function touch(id) {
+    const e = engines.get(id);
+    if (!e) return;
+    clearTimeout(e.idle);
+    e.idle = setTimeout(() => (e.sessions.size ? touch(id) : stopEngine(id)), AGENT_IDLE_MS);
+    e.idle.unref();
+  }
+
+  async function engine(id) {
+    if (engines.get(id)?.acp.closed) stopEngine(id);
+    if (!engines.has(id)) {
+      const sessions = new Map(); // session id -> { onUpdate, onPermission }
+      const { command, env } = specs[id];
+      mkdirSync(dir, { recursive: true });
+      const child = spawn(command[0], command[1], { cwd: dir, env: { ...process.env, ...env }, windowsHide: true });
+      const acp = connectAcp(child, (sessionId) => sessions.get(sessionId));
+      const ready = acp.request('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: {},
+        clientInfo: { name: 'bolbhai-bridge', version: VERSION },
+      });
+      engines.set(id, { child, acp, sessions, ready });
+    }
+    const e = engines.get(id);
+    touch(id);
+    try {
+      await e.ready;
+    } catch (err) {
+      stopEngine(id);
+      throw err;
+    }
+    return e;
+  }
+
+  const newSession = (e) => e.acp.request('session/new', { cwd: dir, mcpServers: [] });
+
+  async function listModels() {
+    const found = Object.entries(specs).filter(([, e]) => e.installed());
+    return Promise.all(
+      found.map(async ([id, spec]) => {
+        try {
+          const state = await newSession(await engine(id));
+          const models = valuesOf(optionOf(state, 'model'))
+            .filter((o) => spec.keep(o.value))
+            .map((o) => ({ id: o.value, name: String(o.name || o.value).replace(/^opencode\//i, ''), free: spec.free(o.value) }));
+          return { id, name: spec.name, models };
+        } catch (err) {
+          return { id, name: spec.name, models: [], error: err.message };
+        }
+      }),
+    );
+  }
+
+  async function runAgent(cmd) {
+    const run = { cancelled: false, permissions: new Map() };
+    runs.set(cmd.id, run);
+    const out = eventQueue(cmd.id, sendEvents);
+    let e;
+    let sessionId;
+    try {
+      e = await engine(cmd.engine);
+      const state = await newSession(e);
+      sessionId = state.sessionId;
+      const set = (option, value) =>
+        option && value && option.currentValue !== value ? e.acp.request('session/set_config_option', { sessionId, configId: option.id, value }) : null;
+      const afterModel = (await set(optionOf(state, 'model'), cmd.model)) || state;
+      const level = optionOf(afterModel, 'thought_level');
+      await set(level, pickLevel(valuesOf(level).map((o) => o.value), cmd.effort));
+      // "default" is the mode that asks before risky steps.
+      const mode = optionOf(afterModel, 'mode');
+      if (valuesOf(mode).some((o) => o.value === 'default')) await set(mode, 'default');
+
+      const seen = new Map(); // tool id -> latest merged update
+      const sendTool = (update, status) => {
+        const t = { ...seen.get(update.toolCallId), ...update };
+        seen.set(update.toolCallId, t);
+        out.push({
+          type: 'tool',
+          id: t.toolCallId,
+          title: t.title || t.kind || 'Working',
+          status: status || t.status || 'in_progress',
+          input: describeInput(t.rawInput).slice(0, 6000),
+          output: describeOutput(t).slice(0, 4000),
+        });
+      };
+      e.sessions.set(sessionId, {
+        onUpdate(update) {
+          if (update.sessionUpdate === 'agent_message_chunk') out.push({ type: 'text', text: update.content?.text || '' });
+          else if (update.sessionUpdate === 'agent_thought_chunk') out.push({ type: 'thinking' });
+          else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') sendTool(update);
+        },
+        onPermission({ toolCall, options }) {
+          sendTool(toolCall, 'in_progress');
+          const requestId = crypto.randomUUID();
+          const t = seen.get(toolCall.toolCallId);
+          const detail = describeInput(t.rawInput) || (t.locations || []).map((l) => l.path).join('\n');
+          out.push({ type: 'permission', requestId, title: t.title || 'run a step', detail: detail.slice(0, 6000) });
+          return new Promise((resolve) => {
+            run.permissions.set(requestId, (approved) => {
+              run.permissions.delete(requestId);
+              // Only ever "allow once": a lasting permission is yours to give inside the program itself.
+              const option = options.find((o) => o.kind === (approved ? 'allow_once' : 'reject_once'));
+              resolve(option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' });
+            });
+          });
+        },
+      });
+      Object.assign(run, { engine: e, sessionId });
+      if (run.cancelled) return { ok: true, stopReason: 'cancelled' };
+      const result = await e.acp.request('session/prompt', {
+        sessionId,
+        prompt: [{ type: 'text', text: cmd.prompt }, ...(cmd.images || []).map((img) => ({ type: 'image', mimeType: img.mimeType, data: img.data }))],
+      });
+      return { ok: true, stopReason: result.stopReason, usage: result.usage };
+    } finally {
+      await out.flush();
+      e?.sessions.delete(sessionId);
+      runs.delete(cmd.id);
+      touch(cmd.engine);
+    }
+  }
+
+  return {
+    async handle(cmd) {
+      if (cmd.action === 'models') return { ok: true, engines: await listModels() };
+      if (cmd.action === 'agent') {
+        if (!specs[cmd.engine]?.installed()) throw new Error('That program is not installed on this computer.');
+        return runAgent(cmd);
+      }
+      const run = runs.get(cmd.target);
+      if (cmd.action === 'agent_permission') run?.permissions.get(cmd.requestId)?.(cmd.approved === true);
+      if (cmd.action === 'agent_cancel' && run) {
+        run.cancelled = true;
+        for (const answer of run.permissions.values()) answer(false);
+        if (run.sessionId) run.engine.acp.notify('session/cancel', { sessionId: run.sessionId });
+      }
+      return { ok: true };
+    },
+    stop: () => [...engines.keys()].forEach(stopEngine),
+  };
+}
+
+/** Sends progress in small batches, in order. Text chunks that wait together are joined. */
+export function eventQueue(id, send, delayMs = 200) {
+  let events = [];
+  let timer = null;
+  let seq = 0;
+  let sending = Promise.resolve();
+  const flush = () => {
+    clearTimeout(timer);
+    timer = null;
+    if (events.length) {
+      const batch = { id, seq: ++seq, events };
+      events = [];
+      sending = sending.then(() => send(batch)).catch(() => {}); // the run itself goes on; its result is still sent
+    }
+    return sending;
+  };
+  return {
+    push(event) {
+      const last = events.at(-1);
+      if (event.type === last?.type && event.type === 'text') last.text += event.text;
+      else if (event.type !== 'thinking' || last?.type !== 'thinking') events.push(event);
+      timer ||= setTimeout(flush, delayMs);
+    },
+    flush,
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* Server link (HTTP long-poll, outbound only)                         */
 /* ------------------------------------------------------------------ */
 
 async function main() {
   if (!SERVER || !TOKEN) {
     console.error('Usage: node bolbhai-bridge.mjs --server https://your-bolbhai-host --token <pairing token>');
-    console.error('Get the exact command from BolBhai: Skydive Studio → Act → "Connect this computer".');
+    console.error('Get the exact command from BolBhai: Karjak Live → My Computer → "Connect this computer".');
     process.exit(1);
   }
   if (process.platform !== 'win32') {
@@ -345,6 +652,26 @@ async function main() {
   }
   const auth = { Authorization: `Bridge ${TOKEN}` };
   let stopping = false;
+
+  // Sends JSON and tries again on a network problem or a server error.
+  const post = async (route, body) => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const res = await fetch(`${SERVER}/api/bridge/${route}`, {
+          method: 'POST',
+          headers: { ...auth, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(30000),
+        });
+        if (res.status < 500) return;
+        throw new Error(`HTTP ${res.status}`);
+      } catch (err) {
+        if (attempt === 3) throw err;
+        await sleep(attempt * 1000);
+      }
+    }
+  };
+  const agents = createAgentRunner({ sendEvents: (batch) => post('event', batch) });
 
   const sendStop = (reason) => {
     console.log(`\n■ ${reason} — telling BolBhai to stop.`);
@@ -360,6 +687,7 @@ async function main() {
     },
     () => {
       if (stopping) return;
+      agents.stop();
       console.error('The screen/input helper stopped unexpectedly. Run the bridge command again.');
       process.exit(1);
     },
@@ -369,6 +697,7 @@ async function main() {
 
   const shutdown = () => {
     stopping = true;
+    agents.stop();
     native.kill();
     process.exit(0);
   };
@@ -378,9 +707,10 @@ async function main() {
   console.log(`BolBhai desktop bridge ${VERSION}`);
   console.log(`Server: ${SERVER}   Screen: ${screen.width}x${screen.height}`);
   console.log('BolBhai can now see this screen and use the mouse and keyboard when you ask it to in Act mode.');
+  console.log(`Chat can also use OpenCode and Google Antigravity if they are installed here. They work in ${AGENT_DIR}.`);
   console.log('Stop: press Esc twice, move your mouse while it acts, or press Ctrl+C here.\n');
 
-  const query = `screen=${screen.width}x${screen.height}&platform=${process.platform}&version=${VERSION}`;
+  const query = `screen=${screen.width}x${screen.height}&platform=${process.platform}&version=${VERSION}&agents=1&boot=${crypto.randomUUID()}`;
   let backoff = 1000;
   let announced = false;
   while (!stopping) {
@@ -400,6 +730,16 @@ async function main() {
       const cmd = await res.json();
       // Labels are model-written: strip control characters so they cannot inject terminal escape codes.
       const label = String(cmd.label || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+      if (AGENT_ACTIONS.has(cmd.action)) {
+        if (cmd.action === 'agent') console.log(`→ ${label}`);
+        // Runs beside the poll loop, so stop and approve commands still get through.
+        agents
+          .handle(cmd)
+          .catch((err) => ({ ok: false, error: err.message }))
+          .then((out) => post('result', { id: cmd.id, ...out }))
+          .catch((err) => console.log(`  ✗ could not report back (${err.message})`));
+        continue;
+      }
       console.log(`→ ${cmd.action}${label ? ` — ${label}` : ''}`);
       let result;
       try {
@@ -408,12 +748,7 @@ async function main() {
         console.log(`  ✗ ${err.message}`);
         result = { ok: false, error: err.message };
       }
-      await fetch(`${SERVER}/api/bridge/result`, {
-        method: 'POST',
-        headers: { ...auth, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: cmd.id, ...result }),
-        signal: AbortSignal.timeout(30000),
-      });
+      await post('result', { id: cmd.id, ...result });
     } catch (err) {
       if (stopping) break;
       console.log(`… connection problem (${err.message}); retrying in ${Math.round(backoff / 1000)}s`);

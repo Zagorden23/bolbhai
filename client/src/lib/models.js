@@ -1,0 +1,46 @@
+import { useEffect, useState } from 'react';
+import { api } from './api.js';
+
+export const EFFORTS = [
+  { id: 'auto', label: 'Auto', text: 'BolBhai picks the level for each message.' },
+  { id: 'low', label: 'Low', text: 'Quick answers for simple things.' },
+  { id: 'medium', label: 'Medium', text: 'A balance of speed and thinking.' },
+  { id: 'high', label: 'High', text: 'Thinks longer and starts with the strongest model.' },
+  { id: 'very_high', label: 'Very high', text: 'Deep thinking, with half again as many steps.' },
+  { id: 'max', label: 'Max', text: 'Deepest thinking, twice the steps and a final self-check.' },
+];
+
+/** Models that run in OpenCode or Antigravity on the user's own computer. */
+export const isPcModel = (id) => /^(agy|opencode):/.test(String(id || ''));
+
+/** The name to show for a model id. '' is Auto; an unknown id (for example a PC model while the PC is off) is shortened. */
+export function modelName(id, meta, bridge) {
+  if (!id) return 'Auto';
+  const pcModels = (bridge?.engines || []).flatMap((e) => e.models);
+  const known = [...(meta?.models || []), ...pcModels].find((m) => m.id === id);
+  return known?.name || String(id).split(/[:/]/).pop();
+}
+
+/** The paired computer's status and models, kept fresh while `active`. null = not loaded yet. */
+export function useBridge(active) {
+  const [bridge, setBridge] = useState(null);
+  useEffect(() => {
+    if (!active) return undefined;
+    let alive = true;
+    let timer = null;
+    const load = async () => {
+      const status = await api.get('/bridge/status').catch(() => null);
+      if (!alive) return;
+      if (status) setBridge(status);
+      // The bridge needs a few seconds to ask both programs for their models.
+      const looking = status?.online && status.info?.agents && !status.engines;
+      timer = setTimeout(load, looking ? 2500 : 15000);
+    };
+    load();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [active]);
+  return bridge;
+}

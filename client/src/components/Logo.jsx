@@ -22,13 +22,25 @@ export function LogoMark({ size = 30, glow = false }) {
   );
 }
 
+/** The product name. It is always written in bold italic. */
+export function BrandName() {
+  return (
+    <b className="brand-name">
+      Bol<span>Bhai</span>
+    </b>
+  );
+}
+
+/** Plain text with every "BolBhai" in it written as the brand name. */
+export const withBrand = (text) => String(text).split('BolBhai').flatMap((part, i) => (i ? [<BrandName key={i} />, part] : [part]));
+
 export function Logo({ to = '/', compact = false, size = 30 }) {
   return (
     <Link to={to} className="brand" aria-label="BolBhai home">
       <LogoMark size={size} />
       {!compact ? (
         <span className="brand-word">
-          Bol<span>Bhai</span>
+          <BrandName />
         </span>
       ) : null}
     </Link>

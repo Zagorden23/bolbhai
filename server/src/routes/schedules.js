@@ -4,7 +4,7 @@ import { Schedule, ScheduleRun, scheduleToPublic, scheduleRunToPublic } from '..
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, HttpError, cleanString } from '../utils/validate.js';
 import { normalizeTimezone, isValidTimezone, computeNextRun, describeSchedule } from '../utils/scheduleUtils.js';
-import { resolveModel } from '../services/providers.js';
+import { isPcModel, modelChoice } from '../services/providers.js';
 import { triggerManualRun } from '../services/scheduler.js';
 
 export const schedulesRouter = Router();
@@ -42,12 +42,9 @@ function applyFields(body, target, { partial = false } = {}) {
     target.mode = 'agent';
   }
   if (has('model')) {
-    if (!body.model) target.model = '';
-    else {
-      const resolved = resolveModel(String(body.model));
-      if (!resolved) throw new HttpError(400, 'Unknown model.');
-      target.model = resolved.id;
-    }
+    const choice = modelChoice(body.model);
+    if (choice === null || isPcModel(choice)) throw new HttpError(400, 'Autopilot can only use the cloud models.');
+    target.model = choice;
   }
   if (has('timezone')) {
     if (!isValidTimezone(String(body.timezone))) throw new HttpError(400, 'Unknown timezone.');

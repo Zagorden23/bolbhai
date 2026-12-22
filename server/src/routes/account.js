@@ -12,7 +12,8 @@ import { AuditEvent } from '../models/AuditEvent.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
 import { hashPassword, verifyPassword } from '../utils/crypto.js';
-import { resolveModel, MODEL_CATALOG } from '../services/providers.js';
+import { modelChoice, MODEL_CATALOG } from '../services/providers.js';
+import { EFFORTS } from '../services/effort.js';
 import { isProd, SESSION_COOKIE } from '../config.js';
 
 export const accountRouter = Router();
@@ -65,16 +66,13 @@ accountRouter.patch(
       prefs.defaultMode = b.defaultMode;
     }
     if (b.defaultModel !== undefined) {
-      if (!b.defaultModel) prefs.defaultModel = '';
-      else {
-        const resolved = resolveModel(String(b.defaultModel));
-        if (!resolved) throw new HttpError(400, 'Unknown model.');
-        prefs.defaultModel = resolved.id;
-      }
+      const choice = modelChoice(b.defaultModel);
+      if (choice === null) throw new HttpError(400, 'Unknown model.');
+      prefs.defaultModel = choice;
     }
-    if (b.speedTier !== undefined) {
-      if (!['default', 'fastest'].includes(b.speedTier)) throw new HttpError(400, 'Unknown speed tier.');
-      prefs.speedTier = b.speedTier;
+    if (b.effort !== undefined) {
+      if (!EFFORTS.includes(b.effort)) throw new HttpError(400, 'Unknown effort level.');
+      prefs.effort = b.effort;
     }
     for (const key of ['voiceOutput', 'memoryEnabled', 'autoScreenContext', 'guardMode']) {
       if (b[key] !== undefined) prefs[key] = Boolean(b[key]);
@@ -127,7 +125,7 @@ accountRouter.get(
       scheduleRuns,
       routines,
       auditEvents,
-      models: MODEL_CATALOG.map(({ order, ...m }) => m),
+      models: MODEL_CATALOG,
     };
     res.setHeader('Content-Disposition', `attachment; filename="bolbhai-export-${new Date().toISOString().slice(0, 10)}.json"`);
     res.json(payload);

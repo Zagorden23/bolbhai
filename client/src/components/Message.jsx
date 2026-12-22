@@ -2,14 +2,15 @@ import { useState } from 'react';
 import { AlertTriangle, Check, Copy, Feather, Loader2, Sparkles, Square, Volume2 } from 'lucide-react';
 import Markdown from './Markdown.jsx';
 import ToolCard from './ToolCard.jsx';
-import { LogoMark } from './Logo.jsx';
+import { BrandName, LogoMark } from './Logo.jsx';
 import { copyText, formatDuration, formatNumber, formatDateTime, speakText, stopSpeaking, stripMarkdown } from '../lib/utils.js';
+import { modelName } from '../lib/models.js';
 import { useApp } from '../context/AppContext.jsx';
 
-const MODE_LABEL = { chat: 'Chat', agent: 'Agent', research: 'Research', create: 'Create' };
+const MODE_LABEL = { chat: 'Chat', agent: 'Agent', research: 'Research', create: 'Create', guide: 'Guide', act: 'Act' };
 
 export default function Message({ message, streaming = false, statusNote = '', onOpenArtifact }) {
-  const { notify } = useApp();
+  const { notify, meta } = useApp();
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
 
@@ -91,9 +92,11 @@ export default function Message({ message, streaming = false, statusNote = '', o
       </div>
       <div className="msg-assistant-body">
         <header className="msg-head">
-          <span className="msg-author">BolBhai</span>
+          <span className="msg-author">
+            <BrandName />
+          </span>
           {message.mode ? <span className={`mode-chip mode-${message.mode}`}>{MODE_LABEL[message.mode] || message.mode}</span> : null}
-          {message.model ? <span className="msg-model">{message.model}</span> : null}
+          {message.model ? <span className="msg-model">{message.modelName || modelName(message.model, meta)}</span> : null}
           {isStopped ? <span className="pill pill-muted">Stopped</span> : null}
         </header>
 

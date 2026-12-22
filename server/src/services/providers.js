@@ -1,63 +1,77 @@
-import {
-  GEMINI_API_KEY,
-  GEMINI_BASE_URL,
-  DEFAULT_MODEL,
-  FASTEST_MODEL,
-  OPENAI_API_KEY,
-  OPENAI_BASE_URL,
-  OPENAI_MODEL,
-} from '../config.js';
+import { DateTime } from 'luxon';
+import { GEMINI_API_KEY, GEMINI_BASE_URL, OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL } from '../config.js';
+import { thinkingLevel } from './effort.js';
 
 /**
- * Verified, real tool- & vision-capable model catalog.
- * Automatically fails over across tiers if any model returns 503/429.
+ * Gemini models this app can use on the free API tier. All see images and call tools.
+ * tier: "top" and "strong" do the real work (about 20 free requests a day each); "light" models have
+ * 500 a day and only step in when the better ones are used up. levels = thinking levels Google documents.
  */
 export const MODEL_CATALOG = [
   {
-    id: 'gemini-3.1-flash-lite',
-    provider: 'google',
-    providerName: 'Google Gemini',
-    name: 'Gemini 3.1 Flash Lite',
-    tag: 'Fastest · Skydive',
-    description: 'Sub-second multimodal vision + tool calling built for live Skydive sessions.',
-    vision: true,
-    tools: true,
-    order: 1,
+    id: 'gemini-helium',
+    name: 'Gemini Helium',
+    tag: 'Top',
+    tier: 'top',
+    levels: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+    description: "Google's newest fast model. Best free choice for agents, coding and hard questions.",
   },
   {
-    id: 'gemini-3.5-flash-lite',
-    provider: 'google',
-    providerName: 'Google Gemini',
-    name: 'Gemini 3.5 Flash Lite',
-    tag: 'Balanced',
-    description: 'High-speed reasoning, live screen guidance and multi-step tool orchestration.',
-    vision: true,
-    tools: true,
-    order: 2,
+    id: 'gemini-4-hydrogen',
+    name: 'Gemini 4 Hydrogen',
+    tag: 'Top',
+    tier: 'top',
+    levels: ['low', 'medium', 'high', 'xhigh'],
+    description: 'Deep Gemini 4 reasoning for long, multi-step work.',
+  },
+  {
+    id: 'gemini-3.8-flash',
+    name: 'Gemini 3.8 Flash',
+    tag: 'Strong',
+    tier: 'strong',
+    levels: ['low', 'medium', 'high'],
+    description: 'Quick and capable. A good everyday model.',
+  },
+  {
+    id: 'gemini-3.6-flash',
+    name: 'Gemini 3.6 Flash',
+    tag: 'Strong',
+    tier: 'strong',
+    levels: ['minimal', 'low', 'medium', 'high'],
+    description: 'Balanced speed and reasoning.',
   },
   {
     id: 'gemini-3-flash-preview',
-    provider: 'google',
-    providerName: 'Google Gemini',
     name: 'Gemini 3 Flash',
-    tag: 'Deep',
-    description: 'Deeper reasoning for complex research, architecture and full-app artifact builds.',
-    vision: true,
-    tools: true,
-    order: 3,
+    tag: 'Strong',
+    tier: 'strong',
+    levels: ['minimal', 'low', 'medium', 'high'],
+    description: 'Solid reasoning for everyday agent work.',
   },
   {
-    id: 'gemini-2.5-flash-lite',
-    provider: 'google',
-    providerName: 'Google Gemini',
-    name: 'Gemini 2.5 Flash Lite',
-    tag: 'Reliable Fallback',
-    description: 'Battle-tested fallback model for uninterrupted availability.',
-    vision: true,
-    tools: true,
-    order: 4,
+    id: 'gemini-3.5-flash-lite',
+    name: 'Gemini 3.5 Flash-Lite',
+    tag: 'Backup',
+    tier: 'light',
+    levels: ['minimal', 'low', 'medium', 'high'],
+    description: 'Steps in when the stronger free models reach their daily limit.',
   },
-];
+  {
+    id: 'gemini-3.1-flash-lite',
+    name: 'Gemini 3.1 Flash-Lite',
+    tag: 'Backup',
+    tier: 'light',
+    levels: ['minimal', 'low', 'medium', 'high'],
+    description: 'Second backup, so BolBhai keeps answering.',
+  },
+].map((m) => ({ ...m, provider: 'google', providerName: 'Google Gemini', vision: true, tools: true }));
+
+const TIER_ORDER = {
+  low: ['strong', 'light', 'top'],
+  medium: ['strong', 'top', 'light'],
+  high: ['top', 'strong', 'light'],
+};
+const tierOrder = (effort) => TIER_ORDER[effort] || TIER_ORDER.high; // very_high and max want the same models as high
 
 function extraOpenAiModels() {
   if (!OPENAI_API_KEY || !OPENAI_MODEL) return [];
@@ -68,10 +82,10 @@ function extraOpenAiModels() {
       providerName: 'OpenAI Compatible',
       name: OPENAI_MODEL,
       tag: 'External',
+      tier: 'light',
       description: 'Configured OpenAI-compatible fallback model.',
       vision: true,
       tools: true,
-      order: 20,
     },
   ];
 }
@@ -101,40 +115,50 @@ export function providerStatus() {
 }
 
 export function availableModels() {
-  const out = [];
-  if (GEMINI_API_KEY) out.push(...MODEL_CATALOG);
-  out.push(...extraOpenAiModels());
-  return out
-    .sort((a, b) => (a.order || 0) - (b.order || 0))
-    .map(({ order, ...m }) => m);
+  return [...(GEMINI_API_KEY ? MODEL_CATALOG : []), ...extraOpenAiModels()];
 }
 
 export function findModel(id) {
   return allCatalogModels().find((m) => m.id === id) || null;
 }
 
-export function resolveModel(requested, { speed = 'default' } = {}) {
-  const available = availableModels();
-  if (!available.length) return null;
-  if (requested && requested !== 'auto') {
-    const exact = available.find((m) => m.id === requested);
-    if (exact) return exact;
-  }
-  const preferredId = speed === 'fastest' ? FASTEST_MODEL : DEFAULT_MODEL;
-  return available.find((m) => m.id === preferredId) || available[0];
+/** Models that run on the user's own computer through the desktop bridge (services/pcAgent.js). */
+export const isPcModel = (id) => /^(agy|opencode):[\w./:-]{1,100}$/.test(String(id || ''));
+
+/** A model choice as it is saved: '' means Auto, null means the id is unknown. */
+export function modelChoice(id) {
+  if (!id || id === 'auto') return '';
+  return findModel(id) || isPcModel(id) ? String(id) : null;
 }
 
-function fallbackChain(primaryId, { speed = 'default' } = {}) {
-  const available = availableModels();
-  const primary = (primaryId && primaryId !== 'auto' ? available.find((m) => m.id === primaryId) : null) || resolveModel(primaryId, { speed });
-  if (!primary) return [];
-  const rest = available.filter((m) => m.id !== primary.id).sort((a, b) => {
-    const ao = allCatalogModels().find((m) => m.id === a.id)?.order ?? 99;
-    const bo = allCatalogModels().find((m) => m.id === b.id)?.order ?? 99;
-    return ao - bo;
-  });
-  return [primary, ...rest];
+// Models that answered "limit reached" (or were down) and when to try them again.
+// shortcut: kept in this process's memory, so a restart or a second instance asks each model once more;
+// move it to MongoDB if the app ever runs on several instances.
+const coolUntil = new Map();
+const isCooling = (id) => (coolUntil.get(id) || 0) > Date.now();
+
+/** How long a failed model should rest, from Google's error body. Daily quotas reset at midnight Pacific. */
+export function cooldownMs(status, raw, now = Date.now()) {
+  if (status === 429) {
+    if (/PerDay/i.test(raw)) {
+      return DateTime.fromMillis(now).setZone('America/Los_Angeles').plus({ days: 1 }).startOf('day').toMillis() - now;
+    }
+    const delay = /"retryDelay":\s*"([\d.]+)s"/.exec(raw);
+    return delay ? Math.ceil(Number(delay[1]) * 1000) + 500 : 60_000;
+  }
+  if (status === 404) return 60 * 60_000;
+  return status >= 500 ? 60_000 : 0;
 }
+
+/** Order in which models are tried: the user's pick first, then the tiers that suit the effort. Resting models go last. */
+export function modelChain(requested, effort) {
+  const order = tierOrder(effort);
+  const byTier = [...availableModels()].sort((a, b) => order.indexOf(a.tier) - order.indexOf(b.tier));
+  const chain = [...byTier.filter((m) => m.id === requested), ...byTier.filter((m) => m.id !== requested)];
+  return [...chain.filter((m) => !isCooling(m.id)), ...chain.filter((m) => isCooling(m.id))];
+}
+
+export const resolveModel = (requested, effort) => modelChain(requested, effort)[0] || null;
 
 function endpointFor(candidate) {
   if (candidate.provider === 'openai') {
@@ -186,7 +210,7 @@ function extractProviderMessage(raw) {
 function httpError(status, raw) {
   const detail = extractProviderMessage(raw);
   if (status === 429) {
-    return new ProviderError('The AI model is rate-limited right now. Stepping over to fallback…', {
+    return new ProviderError('The free limit of every AI model is used up for now. Please try again later.', {
       status,
       code: 'rate_limited',
       retryable: false,
@@ -207,7 +231,7 @@ function httpError(status, raw) {
     });
   }
   if (status >= 500) {
-    return new ProviderError('The AI model is experiencing high demand. Trying next available model…', {
+    return new ProviderError('The AI models are very busy right now. Please try again in a minute.', {
       status,
       code: 'model_busy',
       retryable: true,
@@ -337,6 +361,7 @@ async function* parseSseResponse(res, candidate, messages, state) {
 
   for await (const chunk of res.body) {
     if (state.signal?.aborted) throw abortError();
+    state.onChunk();
     buffer += decoder.decode(chunk, { stream: true });
     let nl;
     while ((nl = buffer.indexOf('\n')) >= 0) {
@@ -402,20 +427,20 @@ async function* parseJsonResponse(res, candidate, messages, state) {
   };
 }
 
-export async function* streamChat({
-  model,
-  speed = 'default',
-  messages,
-  tools = [],
-  temperature = 0.6,
-  maxTokens = 4096,
-  signal,
-}) {
-  const chain = fallbackChain(model, { speed });
-  if (!chain.length) {
+const SILENCE_MS = 180_000; // deep thinking can stay silent for a long time before the first word
+
+export async function* streamChat({ model, effort, messages, tools = [], signal }) {
+  const all = modelChain(model, effort);
+  if (!all.length) {
     throw new ProviderError('No AI provider is configured. Add GEMINI_API_KEY to the server environment.', {
       code: 'no_provider',
     });
+  }
+  // Resting models are skipped, unless every model is resting.
+  const awake = all.filter((m) => !isCooling(m.id));
+  const chain = awake.length ? awake : all;
+  if (model && chain[0].id !== model && findModel(model)) {
+    yield { type: 'status', message: `${findModel(model).name} is not available right now. ${chain[0].name} is answering instead.` };
   }
 
   let lastError = null;
@@ -428,7 +453,16 @@ export async function* streamChat({
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       if (signal?.aborted) throw abortError();
-      const state = { emitted: false, signal };
+      const silence = new AbortController();
+      let silenceTimer;
+      const onChunk = () => {
+        clearTimeout(silenceTimer);
+        silenceTimer = setTimeout(
+          () => silence.abort(new ProviderError(`${candidate.name} took too long to answer.`, { code: 'timeout' })),
+          SILENCE_MS,
+        );
+      };
+      const state = { emitted: false, signal, onChunk };
       const useTools = tools.length > 0 && candidate.tools !== false;
 
       if (ci > 0 || attempt > 1) {
@@ -445,17 +479,15 @@ export async function* streamChat({
           messages,
           stream: true,
           stream_options: { include_usage: true },
-          temperature,
-          max_tokens: maxTokens,
         };
+        const level = thinkingLevel(candidate.levels, effort);
+        if (level) body.reasoning_effort = level;
         if (useTools) {
           body.tools = tools;
           body.tool_choice = 'auto';
         }
 
-        const reqTimeout = AbortSignal.timeout(22_000);
-        const fetchSignal = signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, reqTimeout]) : signal || reqTimeout;
-
+        onChunk();
         const res = await fetch(`${baseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
@@ -463,7 +495,7 @@ export async function* streamChat({
             Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify(body),
-          signal: fetchSignal,
+          signal: signal ? AbortSignal.any([signal, silence.signal]) : silence.signal,
         });
 
         if (!res.ok) {
@@ -477,6 +509,8 @@ export async function* streamChat({
             await sleepAbort(450 * attempt, signal);
             continue;
           }
+          const rest = cooldownMs(res.status, raw);
+          if (rest) coolUntil.set(candidate.id, Date.now() + rest);
           break;
         }
 
@@ -508,6 +542,8 @@ export async function* streamChat({
           continue;
         }
         break;
+      } finally {
+        clearTimeout(silenceTimer);
       }
     }
   }

@@ -133,7 +133,7 @@
 }
 
 .settings-nav-card-label {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.13em;
@@ -252,9 +252,10 @@
 }
 
 .settings-card-head h2 {
+  font-family: var(--font-body);
   margin: 0;
   font-size: 16.5px;
-  font-weight: 760;
+  font-weight: 700;
   letter-spacing: -0.022em;
   line-height: 1.25;
   color: var(--text);
@@ -705,7 +706,8 @@
   min-width: 0;
 }
 
-.pref-model-select {
+.pref-model-select,
+.pref-effort-select {
   width: 100%;
   max-width: 440px;
   cursor: pointer;
@@ -879,7 +881,7 @@
 }
 
 .status-tile-label {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -961,7 +963,7 @@
 }
 
 .provider-list-head span {
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-weight: 500;
   letter-spacing: 0.04em;
@@ -1063,7 +1065,7 @@
 
 .model-chip em {
   font-style: normal;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   letter-spacing: 0.02em;
   color: var(--text-4);

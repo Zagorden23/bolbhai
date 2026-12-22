@@ -18,11 +18,11 @@ import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 
 /**
- * Floating Skydive Top Capsule — accessible on every workspace route via Ctrl+Shift+Space.
+ * Floating Karjak Top Capsule — accessible on every workspace route via Ctrl+Shift+Space.
  * Docks Top-Left / Top-Center / Top-Right, supports Ctrl+D voice/text flip,
- * Esc x2 emergency stop, and dispatches live prompts directly into Skydive Live Studio.
+ * Esc x2 emergency stop, and dispatches live prompts directly into Karjak Live.
  */
-export default function SkydiveCapsule() {
+export default function KarjakCapsule() {
   const { notify } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
@@ -125,36 +125,38 @@ export default function SkydiveCapsule() {
     e?.preventDefault?.();
     const clean = prompt.trim();
     if (!clean) {
-      navigate('/skydive');
+      navigate('/karjak');
       setOpen(false);
       return;
     }
     setPrompt('');
-    if (location.pathname === '/skydive') {
-      window.dispatchEvent(new CustomEvent('bb:skydive-command', { detail: { text: clean, mode, visionHeld } }));
+    if (location.pathname === '/karjak') {
+      window.dispatchEvent(new CustomEvent('bb:karjak-command', { detail: { text: clean, mode, visionHeld } }));
     } else {
-      navigate('/skydive', { state: { launchPrompt: clean, launchMode: mode, visionHeld } });
+      navigate('/karjak', { state: { launchPrompt: clean, launchMode: mode, visionHeld } });
     }
     setOpen(false);
   };
 
   if (!open) {
+    // Karjak has its own command box, and on Chat the pill would cover the model and effort pickers.
+    if (/^\/(karjak|app)(\/|$)/.test(location.pathname)) return null;
     return (
       <button
         type="button"
         className="sd-capsule-fab"
         onClick={() => setOpen(true)}
-        title="Summon BolBhai Skydive Capsule (Ctrl+Shift+Space)"
+        title="Summon BolBhai Karjak Capsule (Ctrl+Shift+Space)"
       >
         <Sparkles size={14} />
-        <span>Skydive</span>
+        <span>Karjak</span>
         <kbd>Ctrl+Shift+Space</kbd>
       </button>
     );
   }
 
   return (
-    <div className={`sd-capsule sd-dock-${dock}`} role="region" aria-label="BolBhai Skydive floating capsule">
+    <div className={`sd-capsule sd-dock-${dock}`} role="region" aria-label="BolBhai Karjak floating capsule">
       <div className="sd-capsule-bar">
         <button
           type="button"
@@ -183,9 +185,9 @@ export default function SkydiveCapsule() {
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             placeholder={listening ? 'Listening… speak naturally' : `Ask BolBhai to ${mode === 'act' ? 'do something' : 'guide you on screen'}…`}
-            aria-label="Skydive quick command"
+            aria-label="Karjak quick command"
           />
-          <button type="submit" className="sd-cap-send" title="Run in Skydive Live">
+          <button type="submit" className="sd-cap-send" title="Run in Karjak Live">
             {prompt.trim() ? <Send size={13} /> : <ArrowRight size={13} />}
           </button>
         </form>

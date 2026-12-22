@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import Modal from './Modal.jsx';
+import { BrandName } from './Logo.jsx';
 import { api } from '../lib/api.js';
 import { timeAgo } from '../lib/utils.js';
 
@@ -201,7 +202,7 @@ export default function CommandPalette({ open, onClose }) {
             <kbd>esc</kbd> close
           </span>
           <span className="palette-brand">
-            <Command size={12} /> BolBhai command
+            <Command size={12} /> <BrandName /> command
           </span>
         </div>
       </div>

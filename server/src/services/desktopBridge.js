@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
+import { cleanString } from '../utils/validate.js';
+import { isPcModel } from './providers.js';
 
 // Relay between agent runs and each user's paired desktop bridge (bridge/bolbhai-bridge.mjs).
 // shortcut: state lives in this process's memory, so it works with one server instance only;
 // move the queue to a shared pub/sub (e.g. Redis) before running more than one instance.
 const ONLINE_MS = 45_000;
 const POLL_MS = 25_000;
-const bridges = new Map(); // userId -> { lastSeen, info, waiter, queue, pending }
+const bridges = new Map(); // userId -> { lastSeen, info, waiter, queue, pending, engines }
 const runs = new Map(); // userId -> Set<AbortController>
 
 export const hashBridgeToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -19,7 +21,7 @@ function stateFor(userId) {
   const uid = String(userId);
   let s = bridges.get(uid);
   if (!s) {
-    s = { lastSeen: 0, info: null, waiter: null, queue: [], pending: new Map() };
+    s = { lastSeen: 0, info: null, waiter: null, queue: [], pending: new Map(), engines: null };
     bridges.set(uid, s);
   }
   return s;
@@ -30,14 +32,24 @@ const isOnline = (s) => Boolean(s && Date.now() - s.lastSeen < ONLINE_MS);
 export function bridgeStatus(userId) {
   const s = bridges.get(String(userId));
   const online = isOnline(s);
-  return { online, lastSeen: s?.lastSeen ? new Date(s.lastSeen).toISOString() : null, info: online ? s.info : null };
+  return {
+    online,
+    lastSeen: s?.lastSeen ? new Date(s.lastSeen).toISOString() : null,
+    info: online ? s.info : null,
+    engines: online ? s.engines : null, // null = not known yet
+  };
 }
 
 /** Long-poll from the bridge: answers with the next command, or 204 after POLL_MS. */
 export function pollForCommand(userId, info, res) {
   const s = stateFor(userId);
+  const restarted = s.info?.boot !== info.boot;
   s.lastSeen = Date.now();
   s.info = info;
+  if (restarted) {
+    s.engines = null;
+    if (info.agents) loadEngines(userId, s);
+  }
   if (s.waiter) {
     clearTimeout(s.waiter.timer);
     if (!s.waiter.res.headersSent) s.waiter.res.status(204).end();
@@ -57,18 +69,48 @@ export function pollForCommand(userId, info, res) {
   return undefined;
 }
 
-/** Sends one action to the user's bridge and resolves with its result (screenshot included). */
-export function sendDesktopCommand(userId, command, { signal, timeoutMs = 45_000 } = {}) {
+// Asks the bridge which AI programs (OpenCode, Antigravity) and models this computer has.
+function loadEngines(userId, s) {
+  sendDesktopCommand(userId, { action: 'models' }, { timeoutMs: 120_000 })
+    .then((body) => {
+      s.engines = cleanEngines(body.engines);
+    })
+    .catch(() => {
+      s.engines = [];
+    });
+}
+
+export function cleanEngines(engines) {
+  if (!Array.isArray(engines)) return [];
+  return engines
+    .filter((e) => ['opencode', 'agy'].includes(e?.id))
+    .map((e) => ({
+      id: e.id,
+      name: cleanString(e.name, 40),
+      error: cleanString(e.error, 200),
+      models: (Array.isArray(e.models) ? e.models : [])
+        .slice(0, 80)
+        .map((m) => ({ id: `${e.id}:${cleanString(m?.id, 100)}`, name: cleanString(m?.name, 80), free: Boolean(m?.free) }))
+        .filter((m) => isPcModel(m.id)),
+    }));
+}
+
+/**
+ * Sends one action to the user's bridge and resolves with its result (screenshot included).
+ * onEvent receives progress the bridge posts while a long action (an AI run) is still going.
+ */
+export function sendDesktopCommand(userId, command, { signal, timeoutMs = 45_000, onEvent } = {}) {
   const s = bridges.get(String(userId));
   if (!isOnline(s)) {
     return Promise.reject(
-      new Error('No computer is connected. Ask the user to open Skydive Studio → Act → "Connect this computer" and run the bridge command.'),
+      new Error('No computer is connected. Ask the user to open Karjak Live → My Computer → "Connect this computer" and run the bridge command.'),
     );
   }
   const msg = { id: crypto.randomUUID(), ...command };
   return new Promise((resolve, reject) => {
     const finish = (fn, value) => {
       clearTimeout(timer);
+      clearInterval(watch);
       signal?.removeEventListener('abort', onAbort);
       s.pending.delete(msg.id);
       const queued = s.queue.indexOf(msg);
@@ -76,10 +118,15 @@ export function sendDesktopCommand(userId, command, { signal, timeoutMs = 45_000
       fn(value);
     };
     const timer = setTimeout(() => finish(reject, new Error('The desktop bridge did not answer in time.')), timeoutMs);
+    const watch = onEvent
+      ? setInterval(() => {
+          if (!isOnline(s)) finish(reject, new Error('The connection to your computer was lost.'));
+        }, 5000)
+      : undefined;
     const onAbort = () => finish(reject, Object.assign(new Error('Stopped'), { name: 'AbortError' }));
     if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
-    s.pending.set(msg.id, (body) => finish(resolve, body));
+    s.pending.set(msg.id, { resolve: (body) => finish(resolve, body), onEvent, seq: 0 });
     if (s.waiter) {
       const { res, timer: pollTimer } = s.waiter;
       clearTimeout(pollTimer);
@@ -96,9 +143,22 @@ export function deliverDesktopResult(userId, body) {
   const s = bridges.get(String(userId));
   if (!s) return false;
   s.lastSeen = Date.now();
-  const resolve = s.pending.get(String(body?.id || ''));
-  if (!resolve) return false;
-  resolve(body);
+  const entry = s.pending.get(String(body?.id || ''));
+  if (!entry) return false;
+  entry.resolve(body);
+  return true;
+}
+
+/** Progress of a running action. A batch the bridge had to resend is ignored (same seq). */
+export function deliverDesktopEvents(userId, body) {
+  const s = bridges.get(String(userId));
+  if (!s) return false;
+  s.lastSeen = Date.now();
+  const entry = s.pending.get(String(body?.id || ''));
+  if (!entry?.onEvent) return false;
+  if (!(body.seq > entry.seq) || !Array.isArray(body.events)) return true;
+  entry.seq = body.seq;
+  for (const event of body.events) entry.onEvent(event);
   return true;
 }
 

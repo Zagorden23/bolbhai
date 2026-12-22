@@ -1,0 +1,26 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { autoEffort, stepLimit, thinkingLevel } from './effort.js';
+
+test('autoEffort: quick chat stays light, hard or build work gets more thinking', () => {
+  assert.equal(autoEffort({ mode: 'chat', text: 'What is the capital of Japan?' }), 'low');
+  assert.equal(autoEffort({ mode: 'chat', text: 'Compare these two contracts step by step' }), 'high');
+  assert.equal(autoEffort({ mode: 'chat', text: 'What is this?', attachments: 1 }), 'medium');
+  assert.equal(autoEffort({ mode: 'agent', text: 'Remind me at 6' }), 'medium');
+  assert.equal(autoEffort({ mode: 'agent', text: 'x'.repeat(701) }), 'high');
+  assert.equal(autoEffort({ mode: 'research', text: 'hi' }), 'high');
+  assert.equal(autoEffort({ mode: 'guide', text: 'Where is Save?' }), 'low');
+});
+
+test('thinkingLevel: never above the ask, and the lowest level when the ask is below all of them', () => {
+  const helium = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+  assert.equal(thinkingLevel(helium, 'very_high'), 'xhigh');
+  assert.equal(thinkingLevel(helium, 'low'), 'low');
+  assert.equal(thinkingLevel(['low', 'medium', 'high'], 'max'), 'high');
+  assert.equal(thinkingLevel(['high'], 'low'), 'high');
+  assert.equal(thinkingLevel(undefined, 'high'), undefined);
+});
+
+test('stepLimit: only very high and max get extra steps', () => {
+  assert.deepEqual(['low', 'medium', 'high', 'very_high', 'max'].map((e) => stepLimit(10, e)), [10, 10, 10, 15, 20]);
+});

@@ -1,0 +1,75 @@
+/* ==========================================================================
+   Fonts: Century for reading and small headings, Centaur for labels, Algerian for big headings (24px and up).
+   All three are commercial fonts, so BolBhai only uses the copy already on the device (local()).
+   Other devices get the closest free fonts, bundled below: Domine, Cardo and Cinzel Decorative.
+   size-adjust evens out their letter heights, so sizes in the other files mean the same in every font.
+   ========================================================================== */
+
+@font-face {
+  font-family: 'BB Century';
+  src: local('Century'), local('Century Schoolbook');
+  font-weight: 100 500;
+  size-adjust: 104%;
+}
+@font-face {
+  font-family: 'BB Century';
+  src: local('Century Schoolbook Bold'), local('CenturySchoolbook-Bold');
+  font-weight: 600 900;
+  size-adjust: 100%;
+}
+@font-face {
+  font-family: 'BB Century';
+  src: local('Century Schoolbook Italic'), local('CenturySchoolbook-Italic');
+  font-weight: 100 500;
+  font-style: italic;
+  size-adjust: 104%;
+}
+@font-face {
+  font-family: 'BB Century';
+  src: local('Century Schoolbook Bold Italic'), local('CenturySchoolbook-BoldItalic');
+  font-weight: 600 900;
+  font-style: italic;
+  size-adjust: 100%;
+}
+@font-face {
+  font-family: 'BB Domine';
+  src: url('@fontsource-variable/domine/files/domine-latin-wght-normal.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+  size-adjust: 94%;
+}
+
+/* Centaur and Algerian have one weight. Covering every weight with it stops the browser from smearing a fake bold. */
+@font-face {
+  font-family: 'BB Centaur';
+  src: local('Centaur');
+  font-weight: 100 900;
+  size-adjust: 122%;
+}
+@font-face {
+  font-family: 'BB Cardo';
+  src: url('@fontsource/cardo/files/cardo-latin-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  size-adjust: 106%;
+}
+@font-face {
+  font-family: 'BB Cardo';
+  src: url('@fontsource/cardo/files/cardo-latin-700-normal.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+  size-adjust: 106%;
+}
+
+@font-face {
+  font-family: 'BB Algerian';
+  src: local('Algerian');
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: 'BB Cinzel';
+  src: url('@fontsource/cinzel-decorative/files/cinzel-decorative-latin-700-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 88%;
+}

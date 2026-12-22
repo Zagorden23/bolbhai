@@ -109,8 +109,8 @@
   display: inline-block;
   font-family: var(--font-display);
   font-style: italic;
-  font-weight: 400;
-  letter-spacing: -0.02em;
+  font-weight: 700;
+  letter-spacing: 0;
   font-size: 1.08em;
   background: linear-gradient(100deg, var(--amber-2), var(--amber) 45%, var(--amber-deep));
   -webkit-background-clip: text;
@@ -191,7 +191,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 11px;
   letter-spacing: 0.04em;
   color: var(--text-3);

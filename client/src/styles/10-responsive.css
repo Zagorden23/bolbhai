@@ -444,13 +444,6 @@
     padding: 22px 14px 18px;
   }
 
-  .welcome-mark {
-    width: 64px;
-    height: 64px;
-    margin-bottom: 12px;
-    border-radius: 20px;
-  }
-
   .welcome-title {
     font-size: clamp(30px, 8.4vw, 42px);
   }
@@ -1011,8 +1004,9 @@
    -------------------------------------------------------------------------- */
 
 @media (max-width: 480px) {
+  /* No room for two buttons; the hero right below has the same link. */
   .landing-nav-actions .btn-ghost {
-    padding: 0 10px;
+    display: none;
   }
 
   .artifact-actions {

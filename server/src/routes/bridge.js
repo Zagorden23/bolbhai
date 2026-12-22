@@ -7,6 +7,7 @@ import { asyncHandler, cleanString } from '../utils/validate.js';
 import { cancelApprovalsForUser } from '../services/safetyGate.js';
 import {
   bridgeStatus,
+  deliverDesktopEvents,
   deliverDesktopResult,
   forgetBridge,
   hashBridgeToken,
@@ -69,6 +70,8 @@ bridgeRouter.get('/poll', requireBridge, (req, res) => {
       screen: cleanString(req.query.screen, 20),
       platform: cleanString(req.query.platform, 20),
       version: cleanString(req.query.version, 20),
+      boot: cleanString(req.query.boot, 40),
+      agents: req.query.agents === '1', // bridge 1.1+: can run OpenCode and Antigravity
     },
     res,
   );
@@ -76,6 +79,10 @@ bridgeRouter.get('/poll', requireBridge, (req, res) => {
 
 bridgeRouter.post('/result', requireBridge, (req, res) => {
   res.json({ ok: deliverDesktopResult(req.bridgeUserId, req.body) });
+});
+
+bridgeRouter.post('/event', requireBridge, (req, res) => {
+  res.json({ ok: deliverDesktopEvents(req.bridgeUserId, req.body) });
 });
 
 bridgeRouter.post('/stop', requireBridge, (req, res) => {

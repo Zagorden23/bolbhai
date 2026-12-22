@@ -23,6 +23,7 @@ import {
 import Modal from '../components/Modal.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import ArtifactModal, { KIND_META, KindBadge } from '../components/ArtifactModal.jsx';
+import { BrandName, withBrand } from '../components/Logo.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import {
@@ -318,7 +319,7 @@ function MemoryModal({ open, memory, onClose, onSaved }) {
       open={open}
       onClose={saving ? () => {} : onClose}
       title={editing ? 'Edit memory' : 'Add a memory'}
-      subtitle="Memories are small durable notes BolBhai carries into future chats. You stay in control of every one."
+      subtitle={withBrand('Memories are small durable notes BolBhai carries into future chats. You stay in control of every one.')}
       size="md"
       footer={
         <>
@@ -406,7 +407,7 @@ function ArtifactCard({ artifact, onOpen, onDelete, onDownload, downloading }) {
         </span>
         <span className="lib-card-meta">{formatNumber(artifact.chars || 0)} chars</span>
         <span className={cn('lib-source-pill', artifact.source === 'user' ? 'is-user' : 'is-agent')}>
-          {artifact.source === 'user' ? 'By you' : 'By BolBhai'}
+          {artifact.source === 'user' ? 'By you' : withBrand('By BolBhai')}
         </span>
         <span className="lib-card-actions" onClick={(e) => e.stopPropagation()}>
           <button type="button" className="icon-btn icon-btn-xs" title="Download" aria-label={`Download ${artifact.title}`} onClick={(e) => onDownload(artifact, e)} disabled={downloading}>
@@ -427,7 +428,7 @@ function MemoryCard({ memory, onEdit, onDelete }) {
       <div className="memory-card-top">
         <span className={`memory-cat cat-${memory.category}`}>{CATEGORY_LABEL[memory.category] || memory.category}</span>
         <span className={cn('lib-source-pill', memory.source === 'user' ? 'is-user' : 'is-agent')}>
-          {memory.source === 'user' ? 'Added by you' : 'Saved by BolBhai'}
+          {memory.source === 'user' ? 'Added by you' : withBrand('Saved by BolBhai')}
         </span>
         <span className="memory-card-actions">
           <button type="button" className="icon-btn icon-btn-xs" title="Edit memory" aria-label="Edit memory" onClick={() => onEdit(memory)}>
@@ -829,7 +830,7 @@ export default function Library() {
                 <p>
                   {artQuery.trim() || artKind !== 'all'
                     ? 'Try a broader search or a different kind.'
-                    : 'Ask BolBhai in Create or Agent mode to build a dashboard, brief or dataset — or create one yourself.'}
+                    : withBrand('Ask BolBhai in Create or Agent mode to build a dashboard, brief or dataset — or create one yourself.')}
                 </p>
                 <div className="lib-empty-actions">
                   {artQuery.trim() || artKind !== 'all' ? (
@@ -849,7 +850,7 @@ export default function Library() {
                         <Plus size={15} /> New artifact
                       </button>
                       <Link to="/app" state={{ newChat: Date.now() }} className="btn btn-ghost">
-                        <Sparkles size={15} /> Ask BolBhai to build one
+                        <Sparkles size={15} /> <span>{withBrand('Ask BolBhai to build one')}</span>
                       </Link>
                     </>
                   )}
@@ -893,7 +894,7 @@ export default function Library() {
                 <Info size={16} />
                 <div>
                   <strong>Memory is turned off</strong>
-                  <span>BolBhai will not read or save memories in chats until you turn it back on in Settings. You can still manage existing ones here.</span>
+                  <span><BrandName /> will not read or save memories in chats until you turn it back on in Settings. You can still manage existing ones here.</span>
                 </div>
                 <Link to="/settings" className="btn btn-ghost btn-sm">
                   Open Settings
@@ -904,7 +905,7 @@ export default function Library() {
                 <Brain size={16} />
                 <div>
                   <strong>Your memory, your rules</strong>
-                  <span>These notes are shared with BolBhai across chats. Edit anything that drifted, or forget it entirely.</span>
+                  <span>These notes are shared with <BrandName /> across chats. Edit anything that drifted, or forget it entirely.</span>
                 </div>
                 {memories.length > 0 ? (
                   <button type="button" className="btn btn-ghost btn-sm btn-danger-ghost" onClick={() => setClearOpen(true)}>
@@ -943,7 +944,7 @@ export default function Library() {
                 <p>
                   {memQuery.trim() || memCategory !== 'all'
                     ? 'Try a different search or category.'
-                    : 'When you tell BolBhai to remember something — or it spots a durable preference — it shows up here. You can also add one yourself.'}
+                    : withBrand('When you tell BolBhai to remember something — or it spots a durable preference — it shows up here. You can also add one yourself.')}
                 </p>
                 <div className="lib-empty-actions">
                   {memQuery.trim() || memCategory !== 'all' ? (
@@ -1022,7 +1023,7 @@ export default function Library() {
         onConfirm={confirmDeleteMemory}
         loading={memoryDeleteBusy}
         title="Forget this memory?"
-        message="BolBhai will stop carrying this note into future conversations. This cannot be undone."
+        message={withBrand('BolBhai will stop carrying this note into future conversations. This cannot be undone.')}
         confirmLabel="Forget memory"
       />
 

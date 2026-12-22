@@ -163,7 +163,7 @@
   border-radius: 999px;
   background: var(--surface-2);
   border: 1px solid var(--line);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10.5px;
   font-weight: 600;
   color: var(--text-3);
@@ -190,7 +190,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 6px 8px 10px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.13em;
@@ -338,7 +338,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   letter-spacing: 0.02em;
   color: var(--text-4);
@@ -561,7 +561,7 @@
 
 .palette-group {
   padding: 10px 10px 5px;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.13em;
@@ -656,7 +656,7 @@
   border-radius: 999px;
   border: 1px solid rgba(var(--amber-rgb), 0.25);
   background: rgba(var(--amber-rgb), 0.09);
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.05em;
@@ -714,7 +714,7 @@
 .palette-brand {
   margin-left: auto;
   gap: 5px !important;
-  font-family: var(--font-mono);
+  font-family: var(--font-label);
   font-size: 10px;
   letter-spacing: 0.06em;
   text-transform: uppercase;

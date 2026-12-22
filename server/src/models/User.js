@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { EFFORTS, cleanEffort } from '../services/effort.js';
 
 const otpSchema = new mongoose.Schema(
   {
@@ -15,7 +16,7 @@ const prefsSchema = new mongoose.Schema(
   {
     defaultMode: { type: String, enum: ['chat', 'agent', 'research', 'create', 'guide', 'act'], default: 'agent' },
     defaultModel: { type: String, default: '' },
-    speedTier: { type: String, enum: ['default', 'fastest'], default: 'default' },
+    effort: { type: String, enum: EFFORTS, default: 'auto' },
     voiceOutput: { type: Boolean, default: false },
     memoryEnabled: { type: Boolean, default: true },
     autoScreenContext: { type: Boolean, default: false },
@@ -50,7 +51,7 @@ userSchema.methods.toPublic = function toPublic() {
     prefs: {
       defaultMode: this.prefs?.defaultMode || 'agent',
       defaultModel: this.prefs?.defaultModel || '',
-      speedTier: this.prefs?.speedTier === 'fastest' ? 'fastest' : 'default',
+      effort: cleanEffort(this.prefs?.effort),
       voiceOutput: Boolean(this.prefs?.voiceOutput),
       memoryEnabled: this.prefs?.memoryEnabled !== false,
       autoScreenContext: Boolean(this.prefs?.autoScreenContext),

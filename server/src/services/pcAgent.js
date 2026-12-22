@@ -1,0 +1,210 @@
+import crypto from 'node:crypto';
+import { assetParts, recordAudit } from './agent.js';
+import { requestApproval } from './safetyGate.js';
+import { bridgeStatus, sendDesktopCommand } from './desktopBridge.js';
+import { autoEffort, cleanEffort } from './effort.js';
+import { cleanString, truncate } from '../utils/validate.js';
+
+// Runs one chat turn with an AI program on the user's own computer (OpenCode or Google Antigravity).
+// BolBhai is only the window: the unmodified program runs its own agent and tools with the user's own account.
+// Google's and OpenCode's terms do not allow using those accounts as a model API for another agent, so
+// never feed BolBhai's tools, or another user's messages, through here.
+
+const RUN_LIMIT_MS = 15 * 60_000;
+const HISTORY_CHARS = 24_000;
+const ENGINE_NAMES = { opencode: 'OpenCode', agy: 'Google Antigravity' };
+const MODE_HINT = {
+  chat: 'Answer the user directly.',
+  agent: 'Do the whole task from start to finish, then say what you did.',
+  research: 'Research this on the web, check more than one source, and link the sources you used.',
+  create: 'Build complete, working files in the current folder, then say where they are.',
+};
+
+const engineOf = (model) => model.slice(0, model.indexOf(':'));
+
+export function pcModelName(userId, model) {
+  const known = bridgeStatus(userId).engines?.flatMap((e) => e.models).find((m) => m.id === model);
+  return known?.name || model.slice(model.indexOf(':') + 1).replace(/^opencode\//, '');
+}
+
+export function pcPrompt({ mode, history = [], userText = '', attached = [] }) {
+  const past = history.map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`).join('\n\n');
+  return [
+    MODE_HINT[mode] || MODE_HINT.agent,
+    past && `\n[Conversation so far]\n${past.slice(-HISTORY_CHARS)}\n\n[New message]`,
+    `\n${userText || '(see the attached files)'}`,
+    attached.length && `\n[Attached files]\n${attached.join('\n')}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export async function runPcAgent({
+  user,
+  conversationId,
+  runId = '',
+  mode = 'agent',
+  effort: askedEffort = 'auto',
+  model,
+  history = [],
+  userText = '',
+  assets = [],
+  signal,
+  emit = () => {},
+}) {
+  const startedAt = Date.now();
+  const engine = engineOf(model);
+  const engineName = ENGINE_NAMES[engine];
+  const effort =
+    cleanEffort(askedEffort) === 'auto' ? autoEffort({ mode, text: userText, attachments: assets.length }) : askedEffort;
+  const blocks = [];
+  const tools = new Map(); // tool id -> block
+  const usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimated: false };
+  let status = 'done';
+  let error = '';
+  let declined = false;
+
+  const audit = ({ title, detail, ...entry }) =>
+    recordAudit(user._id, { conversationId, runId, mode, title: title.slice(0, 180), detail: String(detail || '').slice(0, 600), ...entry });
+  const addText = (text) => {
+    if (blocks.at(-1)?.type !== 'text') blocks.push({ type: 'text', text: '' });
+    blocks.at(-1).text += text;
+    emit({ type: 'delta', text });
+  };
+
+  const onTool = (ev) => {
+    const id = cleanString(ev.id, 120);
+    let block = tools.get(id);
+    if (!block) {
+      if (ev.status === 'pending') return; // the program has not filled in what it will do yet
+      block = {
+        type: 'tool',
+        id,
+        name: 'pc_tool',
+        label: truncate(cleanString(ev.title, 400) || 'Working', 160),
+        args: ev.input ? { input: truncate(ev.input, 3000) } : {},
+        status: 'running',
+        startedAt: Date.now(),
+      };
+      tools.set(id, block);
+      blocks.push(block);
+      emit({ type: 'tool_start', id, name: block.name, label: block.label, args: block.args });
+    }
+    if (block.status !== 'running' || !['completed', 'failed'].includes(ev.status)) return;
+    block.status = ev.status === 'failed' ? 'error' : 'done';
+    block.durationMs = Date.now() - block.startedAt;
+    block.preview = truncate(cleanString(ev.output, 4000), 600);
+    block.display = block.status === 'error' ? { error: block.preview || 'This step failed.' } : {};
+    if (block.status === 'error') block.error = block.display.error;
+    emit({
+      type: 'tool_end',
+      id,
+      name: block.name,
+      label: block.label,
+      status: block.status,
+      durationMs: block.durationMs,
+      display: block.display,
+      preview: block.preview,
+    });
+    audit({
+      kind: 'tool',
+      title: `${engineName}: ${block.label}`,
+      detail: truncate(block.preview, 300),
+      status: block.status === 'error' ? 'error' : 'ok',
+      durationMs: block.durationMs,
+    });
+  };
+
+  // The program asks before it touches anything outside its folder or runs a command. That question always
+  // goes to the user, even with Guard off, because it is about their real computer.
+  const onPermission = async (ev, commandId) => {
+    const title = `${engineName} asks: ${truncate(cleanString(ev.title, 400) || 'run a step', 160)}`;
+    const detail = truncate(cleanString(ev.detail, 6000), 3000);
+    const gate = requestApproval({ userId: user._id, tool: 'pc_tool', title, detail, signal });
+    emit({ type: 'approval_required', token: gate.token, tool: 'pc_tool', label: engineName, title, detail, expiresAt: gate.expiresAt });
+    const decision = await gate.promise;
+    emit({ type: 'approval_resolved', token: gate.token, approved: decision.approved, reason: decision.reason });
+    if (!decision.approved) declined = true;
+    audit({
+      kind: 'approval',
+      title: `${decision.approved ? 'Approved' : 'Rejected'}: ${title}`,
+      detail: truncate(detail, 300),
+      status: decision.approved ? 'approved' : 'rejected',
+    });
+    await sendDesktopCommand(user._id, {
+      action: 'agent_permission',
+      target: commandId,
+      requestId: ev.requestId,
+      approved: decision.approved,
+    });
+  };
+
+  const commandId = crypto.randomUUID();
+  try {
+    const bridge = bridgeStatus(user._id);
+    if (!bridge.online) {
+      throw new Error(
+        `Your computer is not connected, so ${engineName} cannot run. Open Karjak Live → My Computer, run the bridge command, and send this again. Or switch the model to Auto.`,
+      );
+    }
+    if (!bridge.info?.agents) {
+      throw new Error(`Your bridge is an older version. Open Karjak Live → My Computer and run the new command to use ${engineName}.`);
+    }
+    const attached = assetParts(assets);
+    emit({ type: 'status', message: `Asking ${engineName} on your computer…` });
+    const result = await sendDesktopCommand(
+      user._id,
+      {
+        id: commandId,
+        action: 'agent',
+        label: `${engineName} · ${pcModelName(user._id, model)}`,
+        engine,
+        model: model.slice(engine.length + 1),
+        effort,
+        prompt: pcPrompt({ mode, history, userText, attached: attached.text }),
+        images: attached.images,
+      },
+      {
+        signal,
+        timeoutMs: RUN_LIMIT_MS,
+        onEvent: (ev) => {
+          if (ev?.type === 'text') addText(String(ev.text || ''));
+          else if (ev?.type === 'thinking') emit({ type: 'status', message: 'Thinking…' });
+          else if (ev?.type === 'tool') onTool(ev);
+          else if (ev?.type === 'permission') onPermission(ev, commandId).catch(() => {}); // the run's own error is reported below
+        },
+      },
+    );
+    if (!result.ok) throw new Error(cleanString(result.error, 400) || `${engineName} stopped unexpectedly.`);
+    usage.promptTokens = Number(result.usage?.inputTokens) || 0;
+    usage.completionTokens = Number(result.usage?.outputTokens) || 0;
+    usage.totalTokens = Number(result.usage?.totalTokens) || usage.promptTokens + usage.completionTokens;
+    emit({ type: 'usage', usage: { ...usage } });
+    if (declined && result.stopReason === 'cancelled') addText('\n\nYou did not approve that step, so I stopped there.');
+    else if (!blocks.some((b) => b.type === 'text' && b.text.trim())) addText(`${engineName} finished without a written answer.`);
+  } catch (err) {
+    if (signal?.aborted) status = 'stopped';
+    else {
+      status = 'error';
+      error = err.message;
+    }
+    if (bridgeStatus(user._id).info?.agents) {
+      sendDesktopCommand(user._id, { action: 'agent_cancel', target: commandId }).catch(() => {});
+    }
+  }
+
+  for (const block of tools.values()) {
+    if (block.status === 'running') Object.assign(block, { status: 'error', error: 'Stopped', durationMs: Date.now() - block.startedAt });
+  }
+  const durationMs = Date.now() - startedAt;
+  const steps = tools.size + 1;
+  audit({
+    kind: status === 'stopped' ? 'stop' : 'run',
+    title: status === 'stopped' ? 'Run stopped by user' : `${status === 'done' ? 'Completed' : 'Failed'} ${mode.toUpperCase()} run on your computer (${engineName})`,
+    detail: error || `${steps} step${steps === 1 ? '' : 's'} · ${durationMs}ms`,
+    status: status === 'done' ? 'ok' : status,
+    durationMs,
+    meta: { model, effort, steps, tokens: usage.totalTokens },
+  });
+  return { blocks, usage, model, status, error, steps, durationMs };
+}

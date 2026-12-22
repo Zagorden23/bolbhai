@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { keysToVk, isSafeOpenTarget, createRunner } from './bolbhai-bridge.mjs';
+import os from 'node:os';
+import path from 'node:path';
+import { keysToVk, isSafeOpenTarget, createRunner, createAgentRunner, eventQueue, pickLevel } from './bolbhai-bridge.mjs';
 
 test('keysToVk maps combos, function keys and punctuation', () => {
   assert.deepEqual(keysToVk('ctrl+l'), [0x11, 0x4c]);
@@ -64,4 +66,115 @@ test('takeover: a new run or an approved step is not a takeover; screenshots do 
   await run({ action: 'screenshot', runId: 'r2' });
   await assert.rejects(run({ action: 'click', x: 100, y: 100, runId: 'r2' }), /took over/);
   assert.equal(takeovers, 1);
+});
+
+test('pickLevel: highest offered level that is not above the ask', () => {
+  const muse = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'default'];
+  assert.equal(pickLevel(muse, 'very_high'), 'xhigh');
+  assert.equal(pickLevel(muse, 'max'), 'max');
+  assert.equal(pickLevel(['low', 'high', 'max', 'default'], 'medium'), 'low');
+  assert.equal(pickLevel(['high', 'max'], 'low'), 'high'); // nothing that low: take its lowest
+  assert.equal(pickLevel([], 'high'), undefined);
+});
+
+test('eventQueue joins text, keeps order and numbers its batches', async () => {
+  const batches = [];
+  const q = eventQueue('c1', async (b) => batches.push(b), 5);
+  q.push({ type: 'text', text: 'a' });
+  q.push({ type: 'text', text: 'b' });
+  q.push({ type: 'tool', id: 't' });
+  await q.flush();
+  q.push({ type: 'text', text: 'c' });
+  await q.flush();
+  assert.deepEqual(batches, [
+    { id: 'c1', seq: 1, events: [{ type: 'text', text: 'ab' }, { type: 'tool', id: 't' }] },
+    { id: 'c1', seq: 2, events: [{ type: 'text', text: 'c' }] },
+  ]);
+});
+
+// A tiny stand-in for OpenCode/Antigravity: speaks ACP, asks before its one command, and reports what was chosen.
+const FAKE_AGENT = `
+const rl = require('node:readline').createInterface({ input: process.stdin });
+const out = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+const say = (text) => out({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
+const tool = (u) => out({ method: 'session/update', params: { sessionId: 's1', update: { toolCallId: 't1', ...u } } });
+const chosen = {}; let promptId;
+const opts = () => ({ sessionId: 's1', configOptions: [
+  { id: 'model', category: 'model', currentValue: 'other/x', options: [{ value: 'opencode/a-free', name: 'opencode/A Free' }, { value: 'opencode/b', name: 'B' }, { value: 'other/x', name: 'X' }] },
+  { id: 'effort', category: 'thought_level', currentValue: 'default', options: [{ value: 'low' }, { value: 'high' }, { value: 'default' }] } ] });
+rl.on('line', (l) => { const m = JSON.parse(l);
+  if (m.method === 'initialize') out({ id: m.id, result: { protocolVersion: 1 } });
+  else if (m.method === 'session/new') out({ id: m.id, result: opts() });
+  else if (m.method === 'session/set_config_option') { chosen[m.params.configId] = m.params.value; out({ id: m.id, result: opts() }); }
+  else if (m.method === 'session/prompt') { promptId = m.id; say(chosen.model + ' ' + chosen.effort + ' ' + m.params.prompt[0].text);
+    tool({ sessionUpdate: 'tool_call', title: 'shell', status: 'pending' });
+    out({ id: 'p1', method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 't1', title: 'echo hi', rawInput: { command: 'echo hi', cwd: 'x' } },
+      options: [{ optionId: 'always', kind: 'allow_always' }, { optionId: 'once', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] } }); }
+  else if (m.method === 'session/cancel') out({ id: promptId, result: { stopReason: 'cancelled' } });
+  else if (m.id === 'p1') { const o = m.result.outcome; if (o.optionId === 'no') return out({ id: promptId, result: { stopReason: 'cancelled' } });
+    tool({ sessionUpdate: 'tool_call_update', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'hi' } }] }); say(' done:' + o.optionId);
+    out({ id: promptId, result: { stopReason: 'end_turn', usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } } }); }
+});`;
+
+function fakeRunner(onEvent) {
+  const spec = {
+    name: 'OpenCode',
+    installed: () => true,
+    command: [process.execPath, ['-e', FAKE_AGENT]],
+    env: {},
+    keep: (id) => id.startsWith('opencode/'),
+    free: (id) => id.endsWith('-free'),
+  };
+  const events = [];
+  const runner = createAgentRunner({
+    specs: { opencode: spec },
+    dir: path.join(os.tmpdir(), 'bolbhai-bridge-test'),
+    sendEvents: async (batch) => {
+      for (const ev of batch.events) {
+        events.push(ev);
+        onEvent?.(ev, runner);
+      }
+    },
+  });
+  return { runner, events };
+}
+const runCmd = { id: 'c1', action: 'agent', engine: 'opencode', model: 'opencode/a-free', effort: 'high', prompt: 'hello' };
+
+test('AI programs: lists only their own models, runs one, and "approve" allows once, never always', async () => {
+  const { runner, events } = fakeRunner((ev, r) => {
+    if (ev.type === 'permission') r.handle({ action: 'agent_permission', target: 'c1', requestId: ev.requestId, approved: true });
+  });
+  try {
+    const { engines } = await runner.handle({ action: 'models' });
+    assert.deepEqual(engines[0].models, [
+      { id: 'opencode/a-free', name: 'A Free', free: true },
+      { id: 'opencode/b', name: 'B', free: false },
+    ]);
+    const result = await runner.handle(runCmd);
+    assert.deepEqual(result, { ok: true, stopReason: 'end_turn', usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } });
+    const text = events.filter((e) => e.type === 'text').map((e) => e.text).join('');
+    assert.equal(text, 'opencode/a-free high hello done:once');
+    const ask = events.find((e) => e.type === 'permission');
+    assert.equal(ask.detail, 'echo hi');
+    assert.deepEqual(events.filter((e) => e.type === 'tool').map((e) => e.status), ['pending', 'in_progress', 'completed']);
+    assert.equal(events.filter((e) => e.type === 'tool').at(-1).output, 'hi');
+  } finally {
+    runner.stop();
+  }
+});
+
+test('AI programs: "deny" and "stop" both end the run without the command', async () => {
+  for (const answer of [
+    (ev) => ({ action: 'agent_permission', target: 'c1', requestId: ev.requestId, approved: false }),
+    () => ({ action: 'agent_cancel', target: 'c1' }),
+  ]) {
+    const { runner, events } = fakeRunner((ev, r) => ev.type === 'permission' && r.handle(answer(ev)));
+    try {
+      const result = await runner.handle(runCmd);
+      assert.equal(result.stopReason, 'cancelled');
+      assert.ok(!events.some((e) => e.type === 'tool' && e.status === 'completed'));
+    } finally {
+      runner.stop();
+    }
+  }
 });
