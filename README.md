@@ -2,7 +2,7 @@
 
 BolBhai is an autonomous interactive AI agent platform built on **MERN (MongoDB, Express, React 19, Node.js)** in pure **JavaScript / JSX** (zero `.ts`/`.tsx`).
 
-**Live app:** https://bolbhai-c6b3.onrender.com (free Render instance, so the first load after a quiet spell can take about a minute)
+**Live app:** https://bolbhai-app.onrender.com (free Render instance, so the first load after a quiet spell can take about a minute)
 
 ## Core Real Features
 

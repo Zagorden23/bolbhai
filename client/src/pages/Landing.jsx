@@ -69,7 +69,7 @@ const CAPABILITIES = [
 const MODES = [
   { id: 'guide', icon: Eye, name: 'Guide (Show)', line: 'Visual boxes, arrows & step badges without touching controls.', color: '#5ce1ff' },
   { id: 'act', icon: MousePointerClick, name: 'Act (Do)', line: 'Dedicated AI cursor + live execution with Human-in-the-Loop Guard.', color: '#ffb347' },
-  { id: 'agent', icon: Zap, name: 'Agent', line: 'All 22 live tools chained autonomously end to end.', color: '#7cf5c4' },
+  { id: 'agent', icon: Zap, name: 'Agent', line: 'All 23 live tools chained autonomously end to end.', color: '#7cf5c4' },
   { id: 'research', icon: Compass, name: 'Research', line: 'Multi-source web verification with inline citations.', color: '#7cc4ff' },
   { id: 'create', icon: Sparkles, name: 'Create', line: 'Complete interactive HTML apps, charts, SVGs & docs.', color: '#c9a3ff' },
   { id: 'chat', icon: MessageSquare, name: 'Chat', line: 'Fast direct answers with search and code sandbox.', color: '#ff8aa8' },
@@ -252,7 +252,7 @@ export default function Landing() {
                     <span className="pill pill-success">Zero retention</span>
                   </div>
                   <div className="sd-landing-app-row">
-                    <span>22 Real Agent Tools + QuickJS Sandbox</span>
+                    <span>23 Real Agent Tools + QuickJS Sandbox</span>
                     <span className="pill">Active</span>
                   </div>
                   <div className="sd-landing-app-row">
