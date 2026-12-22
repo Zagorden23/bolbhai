@@ -1,5 +1,6 @@
 import { DateTime } from 'luxon';
 import { GEMINI_API_KEY, GEMINI_BASE_URL, OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL } from '../config.js';
+import { log } from '../utils/logger.js';
 import { thinkingLevel } from './effort.js';
 
 /**
@@ -136,6 +137,7 @@ export function modelChoice(id) {
 // move it to MongoDB if the app ever runs on several instances.
 const coolUntil = new Map();
 const isCooling = (id) => (coolUntil.get(id) || 0) > Date.now();
+const BUSY_REST_MS = 5 * 60_000; // busy spells last minutes, and a busy model can take half a minute just to say so
 
 /** How long a failed model should rest, from Google's error body. Daily quotas reset at midnight Pacific. */
 export function cooldownMs(status, raw, now = Date.now()) {
@@ -147,7 +149,7 @@ export function cooldownMs(status, raw, now = Date.now()) {
     return delay ? Math.ceil(Number(delay[1]) * 1000) + 500 : 60_000;
   }
   if (status === 404) return 60 * 60_000;
-  return status >= 500 ? 60_000 : 0;
+  return status >= 500 ? BUSY_REST_MS : 0;
 }
 
 /** Order in which models are tried: the user's pick first, then the tiers that suit the effort. Resting models go last. */
@@ -356,7 +358,11 @@ async function* parseSseResponse(res, candidate, messages, state) {
     }
     if (delta.tool_calls) mergeToolCalls(acc, delta.tool_calls);
     if (choice.finish_reason) finishReason = choice.finish_reason;
-    return text;
+    return {
+      text,
+      progress: Boolean(text || delta.tool_calls?.length),
+      reasoning: Boolean(delta.reasoning_content || delta.reasoning),
+    };
   };
 
   for await (const chunk of res.body) {
@@ -368,16 +374,26 @@ async function* parseSseResponse(res, candidate, messages, state) {
       const line = buffer.slice(0, nl).replace(/\r$/, '');
       buffer = buffer.slice(nl + 1);
       if (!line.startsWith('data:')) continue;
-      const text = handleData(line.slice(5).trim());
-      if (text) yield { type: 'text', text };
+      const out = handleData(line.slice(5).trim());
+      if (out?.progress) state.onProgress?.();
+      if (out?.reasoning && !state.thinkingNoted) {
+        state.thinkingNoted = true;
+        yield { type: 'status', message: `${candidate.name} is thinking…` };
+      }
+      if (out?.text) yield { type: 'text', text: out.text };
     }
   }
   buffer += decoder.decode();
   for (const line of buffer.split('\n')) {
     const clean = line.replace(/\r$/, '');
     if (!clean.startsWith('data:')) continue;
-    const text = handleData(clean.slice(5).trim());
-    if (text) yield { type: 'text', text };
+    const out = handleData(clean.slice(5).trim());
+    if (out?.progress) state.onProgress?.();
+    if (out?.reasoning && !state.thinkingNoted) {
+      state.thinkingNoted = true;
+      yield { type: 'status', message: `${candidate.name} is thinking…` };
+    }
+    if (out?.text) yield { type: 'text', text: out.text };
   }
 
   const toolCalls = finalizeToolCalls(acc);
@@ -416,6 +432,7 @@ async function* parseJsonResponse(res, candidate, messages, state) {
     if (tc.extra_content) call.extra_content = tc.extra_content;
     toolCalls.push(call);
   }
+  if (text || toolCalls.length) state.onProgress?.();
   const usage = normalizeUsage(j.usage, messages, text + toolCalls.map((c) => c.function.arguments).join(''));
   yield {
     type: 'done',
@@ -427,8 +444,25 @@ async function* parseJsonResponse(res, candidate, messages, state) {
   };
 }
 
-// Deep thinking can stay silent for a long time before the first word; light models answer fast or not at all.
-const silenceMs = (candidate) => (candidate.tier === 'light' ? 60_000 : 180_000);
+// How long a model may stay silent before the next one takes over. Easy questions are answered in seconds or not at
+// all; only deep thinking may be quiet for longer. Once a model has begun to answer, it gets at least a minute.
+const PATIENCE_MS = { low: 10_000, medium: 25_000, high: 90_000 };
+function silenceMs(candidate, effort, begun) {
+  const patience = PATIENCE_MS[effort] || 180_000;
+  return Math.min(begun ? Math.max(patience, 60_000) : patience, candidate.tier === 'light' ? 60_000 : 180_000);
+}
+
+// Silence alone is not the whole story: a model can trickle reasoning-only chunks that reset the silence timer
+// while producing nothing the user can see. So every attempt also has a first-content deadline (real text or a
+// tool call must appear by then, whatever else arrived) and a total deadline, after which the next model answers.
+const FIRST_CONTENT_MS = { low: 30_000, medium: 60_000, high: 120_000 };
+export function firstContentMs(candidate, effort) {
+  return Math.min(FIRST_CONTENT_MS[effort] || 240_000, candidate.tier === 'light' ? 60_000 : Number.POSITIVE_INFINITY);
+}
+const TOTAL_CALL_MS = { low: 180_000, medium: 300_000, high: 600_000 };
+export function totalCallMs(candidate, effort) {
+  return TOTAL_CALL_MS[effort] || 900_000;
+}
 
 export async function* streamChat({ model, effort, messages, tools = [], signal }) {
   const all = modelChain(model, effort);
@@ -450,20 +484,26 @@ export async function* streamChat({ model, effort, messages, tools = [], signal 
     const candidate = chain[ci];
     const { baseUrl, apiKey } = endpointFor(candidate);
     if (!apiKey) continue;
-    const attempts = ci === 0 ? 2 : 1;
+    const attempts = ci === 0 && (model || chain.length === 1) ? 2 : 1; // on Auto the next model is the second try
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       if (signal?.aborted) throw abortError();
       const silence = new AbortController();
       let silenceTimer;
-      const onChunk = () => {
+      const fireTimeout = () => silence.abort(new ProviderError(`${candidate.name} took too long to answer.`, { code: 'timeout' }));
+      const listen = (begun) => {
         clearTimeout(silenceTimer);
-        silenceTimer = setTimeout(
-          () => silence.abort(new ProviderError(`${candidate.name} took too long to answer.`, { code: 'timeout' })),
-          silenceMs(candidate),
-        );
+        silenceTimer = setTimeout(fireTimeout, silenceMs(candidate, effort, begun));
       };
-      const state = { emitted: false, signal, onChunk };
+      const firstTimer = setTimeout(fireTimeout, firstContentMs(candidate, effort));
+      const totalTimer = setTimeout(fireTimeout, totalCallMs(candidate, effort));
+      const state = {
+        emitted: false,
+        signal,
+        onChunk: () => listen(true),
+        onProgress: () => clearTimeout(firstTimer),
+        thinkingNoted: false,
+      };
       const useTools = tools.length > 0 && candidate.tools !== false;
 
       if (ci > 0 || attempt > 1) {
@@ -488,7 +528,7 @@ export async function* streamChat({ model, effort, messages, tools = [], signal 
           body.tool_choice = 'auto';
         }
 
-        onChunk();
+        listen(false);
         const res = await fetch(`${baseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
@@ -504,6 +544,7 @@ export async function* streamChat({ model, effort, messages, tools = [], signal 
           if (process.env.DEBUG_AI) {
             console.warn('[ai error]', candidate.id, res.status, raw.slice(0, 1200));
           }
+          log.warn(`AI model ${candidate.id} answered ${res.status}`);
           const err = httpError(res.status, raw);
           lastError = err;
           if (err.retryable && attempt < attempts) {
@@ -523,7 +564,18 @@ export async function* streamChat({ model, effort, messages, tools = [], signal 
         }
         return;
       } catch (err) {
-        if (signal?.aborted || err?.name === 'AbortError') throw abortError();
+        if (signal?.aborted) throw abortError();
+        if (silence.signal.aborted) {
+          // Our own deadline fired (silence, first-content, or total): cool this model and let the next one answer,
+          // even if the fetch surfaces it as a plain AbortError.
+          const terr = new ProviderError(`${candidate.name} took too long to answer.`, { code: 'timeout' });
+          if (state.emitted) throw terr;
+          lastError = terr;
+          log.warn(`AI model ${candidate.id} gave no answer (timeout)`);
+          coolUntil.set(candidate.id, Date.now() + BUSY_REST_MS);
+          break;
+        }
+        if (err?.name === 'AbortError') throw abortError();
         if (state.emitted) {
           if (err instanceof ProviderError) throw err;
           throw new ProviderError('The model stream was interrupted. Please try again.', {
@@ -538,6 +590,8 @@ export async function* streamChat({ model, effort, messages, tools = [], signal 
                 retryable: true,
               });
         lastError = normalized;
+        log.warn(`AI model ${candidate.id} gave no answer (${normalized.code})`);
+        if (normalized.code === 'timeout') coolUntil.set(candidate.id, Date.now() + BUSY_REST_MS);
         if (normalized.retryable && attempt < attempts) {
           await sleepAbort(450 * attempt, signal);
           continue;
@@ -545,6 +599,8 @@ export async function* streamChat({ model, effort, messages, tools = [], signal 
         break;
       } finally {
         clearTimeout(silenceTimer);
+        clearTimeout(firstTimer);
+        clearTimeout(totalTimer);
       }
     }
   }

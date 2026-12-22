@@ -23,7 +23,7 @@ test('a request repeated at the same time of day becomes a suggestion in the loc
   assert.equal(suggestions[0].mode, 'research');
   assert.equal(suggestions[0].type, 'daily');
   assert.equal(suggestions[0].time, '21:00');
-  assert.equal(busyFrom, 19); // the first three-hour window that holds all of them
+  assert.equal(busyFrom, 20); // the window that holds all of them and starts with activity
   assert.equal(mode, 'research');
 });
 

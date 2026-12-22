@@ -531,7 +531,7 @@ function asArray(v) {
 }
 
 const SEARCH_FILLER = new Set(
-  'the and for how who what when where why which are was were can does did best way new with from into about between this that you your'.split(' '),
+  'the and for how who what when where why which are was were can does did best way new with from into about between this that you your current currently now today latest'.split(' '),
 );
 
 function searchWords(text) {
@@ -540,14 +540,14 @@ function searchWords(text) {
   return key.length ? key : all;
 }
 
-/** False when most results never mention a word of the question, i.e. the feed sent unrelated pages. */
-function isOnTopic(results, words) {
-  const hits = results.filter((r) => {
+/** Keeps the pages that share enough words with the question. One word is not enough: "current" also finds electricity. */
+function onTopic(results, words) {
+  const need = Math.max(1, Math.round(words.length / 2.5));
+  return results.filter((r) => {
     const text = `${r.title} ${r.snippet} ${r.url}`.toLowerCase();
     const tokens = new Set(text.match(/[\p{L}\p{M}\p{N}]+/gu));
-    return words.some((w) => (w.length > 3 ? text.includes(w) : tokens.has(w)));
+    return words.filter((w) => (w.length > 3 ? text.includes(w) : tokens.has(w))).length >= need;
   });
-  return hits.length > 0 && hits.length >= results.length / 2;
 }
 
 /** 'hi' or 'bn' when the text is written in that script, else 'en'. */
@@ -573,9 +573,10 @@ async function searchBing(query, limit, signal) {
   }));
 }
 
-async function searchGoogleNews(query, limit, signal) {
+async function searchGoogleNews(query, limit, signal, timezone) {
   const lang = searchLanguage(query);
-  const edition = lang === 'en' ? 'hl=en-US&gl=US&ceid=US:en' : `hl=${lang}&gl=IN&ceid=IN:${lang}`;
+  const india = lang !== 'en' || /^Asia\/(Kolkata|Calcutta)$/.test(timezone || '');
+  const edition = india ? `hl=${lang === 'en' ? 'en-IN' : lang}&gl=IN&ceid=IN:${lang}` : 'hl=en-US&gl=US&ceid=US:en';
   const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${edition}`;
   const { res } = await safeFetch(url, { signal, timeoutMs: 12000 });
   if (!res.ok) throw new Error(`Google News returned ${res.status}`);
@@ -594,73 +595,76 @@ async function searchGoogleNews(query, limit, signal) {
   });
 }
 
+/** Who holds an office now, from the fact box of its article. Empty when the page is not about an office. */
+function currentHolder(page) {
+  const { timestamp = '', slots } = page.revisions?.[0] || {};
+  const field = (name) => {
+    const raw = new RegExp(`^\\s*\\|\\s*${name}\\s*=[ \\t]*([^|\\s].*)$`, 'm').exec(slots?.main?.content || '')?.[1] || '';
+    const text = raw.replace(/<ref.*?(<\/ref>|\/>)/g, '').replace(/\{\{.*?\}\}/g, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1');
+    return decodeEntities(text).slice(0, 160);
+  };
+  const who = field('incumbent');
+  const since = field('incumbent_?since');
+  return who ? `Current holder: ${who}${since ? `, since ${since}` : ''} (page updated ${timestamp.slice(0, 10)}). ` : '';
+}
+
 async function searchWikipedia(query, limit, signal) {
   const host = `${searchLanguage(query)}.wikipedia.org`;
-  const url = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=${limit}`;
-  const { res } = await safeFetch(url, { signal, timeoutMs: 10000, headers: { Accept: 'application/json' } });
+  // The introduction of each article says who, what and until when; the plain search only returns scraps of text.
+  const url = `https://${host}/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchWords(query).join(' '))}&gsrlimit=${limit}&prop=extracts%7Crevisions&rvprop=content%7Ctimestamp&rvslots=main&rvsection=0&exintro=1&explaintext=1&exchars=600&exlimit=max&format=json&formatversion=2`;
+  const { res } = await safeFetch(url, { signal, timeoutMs: 6000, headers: { Accept: 'application/json', 'User-Agent': 'AssistantWebSearch/2.0 (server-side; low volume)' } });
   if (!res.ok) throw new Error(`Wikipedia returned ${res.status}`);
   const j = await res.json();
-  return asArray(j?.query?.search).map((it) => ({
-    title: it.title,
-    url: `https://${host}/wiki/${encodeURIComponent(String(it.title).replace(/ /g, '_'))}`,
-    snippet: decodeEntities(it.snippet),
-    source: host,
-  }));
+  return asArray(j?.query?.pages)
+    .sort((a, b) => a.index - b.index)
+    .map((it) => ({
+      title: it.title,
+      url: `https://${host}/wiki/${encodeURIComponent(String(it.title).replace(/ /g, '_'))}`,
+      snippet: currentHolder(it) + cleanString(it.extract, 600).replace(/\s+/g, ' '),
+      source: host,
+    }));
+}
+
+/** Bing's free feed answers some wordings with random pages. The key words alone, or in reverse, usually work. */
+async function searchWebPages(query, limit, signal) {
+  const words = searchWords(query);
+  const pages = [];
+  const look = async (wording) => pages.push(...onTopic(await searchBing(wording, limit, signal), words));
+  await look(query);
+  if (pages.length < Math.min(3, limit)) await Promise.all([words.join(' '), [...words].reverse().join(' ')].map(look));
+  return pages;
 }
 
 async function implWebSearch(args, ctx) {
   const query = cleanString(args.query, 300);
   if (!query) throw new Error('A search query is required.');
   const limit = clampInt(args.max_results, 1, 8, 5);
-  const results = [];
   const errors = [];
-
-  // Bing's free feed answers some wordings with random pages. The key words alone, or in reverse, usually work.
-  const words = searchWords(query);
-  try {
-    for (const wording of new Set([query, words.join(' '), [...words].reverse().join(' ')])) {
-      const found = await searchBing(wording, limit, ctx.signal);
-      if (isOnTopic(found, words)) {
-        results.push(...found);
-        break;
-      }
-    }
-  } catch (e) {
-    if (ctx.signal?.aborted) throw e;
-    errors.push(`web index: ${e.message}`);
-  }
-
-  if (results.length < limit) {
-    try {
-      const wiki = await searchWikipedia(query, Math.min(2, limit - results.length), ctx.signal);
-      for (const w of wiki) {
-        if (!results.some((r) => r.url === w.url)) results.push(w);
-      }
-    } catch {
-      /* optional enrichment */
-    }
-  }
-
-  const newsy = /news|latest|today|this week|breaking|2025|2026|update|launch|released|market|stock|price|score|election|weather/i.test(query);
-  if (newsy || results.length < 3) {
-    try {
-      const news = await searchGoogleNews(query, newsy ? 4 : 2, ctx.signal);
-      for (const n of news) {
-        if (!results.some((r) => r.url === n.url)) results.push(n);
-      }
-    } catch (e) {
+  const ask = (name, job) =>
+    job.catch((e) => {
       if (ctx.signal?.aborted) throw e;
-      errors.push(`news index: ${e.message}`);
-    }
-  }
+      errors.push(`${name}: ${e.message}`);
+      return [];
+    });
+  const fresh =
+    /news|latest|today|this week|breaking|202[5-9]|update|launch|released|market|stock|price|score|election|weather|current|right now|who is|who's|who won|result/i.test(query);
+  const [web, wiki, news] = await Promise.all([
+    ask('web index', searchWebPages(query, limit, ctx.signal)),
+    ask('encyclopedia', searchWikipedia(query, 2, ctx.signal)),
+    ask('news index', searchGoogleNews(fresh ? `${query} when:30d` : query, fresh ? 4 : 1, ctx.signal, ctx.timezone)),
+  ]);
 
-  const final = results.slice(0, limit + (newsy ? 2 : 0));
+  // Each source gets a place before the remaining web pages fill up the list.
+  const first = Math.max(1, limit - 2);
+  const results = [...new Map([...web.slice(0, first), ...wiki, ...news, ...web.slice(first)].map((r) => [r.url, r])).values()];
+  const final = results.slice(0, limit + (fresh ? 2 : 0));
   if (!final.length) {
     throw new Error(`Web search returned no results${errors.length ? ` (${errors.join('; ')})` : ''}.`);
   }
   return {
     content: {
       query,
+      note: `Today is ${new Date().toISOString().slice(0, 10)}. Where these results disagree with what you remember, the results are right.`,
       results: final,
       ...(errors.length ? { warnings: errors } : {}),
     },

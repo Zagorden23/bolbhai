@@ -6,11 +6,16 @@ export const cleanEffort = (value, fallback = 'auto') => (EFFORTS.includes(value
 const HARD =
   /\b(prove|debug|root cause|refactor|architect\w*|algorithm|optimi[sz]e|analy[sz]e|compare|trade-?offs?|strateg\w+|step[- ]by[- ]step|in depth|thorough\w*|complete app|full app)\b/i;
 
+// A short question for a fact needs a quick answer, not deep thought.
+const QUICK =
+  /^\W*(who|whose|whom|what|when|where|which|how (much|many|old|far|tall|big)|is|are|was|were|did|does|kaun|kab|kahan|kitn[aei])\b/i;
+
 export function autoEffort({ mode = 'agent', text = '', attachments = 0 } = {}) {
   const hard = HARD.test(text) || text.length > 700;
   if (mode === 'research' || mode === 'create') return 'high';
   if (mode === 'guide') return hard ? 'medium' : 'low';
   if (mode === 'chat') return hard ? 'high' : attachments ? 'medium' : 'low';
+  if (mode === 'agent' && !hard && !attachments && text.length <= 160 && QUICK.test(text)) return 'low';
   return hard ? 'high' : 'medium'; // agent, act
 }
 

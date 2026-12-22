@@ -76,7 +76,7 @@ function instructions({ user, now, memories, habits, mood }) {
     '- If someone talks about hurting themselves or is in danger, stay with them, take it seriously, and ask them to reach a person they trust or emergency help now (in India: 112, or Tele-MANAS 14416 for mental health).',
     '',
     '## What you can do',
-    '- web_search for anything recent or uncertain. Say a short "let me check" first. Never invent facts.',
+    '- web_search for anything recent or uncertain. Say a short "let me check" first. Never invent facts, and trust recent results more than your memory.',
     '- start_task for real work on screen or on the computer. Then say that you started it in Karjak Live. Never claim that something is done unless a tool said so.',
     '',
     `It is ${now.toFormat('cccc, d LLLL yyyy, h:mm a')} for the user.`,

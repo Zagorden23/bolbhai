@@ -85,11 +85,11 @@ export function learnHabits({ messages, schedules = [], dismissed = [], timezone
   const habits = { messages: items.length, days: new Set(items.map((i) => i.at.toISODate())).size, busyFrom: null, mode: '', topics: [], suggestions: [] };
   if (items.length < 5) return habits; // too little to call anything a habit
 
-  // The three hours in a row with the most requests.
+  // The three hours in a row with the most requests, starting at an hour that has some.
   const perHour = Array(24).fill(0);
   for (const item of items) perHour[item.at.hour] += 1;
   const inWindow = (h) => perHour[h] + perHour[(h + 1) % 24] + perHour[(h + 2) % 24];
-  const from = perHour.reduce((best, _, h) => (inWindow(h) > inWindow(best) ? h : best), 0);
+  const from = perHour.reduce((best, n, h) => (n && (inWindow(h) > inWindow(best) || !perHour[best]) ? h : best), 0);
   if (inWindow(from) / items.length >= 0.3) habits.busyFrom = from;
 
   const [mode, uses] = mostCommon(items.map((i) => i.mode))[0];

@@ -7,6 +7,10 @@ test('autoEffort: quick chat stays light, hard or build work gets more thinking'
   assert.equal(autoEffort({ mode: 'chat', text: 'Compare these two contracts step by step' }), 'high');
   assert.equal(autoEffort({ mode: 'chat', text: 'What is this?', attachments: 1 }), 'medium');
   assert.equal(autoEffort({ mode: 'agent', text: 'Remind me at 6' }), 'medium');
+  assert.equal(autoEffort({ mode: 'agent', text: 'who is the current chief minister of Bengal?' }), 'low');
+  assert.equal(autoEffort({ mode: 'agent', text: 'What are the trade-offs between these two plans?' }), 'high');
+  assert.equal(autoEffort({ mode: 'agent', text: 'Can you build me a portfolio website?' }), 'medium');
+  assert.equal(autoEffort({ mode: 'act', text: 'What is on my desktop?' }), 'medium');
   assert.equal(autoEffort({ mode: 'agent', text: 'x'.repeat(701) }), 'high');
   assert.equal(autoEffort({ mode: 'research', text: 'hi' }), 'high');
   assert.equal(autoEffort({ mode: 'guide', text: 'Where is Save?' }), 'low');

@@ -15,15 +15,15 @@ const runJs = async (code) => {
 };
 
 /** Answers the search services from here; `bing` gets the wording and returns the titles of the pages. */
-function stubSearch(bing) {
+function stubSearch(bing, { wiki = [], news = [] } = {}) {
   mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
   const asked = [];
   globalThis.fetch = async (url) => {
     const u = new URL(url);
     asked.push(u);
-    if (u.hostname.endsWith('wikipedia.org')) return Response.json({ query: { search: [] } });
-    const titles = u.hostname === 'www.bing.com' ? bing(u.searchParams.get('q')) : [];
-    const items = titles.map((t, i) => `<item><title>${t}</title><link>https://site${i}.example/</link><description>-</description></item>`);
+    if (u.hostname.endsWith('wikipedia.org')) return Response.json({ query: { pages: wiki } });
+    const titles = u.hostname === 'www.bing.com' ? bing(u.searchParams.get('q')) : news;
+    const items = titles.map((t, i) => `<item><title>${t}</title><link>https://${u.hostname}/${i}</link><description>-</description></item>`);
     return new Response(`<rss><channel>${items.join('')}</channel></rss>`, { headers: { 'content-type': 'application/xml' } });
   };
   return asked;
@@ -42,6 +42,39 @@ test('web search says it found nothing rather than returning unrelated pages', a
   const out = await search('photosynthesis in desert plants');
   assert.equal(out.isError, true);
   assert.match(out.content, /no results/);
+});
+
+test('a question about today gets fresh sources, not pages that share one word with it', async () => {
+  const junk = ['Electric current - Wikipedia', 'CHIEF Definition - Merriam-Webster', 'Current | Future of Banking', 'Minister - definition', 'West elm'];
+  const asked = stubSearch(() => junk, {
+    wiki: [
+      { index: 2, title: 'Asha Sen', extract: 'Asha Sen served as chief minister of West Bengal from 2011 to 2026.' },
+      {
+        index: 1,
+        title: 'Chief Minister of West Bengal',
+        extract: 'The chief minister heads the government.',
+        revisions: [{ timestamp: '2026-12-20T13:13:32Z', slots: { main: { content: '{{Infobox\n| incumbent = [[Ravi Roy (politician)|Ravi Roy]]<ref>x</ref>\n| incumbentsince = 9 May 2026\n}}' } } }],
+      },
+    ],
+    news: ['Bengal CM Ravi Roy opens a bridge'],
+  });
+  const out = await executeTool('web_search', { query: 'current Chief Minister of West Bengal' }, { mode: 'agent', timezone: 'Asia/Kolkata' });
+  const { results } = JSON.parse(out.content);
+  assert.deepEqual(results.map((r) => r.title), ['Chief Minister of West Bengal', 'Asha Sen', 'Bengal CM Ravi Roy opens a bridge']);
+  assert.equal(results[0].snippet, 'Current holder: Ravi Roy, since 9 May 2026 (page updated 2026-12-20). The chief minister heads the government.');
+  assert.match(results[1].snippet, /2011 to 2026/);
+  assert.equal(asked.find((u) => u.hostname === 'en.wikipedia.org').searchParams.get('gsrsearch'), 'chief minister west bengal');
+  const news = asked.find((u) => u.hostname === 'news.google.com').searchParams;
+  assert.equal(news.get('gl'), 'IN');
+  assert.match(news.get('q'), /when:30d/);
+});
+
+test('good web pages do not push Wikipedia and the news out', async () => {
+  const pages = [1, 2, 3, 4, 5, 6].map((n) => `Chief minister of West Bengal ${n}`);
+  stubSearch(() => pages, { wiki: [{ index: 1, title: 'Wiki page', extract: 'x' }], news: ['News page'] });
+  const { results } = JSON.parse((await search('current Chief Minister of West Bengal')).content);
+  const titles = results.map((r) => r.title);
+  assert.ok(titles.includes(pages[0]) && titles.includes('Wiki page') && titles.includes('News page'), titles.join());
 });
 
 test('a Hindi question is looked up in the Hindi Wikipedia and Indian news', async () => {
