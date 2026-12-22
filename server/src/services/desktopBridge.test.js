@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { bridgeStatus, deliverDesktopResult, pollForCommand, sendDesktopCommand, stopRuns, trackRun } from './desktopBridge.js';
+import { bridgeStatus, deliverDesktopResult, pollForCommand, refreshEngines, sendDesktopCommand, stopRuns, trackRun } from './desktopBridge.js';
 
 // Minimal stand-in for an Express response.
 function fakeRes() {
@@ -79,4 +79,26 @@ test('stopRuns aborts every tracked run of that user only', () => {
   assert.equal(other.signal.aborted, false);
   untrack();
   assert.equal(stopRuns('u4'), 0);
+});
+
+test('refreshEngines re-probes PC models and updates bridgeStatus', async () => {
+  const poll = fakeRes();
+  pollForCommand('u6', { ...info, agents: true, boot: 'b6' }, poll);
+  assert.equal(poll.body.action, 'models');
+  deliverDesktopResult('u6', { id: poll.body.id, ok: false, error: 'busy' });
+  await new Promise((r) => setTimeout(r, 15));
+
+  const next = fakeRes();
+  pollForCommand('u6', { ...info, agents: true, boot: 'b6' }, next);
+  const refreshing = refreshEngines('u6');
+  assert.equal(next.body.action, 'models');
+  deliverDesktopResult('u6', {
+    id: next.body.id,
+    ok: true,
+    engines: [{ id: 'agy', name: 'Google Antigravity', models: [{ id: 'gemini-4-neon', name: 'Gemini Neon', free: false }] }],
+  });
+  const engines = await refreshing;
+  assert.equal(engines.length, 1);
+  assert.deepEqual(bridgeStatus('u6').engines[0].models[0], { id: 'agy:gemini-4-neon', name: 'Gemini Neon', free: false });
+  closePoll(next);
 });

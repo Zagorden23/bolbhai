@@ -21,7 +21,7 @@ function stateFor(userId) {
   const uid = String(userId);
   let s = bridges.get(uid);
   if (!s) {
-    s = { lastSeen: 0, info: null, waiter: null, queue: [], pending: new Map(), engines: null };
+    s = { lastSeen: 0, info: null, waiter: null, queue: [], pending: new Map(), engines: null, loadingEngines: null };
     bridges.set(uid, s);
   }
   return s;
@@ -70,14 +70,38 @@ export function pollForCommand(userId, info, res) {
 }
 
 // Asks the bridge which AI programs (OpenCode, Antigravity) and models this computer has.
-function loadEngines(userId, s) {
-  sendDesktopCommand(userId, { action: 'models' }, { timeoutMs: 120_000 })
+function loadEngines(userId, s, { retry = true } = {}) {
+  if (s.loadingEngines) return s.loadingEngines;
+  const task = sendDesktopCommand(userId, { action: 'models' }, { timeoutMs: 120_000 })
     .then((body) => {
       s.engines = cleanEngines(body.engines);
+      return s.engines;
     })
     .catch(() => {
+      if (retry && isOnline(s)) {
+        s.loadingEngines = null;
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            if (isOnline(s)) loadEngines(userId, s, { retry: false }).then(resolve);
+            else resolve([]);
+          }, 2500);
+        });
+      }
       s.engines = [];
+      return s.engines;
+    })
+    .finally(() => {
+      if (s.loadingEngines === task) s.loadingEngines = null;
     });
+  s.loadingEngines = task;
+  return task;
+}
+
+export function refreshEngines(userId) {
+  const s = bridges.get(String(userId));
+  if (!isOnline(s) || !s.info?.agents) return Promise.resolve([]);
+  s.engines = null;
+  return loadEngines(userId, s, { retry: false });
 }
 
 export function cleanEngines(engines) {

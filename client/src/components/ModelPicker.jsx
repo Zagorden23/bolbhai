@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Check, ChevronDown, Laptop, Loader2, Sparkles } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Laptop, Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { api } from '../lib/api.js';
 import { cn } from '../lib/utils.js';
 import { EFFORTS, isPcModel, modelName, useBridge } from '../lib/models.js';
 
@@ -182,12 +183,27 @@ function ComputerModels({ bridge, value, pick }) {
 
 export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
   const [open, setOpen] = useState(false);
-  const bridge = useBridge(open || isPcModel(value));
+  const [refreshing, setRefreshing] = useState(false);
+  const [overrideBridge, setOverrideBridge] = useState(null);
+  const polledBridge = useBridge(open || isPcModel(value));
+  const bridge = overrideBridge?.lastSeen && (!polledBridge?.lastSeen || overrideBridge.lastSeen >= polledBridge.lastSeen) ? overrideBridge : polledBridge;
   const models = meta?.models || [];
   const onPc = isPcModel(value);
   const pick = (id) => {
     onChange(id);
     setOpen(false);
+  };
+  const refreshPcModels = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      const next = await api.post('/bridge/refresh-models', {});
+      setOverrideBridge(next);
+    } catch {
+      /* next poll shows real status */
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   let sub = 'Best model for the job';
@@ -228,7 +244,21 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
       )}
       <div className="model-menu-head model-menu-head-pc">
         <span>Your computer</span>
-        {bridge ? <em>{bridge.online ? 'Connected' : 'Not connected'}</em> : null}
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          {bridge ? <em>{bridge.online ? 'Connected' : 'Not connected'}</em> : null}
+          {bridge?.online && bridge.info?.agents ? (
+            <button
+              type="button"
+              onClick={refreshPcModels}
+              disabled={refreshing}
+              title="Re-scan OpenCode and Google Antigravity models on your PC"
+              aria-label="Refresh PC models"
+              style={{ display: 'inline-flex', alignItems: 'center', padding: 2, border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer' }}
+            >
+              <RefreshCw size={12} className={refreshing ? 'spin' : ''} />
+            </button>
+          ) : null}
+        </span>
       </div>
       <ComputerModels bridge={bridge} value={value} pick={pick} />
     </PickerMenu>

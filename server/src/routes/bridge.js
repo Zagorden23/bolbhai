@@ -13,6 +13,7 @@ import {
   hashBridgeToken,
   newBridgeToken,
   pollForCommand,
+  refreshEngines,
   stopRuns,
 } from '../services/desktopBridge.js';
 
@@ -43,6 +44,15 @@ bridgeRouter.delete(
 );
 
 bridgeRouter.get('/status', requireAuth, (req, res) => res.json(bridgeStatus(req.user._id)));
+
+bridgeRouter.post(
+  '/refresh-models',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    await refreshEngines(req.user._id);
+    res.json(bridgeStatus(req.user._id));
+  }),
+);
 
 // Public: the bridge script itself (no secrets inside; the pairing token is passed on its command line).
 bridgeRouter.get('/script', (req, res) => res.download(path.join(ROOT_DIR, 'bridge', 'bolbhai-bridge.mjs')));

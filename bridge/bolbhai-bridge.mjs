@@ -344,13 +344,14 @@ const AGENT_IDLE_MS = 10 * 60_000;
 const AGENT_ACTIONS = new Set(['models', 'agent', 'agent_cancel', 'agent_permission']);
 
 const onPath = (name) => spawnSync('where.exe', [name], { windowsHide: true }).status === 0;
-const AGY = path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe');
+const AGY = process.env.BOLBHAI_ANTIGRAVITY_BIN || path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe');
+const OPENCODE_BIN = process.env.BOLBHAI_OPENCODE_BIN || '';
 
 const ENGINES = {
   opencode: {
     name: 'OpenCode',
-    installed: () => onPath('opencode'),
-    command: ['cmd.exe', ['/d', '/s', '/c', 'opencode acp']],
+    installed: () => (OPENCODE_BIN ? existsSync(OPENCODE_BIN) : onPath('opencode')),
+    command: OPENCODE_BIN ? [OPENCODE_BIN, ['acp']] : ['cmd.exe', ['/d', '/s', '/c', 'opencode acp']],
     env: {
       OPENCODE_DISABLE_CLAUDE_CODE: '1',
       // Reading is free; commands, edits and anything outside the folder ask you first.
@@ -502,19 +503,39 @@ export function createAgentRunner({ sendEvents, specs = ENGINES, dir = AGENT_DIR
   }
 
   const newSession = (e) => e.acp.request('session/new', { cwd: dir, mcpServers: [] });
+  const closeSession = (e, sessionId) => {
+    if (!e || !sessionId || e.acp.closed) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, 1000);
+      timer.unref?.();
+      e.acp
+        .request('session/close', { sessionId })
+        .catch(() => {})
+        .finally(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+    });
+  };
 
   async function listModels() {
     const found = Object.entries(specs).filter(([, e]) => e.installed());
     return Promise.all(
       found.map(async ([id, spec]) => {
+        let e;
+        let sessionId;
         try {
-          const state = await newSession(await engine(id));
+          e = await engine(id);
+          const state = await newSession(e);
+          sessionId = state?.sessionId;
           const models = valuesOf(optionOf(state, 'model'))
             .filter((o) => spec.keep(o.value))
             .map((o) => ({ id: o.value, name: String(o.name || o.value).replace(/^opencode\//i, ''), free: spec.free(o.value) }));
           return { id, name: spec.name, models };
         } catch (err) {
           return { id, name: spec.name, models: [], error: err.message };
+        } finally {
+          await closeSession(e, sessionId);
         }
       }),
     );
@@ -584,6 +605,7 @@ export function createAgentRunner({ sendEvents, specs = ENGINES, dir = AGENT_DIR
     } finally {
       await out.flush();
       e?.sessions.delete(sessionId);
+      await closeSession(e, sessionId);
       runs.delete(cmd.id);
       touch(cmd.engine);
     }
