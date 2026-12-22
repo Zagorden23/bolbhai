@@ -12,7 +12,8 @@
     "dev": "concurrently -k -n api,web -c yellow,cyan \"npm run dev -w server\" \"npm run dev -w client\"",
     "build": "npm run build -w client",
     "start": "npm run start -w server",
-    "smoke": "node scripts/api-test.mjs"
+    "smoke": "node scripts/api-test.mjs",
+    "test": "node --test \"bridge/*.test.mjs\" \"server/src/**/*.test.js\""
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

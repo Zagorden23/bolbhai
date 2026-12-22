@@ -9,6 +9,7 @@ import { Memory } from '../models/Memory.js';
 import { Schedule } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
+import { sendDesktopCommand } from './desktopBridge.js';
 import { computeNextRun, normalizeTimezone, parseTime, describeSchedule } from '../utils/scheduleUtils.js';
 import { truncate, clampInt, cleanString, escapeRegex } from '../utils/validate.js';
 
@@ -242,6 +243,30 @@ export const TOOL_SPECS = {
         risk_level: { type: 'string', enum: ['safe', 'sensitive'], description: 'Use sensitive for irreversible, external, or form-submit actions.' },
       },
       required: ['action', 'x', 'y', 'target_label'],
+    },
+  },
+  desktop: {
+    description:
+      'Operate the user\'s REAL computer through their paired BolBhai desktop bridge: screenshot, click, double_click, right_click, move, scroll, type text, press a key combo, open an app or URL, or wait. Every action returns a fresh screenshot so you can verify the result. Coordinates are normalized 0-1000 relative to the latest screenshot (x from the left edge, y from the top). Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting or anything irreversible.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['screenshot', 'click', 'double_click', 'right_click', 'move', 'scroll', 'type', 'key', 'open', 'wait'],
+        },
+        x: { type: 'number', description: 'Normalized X (0-1000) for click/move/scroll.' },
+        y: { type: 'number', description: 'Normalized Y (0-1000) for click/move/scroll.' },
+        text: { type: 'string', description: 'Text to type (action=type).' },
+        keys: { type: 'string', description: 'Key combo for action=key, e.g. "enter", "ctrl+l", "alt+tab", "win+d".' },
+        target: { type: 'string', description: 'For action=open: an http(s) URL or a plain app name such as "notepad" or "msedge".' },
+        direction: { type: 'string', enum: ['up', 'down'], description: 'Scroll direction.' },
+        amount: { type: 'integer', description: 'Scroll notches (1-20). Default 5.' },
+        ms: { type: 'integer', description: 'For action=wait: milliseconds (200-10000).' },
+        target_label: { type: 'string', description: 'Short description of what you are acting on, shown to the user.' },
+        risk_level: { type: 'string', enum: ['safe', 'sensitive'] },
+      },
+      required: ['action'],
     },
   },
   web_inspect_dom: {
@@ -1185,6 +1210,63 @@ async function implSkydiveCursorAction(args, ctx) {
   };
 }
 
+const DESKTOP_POINT_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'scroll'];
+const DESKTOP_ACTIONS = ['screenshot', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'wait'];
+
+async function implDesktop(args, ctx) {
+  if (ctx.unattended) throw new Error('Desktop control is off in unattended Autopilot runs: nobody is there to watch or stop it.');
+  const action = DESKTOP_ACTIONS.includes(args.action) ? args.action : null;
+  if (!action) throw new Error(`Invalid desktop action. Use one of: ${DESKTOP_ACTIONS.join(', ')}.`);
+  const label = cleanString(args.target_label || '', 120);
+  // runId + fresh let the bridge tell "the user took over" apart from "a new run started" or "the user just approved".
+  const cmd = { action, label, runId: String(ctx.runId || ''), fresh: Boolean(ctx.userApproved) };
+  ctx.userApproved = false;
+  if (DESKTOP_POINT_ACTIONS.includes(action)) {
+    if (!Number.isFinite(Number(args.x)) || !Number.isFinite(Number(args.y))) {
+      throw new Error('x and y (0-1000, from the latest screenshot) are required for this action.');
+    }
+    cmd.x = clampNorm(args.x);
+    cmd.y = clampNorm(args.y);
+  }
+  if (action === 'scroll') {
+    cmd.direction = args.direction === 'up' ? 'up' : 'down';
+    cmd.amount = clampInt(args.amount, 1, 20, 5);
+  }
+  if (action === 'type') {
+    cmd.text = typeof args.text === 'string' ? args.text : '';
+    if (!cmd.text) throw new Error('text is required for action=type.');
+    if (cmd.text.length > 2000) throw new Error('Type at most 2,000 characters per action.');
+  }
+  if (action === 'key') {
+    cmd.keys = cleanString(args.keys || args.text || '', 60);
+    if (!cmd.keys) throw new Error('keys is required for action=key, e.g. "enter" or "ctrl+l".');
+  }
+  if (action === 'open') {
+    cmd.target = cleanString(args.target || args.text || '', 500);
+    if (!/^https?:\/\/\S+$/i.test(cmd.target) && !/^[\w .-]{1,80}$/.test(cmd.target)) {
+      throw new Error('open accepts an http(s) URL or a plain app name (no paths or arguments).');
+    }
+  }
+  if (action === 'wait') cmd.ms = clampInt(args.ms, 200, 10000, 1000);
+
+  const result = await sendDesktopCommand(ctx.user._id, cmd, { signal: ctx.signal });
+  if (!result?.ok) throw new Error(cleanString(result?.error || 'The desktop action failed.', 300));
+  const image = typeof result.image === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(result.image) ? result.image : null;
+  const width = clampInt(result.width, 1, 10000, 0);
+  const height = clampInt(result.height, 1, 10000, 0);
+  if (image) ctx.emit?.({ type: 'desktop_frame', image, action, x: cmd.x, y: cmd.y, label, width, height });
+  return {
+    content: {
+      ok: true,
+      action,
+      screenshot: image ? `${width}x${height}, attached below` : 'not returned',
+      cursor: result.cursor || null,
+    },
+    display: { desktop: { action, label, x: cmd.x, y: cmd.y } },
+    image,
+  };
+}
+
 async function implWebInspectDom(args, ctx) {
   const raw = cleanString(args.url, 2000);
   if (!raw) throw new Error('A URL is required.');
@@ -1298,6 +1380,7 @@ const IMPLEMENTATIONS = {
   annotate_screen: implAnnotateScreen,
   clear_annotations: implClearAnnotations,
   skydive_cursor_action: implSkydiveCursorAction,
+  desktop: implDesktop,
   web_inspect_dom: implWebInspectDom,
   save_routine: implSaveRoutine,
   list_routines: implListRoutines,
@@ -1341,6 +1424,7 @@ export async function executeTool(name, rawArgs, ctx) {
       content: serialized.length > MAX_TOOL_RESULT ? `${serialized.slice(0, MAX_TOOL_RESULT)}…[truncated]` : serialized,
       display: result.display || {},
       isError: Boolean(result.isError),
+      image: result.image || null,
     };
   } catch (err) {
     if (err?.name === 'AbortError' || ctx.signal?.aborted) throw err;
@@ -1372,6 +1456,7 @@ export const TOOL_LABELS = {
   annotate_screen: 'Screen overlay',
   clear_annotations: 'Clear overlays',
   skydive_cursor_action: 'AI cursor action',
+  desktop: 'Desktop control',
   web_inspect_dom: 'Inspect webpage DOM',
   save_routine: 'Save routine',
   list_routines: 'List routines',

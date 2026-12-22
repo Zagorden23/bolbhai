@@ -33,6 +33,8 @@ const userSchema = new mongoose.Schema(
     avatarColor: { type: String, default: '#ff9b52' },
     prefs: { type: prefsSchema, default: () => ({}) },
     otp: { type: otpSchema, default: () => ({}) },
+    // sha256 of the desktop-bridge pairing token; the token itself is shown once and never stored.
+    bridgeTokenHash: { type: String, select: false, index: true, sparse: true },
     lastActiveAt: { type: Date, default: Date.now },
   },
   { timestamps: true },

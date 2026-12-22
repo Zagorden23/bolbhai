@@ -1,0 +1,82 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { bridgeStatus, deliverDesktopResult, pollForCommand, sendDesktopCommand, stopRuns, trackRun } from './desktopBridge.js';
+
+// Minimal stand-in for an Express response.
+function fakeRes() {
+  const res = new EventEmitter();
+  res.headersSent = false;
+  res.body = undefined;
+  res.code = 200;
+  res.json = (b) => {
+    res.headersSent = true;
+    res.body = b;
+    return res;
+  };
+  res.status = (c) => {
+    res.code = c;
+    return res;
+  };
+  res.end = () => {
+    res.headersSent = true;
+    return res;
+  };
+  return res;
+}
+const info = { screen: '1920x1080', platform: 'win32', version: 'test' };
+const closePoll = (res) => res.emit('close'); // clears the 25 s poll timer
+
+test('offline: a command fails at once when no bridge has polled', async () => {
+  await assert.rejects(sendDesktopCommand('nobody', { action: 'screenshot' }), /No computer is connected/);
+  assert.equal(bridgeStatus('nobody').online, false);
+});
+
+test('a command reaches a waiting poll, and the result resolves it', async () => {
+  const poll = fakeRes();
+  pollForCommand('u1', info, poll);
+  assert.equal(bridgeStatus('u1').online, true);
+  const pending = sendDesktopCommand('u1', { action: 'screenshot' });
+  assert.equal(poll.body.action, 'screenshot');
+  assert.ok(deliverDesktopResult('u1', { id: poll.body.id, ok: true, image: 'x' }));
+  assert.deepEqual(await pending, { id: poll.body.id, ok: true, image: 'x' });
+  assert.equal(deliverDesktopResult('u1', { id: poll.body.id }), false, 'a result is accepted once');
+});
+
+test('a command queues until the next poll', async () => {
+  const first = fakeRes();
+  pollForCommand('u2', info, first);
+  closePoll(first);
+  const pending = sendDesktopCommand('u2', { action: 'wait', ms: 200 });
+  const next = fakeRes();
+  pollForCommand('u2', info, next);
+  assert.equal(next.body.action, 'wait');
+  deliverDesktopResult('u2', { id: next.body.id, ok: true });
+  assert.equal((await pending).ok, true);
+});
+
+test('stopping a run rejects its queued command and removes it from the queue', async () => {
+  const first = fakeRes();
+  pollForCommand('u3', info, first);
+  closePoll(first);
+  const ac = new AbortController();
+  const pending = sendDesktopCommand('u3', { action: 'click', x: 1, y: 1 }, { signal: ac.signal });
+  ac.abort();
+  await assert.rejects(pending, (err) => err.name === 'AbortError');
+  const next = fakeRes();
+  pollForCommand('u3', info, next);
+  assert.equal(next.body, undefined, 'the aborted click must never reach the desktop');
+  closePoll(next);
+});
+
+test('stopRuns aborts every tracked run of that user only', () => {
+  const mine = new AbortController();
+  const other = new AbortController();
+  const untrack = trackRun('u4', mine);
+  trackRun('u5', other);
+  assert.equal(stopRuns('u4'), 1);
+  assert.equal(mine.signal.aborted, true);
+  assert.equal(other.signal.aborted, false);
+  untrack();
+  assert.equal(stopRuns('u4'), 0);
+});

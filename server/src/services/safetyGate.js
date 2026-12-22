@@ -18,7 +18,7 @@ export const SENSITIVE_TOOLS = new Set([
 export function needsApproval(toolName, args, guardMode) {
   if (!guardMode) return false;
   if (SENSITIVE_TOOLS.has(toolName)) return true;
-  if (toolName === 'skydive_cursor_action' && args?.risk_level === 'sensitive') return true;
+  if ((toolName === 'skydive_cursor_action' || toolName === 'desktop') && args?.risk_level === 'sensitive') return true;
   if (toolName === 'create_schedule' && args?.notify_email) return true;
   return false;
 }

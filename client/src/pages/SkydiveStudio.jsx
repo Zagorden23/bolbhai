@@ -6,12 +6,14 @@ import {
   AppWindow,
   BookmarkPlus,
   Check,
+  Copy,
   Download,
   Eraser,
   Eye,
   EyeOff,
   Gauge,
   History,
+  Laptop,
   Layers,
   Loader2,
   Mic,
@@ -27,6 +29,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Unplug,
   Volume2,
   VolumeX,
   Zap,
@@ -262,7 +265,11 @@ export default function SkydiveStudio() {
   const [timelineFilter, setTimelineFilter] = useState('all');
   const [routines, setRoutines] = useState([]);
   const [routineForm, setRoutineForm] = useState({ name: '', prompt: '', description: '' });
-  const [companionBridgeStatus, setCompanionBridgeStatus] = useState('cloud');
+  // Real desktop control through the paired bridge (bridge/bolbhai-bridge.mjs)
+  const [desktop, setDesktop] = useState({ online: false, info: null });
+  const [pairCommand, setPairCommand] = useState('');
+  const [pairing, setPairing] = useState(false);
+  const [desktopFrame, setDesktopFrame] = useState(null);
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -322,11 +329,56 @@ export default function SkydiveStudio() {
     if (dockTab === 'routines') refreshRoutines();
   }, [dockTab, timelineFilter, refreshTimeline, refreshRoutines]);
 
-  const probeCompanionBridge = () => {
-    setCompanionBridgeStatus('checking');
-    fetch('http://127.0.0.1:8765/health', { signal: AbortSignal.timeout(900) })
-      .then((r) => setCompanionBridgeStatus(r.ok ? 'connected' : 'cloud'))
-      .catch(() => setCompanionBridgeStatus('cloud'));
+  useEffect(() => {
+    let alive = true;
+    const check = () =>
+      api
+        .get('/bridge/status')
+        .then((s) => {
+          if (!alive) return;
+          setDesktop(s);
+          if (s.online) setPairCommand('');
+        })
+        .catch(() => {});
+    check();
+    const timer = setInterval(check, 5000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const pairDesktop = async () => {
+    setPairing(true);
+    try {
+      const { token } = await api.post('/bridge/pair', {});
+      const origin = window.location.origin;
+      setPairCommand(
+        `irm "${origin}/api/bridge/script" -OutFile bolbhai-bridge.mjs; node bolbhai-bridge.mjs --server ${origin} --token ${token}`,
+      );
+    } catch (err) {
+      notify(err.message || 'Could not create a pairing token.', 'error');
+    } finally {
+      setPairing(false);
+    }
+  };
+
+  const unpairDesktop = async () => {
+    try {
+      await api.delete('/bridge/pair');
+      setDesktop({ online: false, info: null });
+      setPairCommand('');
+      setDesktopFrame(null);
+    } catch (err) {
+      notify(err.message || 'Could not disconnect.', 'error');
+    }
+  };
+
+  const copyPairCommand = () => {
+    navigator.clipboard
+      ?.writeText(pairCommand)
+      .then(() => notify('Command copied. Paste it into PowerShell on this computer.', 'success'))
+      .catch(() => notify('Copy failed — select the command and copy it manually.', 'error'));
   };
 
   /* Listen for live DOM snapshots from the sandbox iframe */
@@ -625,8 +677,17 @@ export default function SkydiveStudio() {
     const activeSpeed = overrideOpts.speed || speed;
     const inlineFrame = captureLiveFrameDataUrl();
     const screenContext = {
-      source: stageSource === 'screen' ? (screenActive ? 'live-screen-stream' : 'screen-idle') : 'interactive-sandbox',
-      label: stageSource === 'screen' ? 'User Shared Screen' : sandboxTitle,
+      source:
+        stageSource === 'desktop'
+          ? desktop.online
+            ? 'paired-desktop (use the desktop tool)'
+            : 'desktop-not-connected'
+          : stageSource === 'screen'
+            ? screenActive
+              ? 'live-screen-stream'
+              : 'screen-idle'
+            : 'interactive-sandbox',
+      label: stageSource === 'desktop' ? 'User computer via desktop bridge' : stageSource === 'screen' ? 'User Shared Screen' : sandboxTitle,
       resolution: stageSource === 'screen' ? screenStats.resolution : 'interactive-iframe',
       visionHeld,
       interactiveElements: stageSource === 'sandbox' ? domElements : [],
@@ -729,6 +790,19 @@ export default function SkydiveStudio() {
                 iframeRef.current.contentWindow.postMessage({ type: 'bb:cursor-action', cursorAction: ca }, '*');
               }
               setTimeout(() => setCursor((c) => ({ ...c, clicking: false })), 650);
+            } else if (ev.type === 'desktop_frame' && ev.image) {
+              setDesktopFrame(ev);
+              setStageSource('desktop');
+              const pointed = Number.isFinite(ev.x) && Number.isFinite(ev.y);
+              setCursor({
+                visible: pointed,
+                x: pointed ? ev.x : 500,
+                y: pointed ? ev.y : 500,
+                label: ev.label || ev.action,
+                clicking: String(ev.action).includes('click'),
+                thinking: false,
+              });
+              setTimeout(() => setCursor((c) => ({ ...c, clicking: false })), 650);
             } else if (ev.type === 'approval_required') {
               setApproval(ev);
               setStatusNote('Paused — awaiting your Safety Gate approval…');
@@ -787,7 +861,7 @@ export default function SkydiveStudio() {
     window.addEventListener('bb:skydive-command', onCap);
     return () => window.removeEventListener('bb:skydive-command', onCap);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId, stageSource, screenActive, visionHeld, domElements, mode, speed, guardMode]);
+  }, [conversationId, stageSource, screenActive, visionHeld, domElements, mode, speed, guardMode, desktop.online]);
 
   useEffect(() => {
     if (location.state?.launchPrompt && !launchHandledRef.current) {
@@ -924,6 +998,19 @@ export default function SkydiveStudio() {
                 <AppWindow size={14} /> Interactive Stage
               </button>
 
+              <button
+                type="button"
+                className={cn('btn btn-sm', stageSource === 'desktop' ? 'btn-primary' : 'btn-outline')}
+                onClick={() => setStageSource('desktop')}
+              >
+                <Laptop size={14} /> My Computer
+                <span
+                  className={cn('sd-desktop-dot', desktop.online && 'is-on')}
+                  role="img"
+                  aria-label={desktop.online ? 'connected' : 'not connected'}
+                />
+              </button>
+
               {stageSource === 'sandbox' ? (
                 <select
                   className="input"
@@ -956,6 +1043,10 @@ export default function SkydiveStudio() {
                 <span className="sd-hud-chip">
                   {screenStats.resolution || 'Live'} · Δ {screenStats.deltaPct}%
                 </span>
+              ) : stageSource === 'desktop' ? (
+                <span className={cn('sd-hud-chip', desktop.online && 'is-zero')}>
+                  {desktop.online ? `Real desktop · ${desktop.info?.screen || ''}` : 'Desktop not connected'}
+                </span>
               ) : (
                 <span className="sd-hud-chip">{domElements.length} live UI targets</span>
               )}
@@ -963,7 +1054,61 @@ export default function SkydiveStudio() {
           </div>
 
           <div className="sd-stage-frame">
-            {stageSource === 'screen' ? (
+            {stageSource === 'desktop' ? (
+              desktopFrame && desktop.online ? (
+                <img className="sd-video" src={desktopFrame.image} alt="Latest screenshot of your computer, taken by BolBhai" />
+              ) : (
+                <div className="sd-stage-empty">
+                  <Laptop size={34} color="#5ce1ff" />
+                  {desktop.online ? (
+                    <>
+                      <h2>Your computer is connected</h2>
+                      <p>
+                        Ask in <strong>Act</strong> mode, e.g. “open Notepad and write a shopping list”. BolBhai takes a screenshot, then
+                        clicks and types for real, checking a fresh screenshot after every step. Press <code>Esc</code> twice or move your mouse
+                        to stop it.
+                      </p>
+                      <div className="sd-stage-empty-actions">
+                        <span className="sd-hud-chip">
+                          {desktop.info?.platform || 'desktop'} · {desktop.info?.screen || ''}
+                        </span>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={unpairDesktop}>
+                          <Unplug size={14} /> Disconnect
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <h2>Let BolBhai use this computer</h2>
+                      <p>
+                        Run a small bridge on your Windows PC (needs Node.js 18+). It connects out to BolBhai, so no ports are opened. It sends
+                        screenshots only while a task runs, and nothing is stored.
+                      </p>
+                      {pairCommand ? (
+                        <>
+                          <code className="sd-pair-command">{pairCommand}</code>
+                          <div className="sd-stage-empty-actions">
+                            <button type="button" className="btn btn-primary btn-sm" onClick={copyPairCommand}>
+                              <Copy size={14} /> Copy command
+                            </button>
+                            <span className="sd-hud-chip">
+                              <Loader2 size={12} className="spin" /> Waiting for the bridge…
+                            </span>
+                          </div>
+                          <p>Paste it into PowerShell and keep that window open. The token works for this account only; pairing again revokes it.</p>
+                        </>
+                      ) : (
+                        <div className="sd-stage-empty-actions">
+                          <button type="button" className="btn btn-primary" onClick={pairDesktop} disabled={pairing}>
+                            {pairing ? <Loader2 size={15} className="spin" /> : <Laptop size={15} />} Connect this computer
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )
+            ) : stageSource === 'screen' ? (
               screenActive ? (
                 <video ref={videoRef} className="sd-video" autoPlay muted playsInline />
               ) : (
@@ -1277,19 +1422,18 @@ export default function SkydiveStudio() {
                 </div>
 
                 <div className="sd-guard-card">
-                  <strong>Desktop Companion Bridge (Optional)</strong>
+                  <strong>Desktop bridge</strong>
                   <span className="sd-event-detail">
                     Status:{' '}
                     <strong>
-                      {companionBridgeStatus === 'connected'
-                        ? 'Connected (Local Windows Bridge on :8765)'
-                        : companionBridgeStatus === 'checking'
-                          ? 'Checking…'
-                          : 'Cloud Browser Mode (Full web vision, voice & sandbox active)'}
+                      {desktop.online
+                        ? `Connected (${desktop.info?.platform || 'desktop'} ${desktop.info?.screen || ''})`
+                        : 'Not connected: BolBhai can only act inside the browser stage'}
                     </strong>
+                    . On the computer, <code>Esc × 2</code> or moving your mouse stops a run instantly.
                   </span>
-                  <button type="button" className="btn btn-outline btn-sm" onClick={probeCompanionBridge} disabled={companionBridgeStatus === 'checking'}>
-                    Check local bridge (:8765)
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setStageSource('desktop')}>
+                    <Laptop size={14} /> {desktop.online ? 'Open My Computer' : 'Connect this computer'}
                   </button>
                 </div>
               </>

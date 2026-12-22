@@ -9,6 +9,7 @@ import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
 import { resolveModel, findModel } from '../services/providers.js';
 import { runAgent, extractFinalText, deriveTitle } from '../services/agent.js';
 import { resolveApproval, cancelApprovalsForUser } from '../services/safetyGate.js';
+import { trackRun, stopRuns } from '../services/desktopBridge.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
 import { log } from '../utils/logger.js';
 
@@ -150,8 +151,10 @@ chatRouter.post(
     res.flushHeaders?.();
 
     const ac = new AbortController();
+    const untrackRun = trackRun(req.user._id, ac);
     let finished = false;
     res.on('close', () => {
+      untrackRun();
       if (!finished) ac.abort();
     });
     const heartbeat = setInterval(() => {
@@ -300,7 +303,8 @@ chatRouter.post(
   '/emergency-stop',
   asyncHandler(async (req, res) => {
     const cancelled = cancelApprovalsForUser(req.user._id);
-    res.json({ ok: true, cancelled });
+    const stopped = stopRuns(req.user._id);
+    res.json({ ok: true, cancelled, stopped });
   }),
 );
 

@@ -15,6 +15,7 @@ import { schedulesRouter } from './routes/schedules.js';
 import { accountRouter } from './routes/account.js';
 import { metaRouter } from './routes/meta.js';
 import { skydiveRouter } from './routes/skydive.js';
+import { bridgeRouter } from './routes/bridge.js';
 import { isDbReady } from './db.js';
 import { log } from './utils/logger.js';
 
@@ -96,6 +97,7 @@ export function createApp() {
   app.use('/api/account', accountRouter);
   app.use('/api/meta', metaRouter);
   app.use('/api/skydive', skydiveRouter);
+  app.use('/api/bridge', bridgeRouter);
 
   app.use('/api', (req, res) => {
     res.status(404).json({ error: 'API route not found.' });

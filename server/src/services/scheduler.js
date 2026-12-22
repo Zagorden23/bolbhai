@@ -64,6 +64,7 @@ async function executeClaimed(schedule, run, trigger) {
       userText: schedule.prompt,
       assets: [],
       timezone: schedule.timezone || 'UTC',
+      unattended: true,
       emit,
     });
 

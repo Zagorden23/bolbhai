@@ -355,6 +355,32 @@
   color: #82f7c8;
 }
 
+.sd-desktop-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.sd-desktop-dot.is-on {
+  background: #5ef2b6;
+  box-shadow: 0 0 8px rgba(94, 242, 182, 0.7);
+}
+
+.sd-pair-command {
+  display: block;
+  max-width: 620px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.35);
+  font-family: var(--font-mono, 'JetBrains Mono Variable', monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  word-break: break-all;
+  user-select: all;
+}
+
 .sd-stage-frame {
   position: relative;
   flex: 1;
