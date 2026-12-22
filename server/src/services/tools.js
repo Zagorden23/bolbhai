@@ -1,8 +1,9 @@
 import dns from 'node:dns/promises';
+import { once } from 'node:events';
 import net from 'node:net';
+import { Worker } from 'node:worker_threads';
 import * as cheerio from 'cheerio';
 import { XMLParser } from 'fast-xml-parser';
-import { newQuickJSWASMModule } from 'quickjs-emscripten';
 import { DateTime } from 'luxon';
 import { Artifact } from '../models/Artifact.js';
 import { Memory } from '../models/Memory.js';
@@ -771,137 +772,35 @@ async function implReadUrl(args, ctx) {
 /* Isolated JavaScript sandbox                                         */
 /* ------------------------------------------------------------------ */
 
-let quickJsPromise = null;
-function getRuntime() {
-  if (!quickJsPromise) quickJsPromise = newQuickJSWASMModule();
-  return quickJsPromise;
+const SANDBOX_KILL_MS = 15_000; // a program stops itself after 4 seconds; this ends the ones that cannot
+
+let sandboxLine = Promise.resolve();
+/** One program at a time, because each may need 64 MB and more. */
+function runSandboxedJs(code, signal) {
+  const run = sandboxLine.then(() => runInThread(code, signal));
+  sandboxLine = run.catch(() => {});
+  return run;
 }
 
-function safeDump(ctx, handle) {
-  try {
-    const v = ctx.dump(handle);
-    if (v === undefined) return 'undefined';
-    if (typeof v === 'string') return v;
-    if (typeof v === 'number' || typeof v === 'boolean' || v === null) return String(v);
-    try {
-      return JSON.stringify(v, (k, val) => (typeof val === 'bigint' ? `${val}n` : val), 2);
-    } catch {
-      return String(v);
-    }
-  } catch {
-    return '[unserializable value]';
-  }
-}
-
-const SANDBOX_TIMEOUT = 'Execution timed out after 4 seconds. Check for infinite loops.';
-
-async function runSandboxedJs(code, signal) {
-  const QuickJS = await getRuntime();
-  const runtime = QuickJS.newRuntime();
-  runtime.setMemoryLimit(64 * 1024 * 1024);
-  runtime.setMaxStackSize(512 * 1024);
-  const deadline = Date.now() + 4000;
-  runtime.setInterruptHandler(() => {
-    if (Date.now() > deadline) return true;
-    return Boolean(signal?.aborted);
+// In a thread of its own, so a program that hangs cannot hold up the server for everyone else.
+async function runInThread(code, signal) {
+  const tooLong = AbortSignal.timeout(SANDBOX_KILL_MS);
+  const worker = new Worker(new URL('./sandboxWorker.js', import.meta.url), {
+    workerData: code,
+    env: {}, // no keys or passwords in there
+    resourceLimits: { maxOldGenerationSizeMb: 128 },
   });
-  const ctx = runtime.newContext();
-  const logs = [];
-  let logChars = 0;
-  const pushLog = (level, args) => {
-    if (logs.length >= 60 || logChars > 6000) return;
-    const line = `[${level}] ${args.map((h) => safeDump(ctx, h)).join(' ')}`.slice(0, 1200);
-    logs.push(line);
-    logChars += line.length;
-  };
-
+  worker.on('error', () => {}); // reported below while we wait; one that comes later must not stop the server
   try {
-    const consoleH = ctx.newObject();
-    for (const level of ['log', 'info', 'warn', 'error']) {
-      const fn = ctx.newFunction(level, (...handles) => {
-        pushLog(level, handles);
-        for (const h of handles) h.dispose?.();
-      });
-      ctx.setProp(consoleH, level, fn);
-      fn.dispose();
-    }
-    ctx.setProp(ctx.global, 'console', consoleH);
-    consoleH.dispose();
-    const printFn = ctx.newFunction('print', (...handles) => {
-      pushLog('log', handles);
-      for (const h of handles) h.dispose?.();
-    });
-    ctx.setProp(ctx.global, 'print', printFn);
-    printFn.dispose();
-
-    const source = String(code);
-    let result = ctx.evalCode(source);
-    if (result.error && /\bawait\b/.test(source) && ctx.getProp(result.error, 'name').consume(ctx.getString) === 'SyntaxError') {
-      // await outside a function: run the code as the body of an async function (print results with console.log).
-      result.error.dispose();
-      result = ctx.evalCode(`(async () => {\n${source}\n})()`);
-    }
-    if (!result.error) {
-      // Async code: run what is waiting, then read the promise's value (or its error).
-      // Small batches, so an endless chain of promises stops at the deadline and its memory can be freed.
-      let jobs = runtime.executePendingJobs(200);
-      while (!jobs.error && runtime.hasPendingJob()) {
-        jobs.dispose();
-        if (Date.now() > deadline) {
-          result.value.dispose();
-          throw new Error(SANDBOX_TIMEOUT);
-        }
-        jobs = runtime.executePendingJobs(200);
-      }
-      if (jobs.error) {
-        result.value.dispose();
-        result = jobs;
-      } else {
-        jobs.dispose();
-        const state = ctx.getPromiseState(result.value);
-        if (state.type === 'pending') {
-          result.value.dispose();
-          return { error: 'The code is still waiting for a promise that never finishes. Timers and network are not available here.', logs };
-        }
-        if (!state.notAPromise) {
-          result.value.dispose();
-          result = state;
-        }
-      }
-    }
-    if (result.error) {
-      const err = ctx.dump(result.error);
-      result.error.dispose();
-      const msg = String(err?.message || 'JavaScript error');
-      if (/interrupted/i.test(msg)) {
-        if (signal?.aborted) {
-          const e = new Error('Stopped by user.');
-          e.name = 'AbortError';
-          throw e;
-        }
-        throw new Error(SANDBOX_TIMEOUT);
-      }
-      const name = err?.name ? `${err.name}: ` : '';
-      const where = err?.stack ? `\n${String(err.stack).split('\n').slice(0, 4).join('\n')}` : '';
-      return { error: `${name}${msg}${where}`, logs };
-    }
-    const dumped = safeDump(ctx, result.value);
-    result.value.dispose();
-    return { result: dumped, logs };
+    const [out] = await once(worker, 'message', { signal: signal ? AbortSignal.any([signal, tooLong]) : tooLong });
+    return out;
+  } catch (err) {
+    if (tooLong.aborted && !signal?.aborted) return { error: 'Execution timed out. Check for infinite loops.', logs: [] };
+    throw err;
   } finally {
-    try {
-      ctx.dispose();
-    } catch {
-      /* ignore */
-    }
-    try {
-      runtime.dispose();
-    } catch {
-      quickJsPromise = null; // the engine could not clean up (a huge promise chain does that), so the next run gets a new one
-    }
+    await worker.terminate();
   }
 }
-
 async function implRunJavascript(args, ctx) {
   const code = String(args.code || '');
   if (!code.trim()) throw new Error('No code provided.');

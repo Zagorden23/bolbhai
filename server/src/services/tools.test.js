@@ -99,3 +99,17 @@ test('an endless chain of promises is cut off like an endless loop', async () =>
   const out = await runJs('const again = () => Promise.resolve().then(again); again()');
   assert.match(out.error, /timed out/);
 });
+
+test('a program that never ends does not hold up the server, and Stop ends it at once', async () => {
+  const stop = new AbortController();
+  const startedAt = Date.now();
+  const run = executeTool('run_javascript', { code: 'while (true) {}' }, { mode: 'agent', signal: stop.signal });
+  setTimeout(() => stop.abort(), 1000); // only fires in time if the server is not blocked
+  await assert.rejects(run, { name: 'AbortError' });
+  assert.ok(Date.now() - startedAt < 3000, `took ${Date.now() - startedAt} ms`);
+});
+
+test('programs started together each get their own result', async () => {
+  const outs = await Promise.all([1, 2, 3].map((n) => runJs(`globalThis.x = (globalThis.x || 0) + ${n}; x`)));
+  assert.deepEqual(outs.map((o) => o.result), ['1', '2', '3']);
+});
