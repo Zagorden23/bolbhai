@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useState } from 'react';
+import { Component, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Bot, ChevronLeft, ChevronRight, Clock, Lightbulb, MessageSquare, RefreshCw, Table2, Timer, X } from 'lucide-react';
 import { BrandName } from '../components/Logo.jsx';
@@ -187,9 +187,14 @@ export default function Insights() {
   const [error, setError] = useState('');
   const [measureId, setMeasureId] = useState('minutes');
   const [asTable, setAsTable] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const loadingRef = useRef(false);
   const measure = MEASURES.find((m) => m.id === measureId);
 
   const load = useCallback(async () => {
+    if (loadingRef.current) return; // a second click while one refresh is already running changes nothing
+    loadingRef.current = true;
+    setLoading(true);
     const timezone = encodeURIComponent(localTimezone());
     try {
       const [insights, habits] = await Promise.all([api.get(`/insights?timezone=${timezone}&day=${day}`), api.get(`/insights/habits?timezone=${timezone}`)]);
@@ -198,6 +203,9 @@ export default function Insights() {
       setError('');
     } catch (err) {
       setError(err?.message || 'Please try again.');
+    } finally {
+      loadingRef.current = false;
+      setLoading(false);
     }
   }, [day]);
 
@@ -249,8 +257,8 @@ export default function Insights() {
             </p>
           </div>
           <div className="page-head-actions">
-            <button type="button" className="btn btn-ghost" onClick={load}>
-              <RefreshCw size={15} /> Refresh
+            <button type="button" className="btn btn-ghost" onClick={load} disabled={loading} aria-busy={loading} title="Reload your insights">
+              <RefreshCw size={15} className={loading ? 'spin' : undefined} /> {loading ? 'Refreshing…' : 'Refresh'}
             </button>
           </div>
         </header>
@@ -264,8 +272,8 @@ export default function Insights() {
               <strong>We couldn’t load your insights</strong>
               <p>{error}</p>
             </div>
-            <button type="button" className="btn btn-outline btn-sm" onClick={load}>
-              <RefreshCw size={14} /> Try again
+            <button type="button" className="btn btn-outline btn-sm" onClick={load} disabled={loading} aria-busy={loading}>
+              <RefreshCw size={14} className={loading ? 'spin' : undefined} /> Try again
             </button>
           </div>
         ) : null}

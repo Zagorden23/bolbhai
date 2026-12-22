@@ -599,6 +599,7 @@ export default function Autopilot() {
 
   const refresh = useCallback(
     async ({ silent = false } = {}) => {
+      if (!silent) setLoading(true); // manual refresh shows feedback; the 15s background tick stays silent
       try {
         const [sc, runs] = await Promise.all([api.get('/schedules'), api.get('/schedules/runs?limit=20')]);
         if (!aliveRef.current) return;
@@ -859,8 +860,8 @@ export default function Autopilot() {
             </p>
           </div>
           <div className="page-head-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => refresh()} title="Refresh automations">
-              <RefreshCw size={15} /> Refresh
+            <button type="button" className="btn btn-ghost" onClick={() => refresh()} title="Refresh automations" disabled={loading} aria-busy={loading}>
+              <RefreshCw size={15} className={loading ? 'spin' : undefined} /> {loading ? 'Refreshing…' : 'Refresh'}
             </button>
             <button type="button" className="btn btn-primary" onClick={() => setModal({ key: Date.now(), editing: null, template: null })}>
               <Plus size={16} /> New automation
@@ -919,8 +920,8 @@ export default function Autopilot() {
               <strong>We couldn’t load your automations</strong>
               <p>{error}</p>
             </div>
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => refresh()}>
-              <RefreshCw size={14} /> Try again
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => refresh()} disabled={loading} aria-busy={loading}>
+              <RefreshCw size={14} className={loading ? 'spin' : undefined} /> Try again
             </button>
           </div>
         ) : null}

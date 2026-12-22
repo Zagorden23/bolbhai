@@ -264,6 +264,7 @@ export default function Workspace() {
   const [overview, setOverview] = useState(null);
   const [schedules, setSchedules] = useState([]);
   const [overviewTick, setOverviewTick] = useState(0);
+  const [overviewLoading, setOverviewLoading] = useState(false);
   const [clock, setClock] = useState(Date.now());
   const [showJump, setShowJump] = useState(false);
 
@@ -415,6 +416,7 @@ export default function Workspace() {
     if (!panelOpen) return undefined;
     let alive = true;
     (async () => {
+      setOverviewLoading(true);
       try {
         const [ov, sc] = await Promise.all([api.get('/meta/overview'), api.get('/schedules')]);
         if (!alive) return;
@@ -422,6 +424,8 @@ export default function Workspace() {
         setSchedules(sc.schedules || []);
       } catch {
         /* mission control telemetry is best-effort */
+      } finally {
+        if (alive) setOverviewLoading(false);
       }
     })();
     return () => {
@@ -1667,8 +1671,8 @@ export default function Workspace() {
               <Link to="/autopilot" className="panel-foot-link">
                 <Clock size={12} /> Autopilot
               </Link>
-              <button type="button" className="panel-foot-link" onClick={() => setOverviewTick((t) => t + 1)}>
-                <RefreshCw size={12} /> Refresh
+              <button type="button" className="panel-foot-link" onClick={() => setOverviewTick((t) => t + 1)} disabled={overviewLoading} aria-busy={overviewLoading} title="Reload mission control">
+                <RefreshCw size={12} className={overviewLoading ? 'spin' : undefined} /> {overviewLoading ? 'Refreshing…' : 'Refresh'}
               </button>
             </div>
           </aside>
