@@ -464,16 +464,22 @@ export function totalCallMs(candidate, effort) {
   return TOTAL_CALL_MS[effort] || 900_000;
 }
 
-export async function* streamChat({ model, effort, messages, tools = [], signal }) {
+// Google's per-minute limit frees a few places at a time and busy spells come and go, so its hints when to come back
+// are no use with many people waiting. A question nobody could answer is simply asked again for this long.
+const KEEP_TRYING_MS = 90_000;
+
+export async function* streamChat({ model, effort, messages, tools = [], signal, giveUpAt = 0 }) {
+  const startedAt = Date.now();
   const all = modelChain(model, effort);
   if (!all.length) {
     throw new ProviderError('No AI provider is configured. Add GEMINI_API_KEY to the server environment.', {
       code: 'no_provider',
     });
   }
-  // Resting models are skipped, unless every model is resting.
+  // Resting models are skipped. When every model is resting, the ones at their daily limit are still left alone.
   const awake = all.filter((m) => !isCooling(m.id));
-  const chain = awake.length ? awake : all;
+  const soon = all.filter((m) => (coolUntil.get(m.id) || 0) - startedAt <= BUSY_REST_MS);
+  const chain = [awake, soon, all].find((list) => list.length);
   if (model && chain[0].id !== model && findModel(model)) {
     yield { type: 'status', message: `${findModel(model).name} is not available right now. ${chain[0].name} is answering instead.` };
   }
@@ -603,6 +609,19 @@ export async function* streamChat({ model, effort, messages, tools = [], signal 
         clearTimeout(totalTimer);
       }
     }
+  }
+
+  // Nobody could answer. If a model is only resting for a short while, ask again in a few seconds. The random part
+  // keeps many waiting people from all asking at the same moment.
+  const now = Date.now();
+  const stopAt = giveUpAt || now + KEEP_TRYING_MS;
+  const wait = 4_000 + Math.random() * 6_000;
+  const restingShortly = all.some((m) => coolUntil.get(m.id) > startedAt && coolUntil.get(m.id) - now <= BUSY_REST_MS);
+  if (restingShortly && now + wait <= stopAt) {
+    yield { type: 'status', message: `The free AI models are busy. Trying again in ${Math.ceil(wait / 1000)} seconds…` };
+    await sleepAbort(wait, signal);
+    yield* streamChat({ model, effort, messages, tools, signal, giveUpAt: stopAt });
+    return;
   }
 
   throw lastError || new ProviderError('The AI model is unavailable right now. Please try again.', { code: 'unavailable' });

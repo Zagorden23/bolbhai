@@ -152,3 +152,60 @@ test('a busy model is not asked twice while another one is free', async () => {
   assert.equal(new Set(asked.slice(0, 2)).size, 2, 'moved on at once');
   assert.equal(asked[2], asked[1], 'the busy one is resting');
 });
+
+// The last tests run in 2099, so nothing that rested above matters here. It is noon in California: a daily limit is far from over.
+const NOON_2099 = Date.parse('2099-01-01T20:00:00Z');
+const refuse = (quotaId, delay) => new Response(`{"quotaId":"${quotaId}","retryDelay": "${delay}s"}`, { status: 429 });
+const settle = async () => {
+  for (let i = 0; i < 40; i += 1) await new Promise(setImmediate);
+};
+
+test('when no model can answer right now, it says so and asks again every few seconds, whatever wait Google hints at', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON_2099 });
+  t.mock.method(Math, 'random', () => 0);
+  let asked = [];
+  let refusals = 2;
+  globalThis.fetch = async (url, init) => {
+    const { model } = JSON.parse(init.body);
+    asked.push(model);
+    if (model !== 'gemini-3.5-flash-lite') return refuse('PerDay', 43200);
+    refusals -= 1;
+    if (refusals < 0) return sse('here you are');
+    return refusals % 2 ? new Response('busy', { status: 503 }) : refuse('PerMinute', 50);
+  };
+  const run = collect({ model: '', effort: 'low' });
+  run.catch(() => {});
+  await settle();
+  asked = [];
+  t.mock.timers.tick(4_000);
+  await settle();
+  t.mock.timers.tick(4_000);
+  const events = await run;
+  assert.equal(events.filter((e) => e.type === 'status' && /Trying again in 4 seconds/.test(e.message)).length, 2, 'the user is told about each wait');
+  assert.equal(events.find((e) => e.type === 'text').text, 'here you are');
+  assert.deepEqual(asked, ['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite'], 'models at their daily limit are left alone');
+
+  // Never free: it gives up after a minute and a half of waiting. Stop ends a wait at once.
+  refusals = Number.POSITIVE_INFINITY;
+  let waitedMs = 0;
+  let over = false;
+  const never = assert.rejects(collect({ model: '', effort: 'low' }), { code: 'rate_limited' }).finally(() => { over = true; });
+  await settle();
+  while (!over && waitedMs < 300_000) {
+    t.mock.timers.tick(4_000);
+    waitedMs += 4_000;
+    await settle();
+  }
+  await never;
+  assert.ok(waitedMs > 80_000 && waitedMs <= 90_000, `gave up after ${waitedMs} ms`);
+  const stop = new AbortController();
+  const stopped = assert.rejects(collect({ model: '', effort: 'low', signal: stop.signal }), { name: 'AbortError' });
+  await settle();
+  stop.abort();
+  await stopped;
+});
+test('when every model is at its daily limit, it says so at once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON_2099 + 3600_000 });
+  globalThis.fetch = async () => refuse('PerDay', 43200);
+  await assert.rejects(collect({ model: '', effort: 'low' }), { code: 'rate_limited' });
+});
