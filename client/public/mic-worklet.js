@@ -1,5 +1,5 @@
-// Turns the microphone sound into what the voice model needs: 16 kHz, 16-bit, mono, a tenth of a second at a time.
-const PIECE = 1600;
+// Turns the microphone sound into what the voice model needs: 16 kHz, 16-bit, mono, 40 milliseconds at a time.
+const PIECE = 640;
 
 class Mic extends AudioWorkletProcessor {
   constructor() {

@@ -3,6 +3,7 @@ import { localTimezone, stopSpeaking, voiceCall } from './utils.js';
 
 const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
 const QUIET_MS = 3 * 60 * 1000;
+const NO_ANSWER_MS = 2000;
 
 const MIC_PROBLEMS = {
   NotAllowedError: 'The microphone is blocked. Allow it with the icon next to the web address, then try again.',
@@ -35,6 +36,7 @@ export function startTalk(on) {
   let ended = false;
   let lastVoice = Date.now();
   let turn = { user: '', reply: '', mood: '' };
+  let nudge = null;
   let conversationId = null;
   let saving = Promise.resolve();
 
@@ -65,6 +67,7 @@ export function startTalk(on) {
     ended = true;
     voiceCall.on = false;
     clearInterval(quiet);
+    clearTimeout(nudge);
     finishTurn();
     hush();
     ws?.close();
@@ -81,6 +84,7 @@ export function startTalk(on) {
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
     const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
     if (!pcm.length) return;
+    clearTimeout(nudge);
     const buffer = audio.createBuffer(1, pcm.length, 24000);
     buffer.copyToChannel(Float32Array.from(pcm, (v) => v / 32768), 0);
     const source = audio.createBufferSource();
@@ -134,6 +138,8 @@ export function startTalk(on) {
     for (const part of content.modelTurn?.parts || []) if (part.inlineData?.data) play(part.inlineData.data);
     if (content.inputTranscription?.text) {
       lastVoice = Date.now();
+      clearTimeout(nudge);
+      if (/[.?!।]$/.test(turn.user) && !/^\s/.test(content.inputTranscription.text)) turn.user += ' '; // a new sentence after a pause
       turn.user += content.inputTranscription.text;
       on.heard(turn.user.trim());
       window.dispatchEvent(new Event('bb:activity'));
@@ -142,6 +148,13 @@ export function startTalk(on) {
       lastVoice = Date.now();
       turn.reply += content.outputTranscription.text;
       on.said(turn.reply.trim());
+    }
+    if (content.turnComplete && turn.user.trim() && !turn.reply && !playing.size) {
+      // Now and then the model only notes the mood and ends its turn. Nobody should be left without an answer.
+      clearTimeout(nudge);
+      nudge = setTimeout(() => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ realtimeInput: { text: 'Answer what I just said, out loud.' } }));
+      }, NO_ANSWER_MS);
     }
     if (content.turnComplete || content.interrupted) finishTurn();
   };
@@ -175,7 +188,7 @@ export function startTalk(on) {
       const piece = JSON.stringify({ realtimeInput: { audio: { data: toBase64(data), mimeType: 'audio/pcm;rate=16000' } } });
       if (!ready) {
         beforeOpen.push(piece);
-        if (beforeOpen.length > 300) beforeOpen.shift();
+        if (beforeOpen.length > 750) beforeOpen.shift(); // the last 30 seconds
       } else if (ws.readyState === WebSocket.OPEN) ws.send(piece);
     };
     audio.createMediaStreamSource(stream).connect(mic);

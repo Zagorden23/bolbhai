@@ -199,7 +199,8 @@ export default function Insights() {
   }));
 
   return (
-    <div className="page page-ambient">
+    <div className="page">
+      <div className="page-ambient" aria-hidden="true" />
       <div className="page-inner">
         <header className="page-head">
           <Orrery shape="day" className="orrery-page" />

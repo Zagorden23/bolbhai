@@ -18,7 +18,7 @@ const LIVE_MODELS = [
 const TOOLS = [
   {
     name: 'note_mood',
-    description: 'Call this when the voice or the words clearly show how the user feels, or when that changes. Never for a neutral greeting. Answer right after it.',
+    description: 'Call this when the voice or the words clearly show how the user feels, or when that changes. Never for a neutral greeting. It is a silent note, not an answer: always speak to the user in the same turn.',
     parameters: { type: 'OBJECT', properties: { mood: { type: 'STRING', enum: MOODS } }, required: ['mood'] },
   },
   {
@@ -127,7 +127,7 @@ export async function createVoicePass({ user, timezone, attempt = 0 }) {
         outputAudioTranscription: {},
         contextWindowCompression: { slidingWindow: {} },
         // Shorter pauses cut people off in the middle of a sentence.
-        realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 600 } },
+        realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 500 } },
       },
     }),
   }).catch(() => null);
