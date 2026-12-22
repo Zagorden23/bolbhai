@@ -59,8 +59,10 @@ insightsRouter.get(
     const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, ...blank() }));
     const chosen = day.toISODate();
     const add = (dayKey, hour, field, amount) => {
-      byDay.get(dayKey)[field] += amount;
-      if (dayKey === chosen) hours[hour][field] += amount;
+      const dayRow = byDay.get(dayKey);
+      if (!dayRow || !Number.isFinite(amount)) return; // a slot on the week boundary must not fail the whole page
+      dayRow[field] += amount;
+      if (dayKey === chosen && hours[hour]) hours[hour][field] += amount;
     };
 
     let visits = 0;
@@ -69,7 +71,7 @@ insightsRouter.get(
     const tools = new Map();
     for (const { slot, minutes } of slots) {
       const at = DateTime.fromJSDate(slot).setZone(timezone);
-      add(at.toISODate(), at.hour, 'minutes', Math.min(15, minutes));
+      add(at.toISODate(), at.hour, 'minutes', Math.min(15, Number(minutes) || 0));
       if (at.toISODate() !== chosen) continue;
       if (slot - lastSlot > 30 * 60 * 1000) visits += 1; // a longer gap means the user was signed out in between
       lastSlot = slot.getTime();

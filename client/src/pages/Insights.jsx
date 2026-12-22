@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Component, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Bot, ChevronLeft, ChevronRight, Clock, Lightbulb, MessageSquare, RefreshCw, Table2, Timer, X } from 'lucide-react';
 import { BrandName } from '../components/Logo.jsx';
@@ -29,6 +29,39 @@ const shiftDay = (day, by) => {
 };
 const spell = (minutes) => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`);
 const amount = (value, unit) => `${value} ${unit[value === 1 ? 0 : 1]}`;
+/** Chart/KPI numbers may arrive missing or null (older caches, partial days): treat them as 0, never NaN/undefined. */
+const num = (value) => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** One bad section must not blank the rest of the page: show a note there instead of unmounting Insights. */
+class SectionBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(err) {
+    console.warn('[insights] section failed to render', err?.message);
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <p className="insight-note">
+        This part could not be drawn from the latest data.{' '}
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => window.location.reload()}>
+          <RefreshCw size={13} /> Reload
+        </button>
+      </p>
+    );
+  }
+}
 
 /** A round number at or above the highest bar that splits into two whole halves. */
 function axisTop(highest) {
@@ -39,8 +72,8 @@ function axisTop(highest) {
 /** Bars from one series. Hover or arrow keys show a bar's value; only the highest one carries its number. */
 function BarChart({ bars, unit, label, onPick }) {
   const [active, setActive] = useState(null);
-  const top = axisTop(Math.max(...bars.map((b) => b.value)));
-  const peak = bars.reduce((best, b, i) => (b.value > bars[best].value ? i : best), 0);
+  const top = axisTop(Math.max(0, ...bars.map((b) => num(b.value))));
+  const peak = bars.reduce((best, b, i) => (num(b.value) > num(bars[best].value) ? i : best), 0);
   const shown = active === null ? null : bars[active];
 
   const onKeyDown = (e) => {
@@ -69,8 +102,8 @@ function BarChart({ bars, unit, label, onPick }) {
             onMouseEnter={() => setActive(i)}
             onClick={onPick ? () => onPick(b) : undefined}
           >
-            <div className="bar-fill" style={{ height: `${(b.value / top) * 100}%` }}>
-              {i === peak && b.value > 0 && active === null ? <span className="bar-peak">{b.value}</span> : null}
+            <div className="bar-fill" style={{ height: `${(num(b.value) / top) * 100}%` }}>
+              {i === peak && num(b.value) > 0 && active === null ? <span className="bar-peak">{num(b.value)}</span> : null}
             </div>
             <span className="bar-tick" aria-hidden="true">
               {b.tick}
@@ -79,7 +112,7 @@ function BarChart({ bars, unit, label, onPick }) {
         ))}
         {shown ? (
           <div className="bar-tip" style={{ left: `${((active + 0.5) / bars.length) * 100}%` }}>
-            <strong>{amount(shown.value, unit)}</strong>
+            <strong>{amount(num(shown.value), unit)}</strong>
             <span>{shown.name}</span>
           </div>
         ) : null}
@@ -99,10 +132,12 @@ function Learned({ habits, onSetUp, onDismiss }) {
       </p>
     );
   }
+  const topics = Array.isArray(habits.topics) ? habits.topics : [];
+  const suggestions = Array.isArray(habits.suggestions) ? habits.suggestions : [];
   const facts = [
-    habits.busyFrom !== null && `You are usually busiest from ${hourLabel(habits.busyFrom)} to ${hourLabel((habits.busyFrom + 3) % 24)}.`,
+    habits.busyFrom != null && `You are usually busiest from ${hourLabel(habits.busyFrom)} to ${hourLabel((habits.busyFrom + 3) % 24)}.`,
     habits.mode && `You work mostly in ${habits.mode[0].toUpperCase()}${habits.mode.slice(1)} mode.`,
-    habits.topics.length > 0 && `You often ask about ${habits.topics.join(', ')}.`,
+    topics.length > 0 && `You often ask about ${topics.join(', ')}.`,
   ].filter(Boolean);
   return (
     <>
@@ -117,7 +152,7 @@ function Learned({ habits, onSetUp, onDismiss }) {
           Nothing yet. <BrandName /> starts to see your rhythm after a few days of chats.
         </p>
       )}
-      {habits.suggestions.map((s) => (
+      {suggestions.map((s) => (
         <article key={s.prompt} className="insight-idea">
           <span className="auto-stat-icon amber">
             <Lightbulb size={17} />
@@ -176,7 +211,9 @@ export default function Insights() {
   const dismiss = async (suggestion) => {
     try {
       await api.post('/insights/habits/dismiss', { prompt: suggestion.prompt });
-      setLearned((l) => ({ ...l, habits: { ...l.habits, suggestions: l.habits.suggestions.filter((s) => s !== suggestion) } }));
+      setLearned((l) =>
+        l?.habits ? { ...l, habits: { ...l.habits, suggestions: (l.habits.suggestions || []).filter((s) => s !== suggestion) } } : l,
+      );
     } catch (err) {
       notify(err?.message || 'Could not remove the suggestion.', 'error');
     }
@@ -184,15 +221,15 @@ export default function Insights() {
 
   const totals = data?.totals;
   const isToday = data?.day === data?.today;
-  const hours = (data?.hours || []).map((h) => ({
+  const hours = (Array.isArray(data?.hours) ? data.hours : []).map((h) => ({
     key: h.hour,
-    value: h[measureId],
-    name: `${hourLabel(h.hour)} to ${hourLabel(h.hour + 1)}`,
-    tick: h.hour % 3 === 0 ? hourLabel(h.hour) : '',
+    value: num(h[measureId]),
+    name: `${hourLabel(num(h.hour))} to ${hourLabel(num(h.hour) + 1)}`,
+    tick: num(h.hour) % 3 === 0 ? hourLabel(num(h.hour)) : '',
   }));
-  const week = (data?.week || []).map((d) => ({
+  const week = (Array.isArray(data?.week) ? data.week : []).map((d) => ({
     key: d.day,
-    value: d[measureId],
+    value: num(d[measureId]),
     name: dayLabel(d.day, { weekday: 'long', day: 'numeric', month: 'long' }),
     tick: dayLabel(d.day, { weekday: 'short' }),
     dim: d.day !== data.day,
@@ -235,10 +272,10 @@ export default function Insights() {
 
         <div className="auto-stats">
           {[
-            { icon: Clock, tint: 'amber', value: totals && spell(totals.minutes), text: totals ? `Active in ${amount(totals.visits, ['visit', 'visits'])}` : 'Active' },
-            { icon: MessageSquare, tint: 'blue', value: totals?.messages, text: 'Messages from you' },
-            { icon: Bot, tint: 'mint', value: totals?.actions, text: data?.tools.length ? `AI actions, mostly ${data.tools[0].title}` : 'AI actions' },
-            { icon: Timer, tint: 'violet', value: totals && spell(Math.round(totals.workMs / 60000)), text: 'The AI worked for you' },
+            { icon: Clock, tint: 'amber', value: totals && spell(num(totals.minutes)), text: totals ? `Active in ${amount(num(totals.visits), ['visit', 'visits'])}` : 'Active' },
+            { icon: MessageSquare, tint: 'blue', value: totals ? num(totals.messages) : undefined, text: 'Messages from you' },
+            { icon: Bot, tint: 'mint', value: totals ? num(totals.actions) : undefined, text: data?.tools?.length ? `AI actions, mostly ${data.tools[0].title}` : 'AI actions' },
+            { icon: Timer, tint: 'violet', value: totals && spell(Math.round(num(totals.workMs) / 60000)), text: 'The AI worked for you' },
           ].map(({ icon: Icon, tint, value, text }) => (
             <div key={tint} className="auto-stat">
               <span className={`auto-stat-icon ${tint}`}>
@@ -264,7 +301,7 @@ export default function Insights() {
                   <ChevronRight size={16} />
                 </button>
               </h2>
-              <p>{measure.label} in every hour of the day{data ? `, ${data.timezone.replace('_', ' ')} time` : ''}.</p>
+              <p>{measure.label} in every hour of the day{data ? `, ${String(data.timezone || localTimezone()).replace(/_/g, ' ')} time` : ''}.</p>
             </div>
             <div className="auto-toolbar">
               <div className="segmented" role="group" aria-label="What the charts show">
@@ -301,7 +338,7 @@ export default function Insights() {
                       <tr key={h.hour}>
                         <th scope="row">{hourLabel(h.hour)}</th>
                         {MEASURES.map((m) => (
-                          <td key={m.id}>{h[m.id]}</td>
+                          <td key={m.id}>{num(h[m.id])}</td>
                         ))}
                       </tr>
                     ))}
@@ -309,10 +346,10 @@ export default function Insights() {
                 </table>
               </div>
             ) : (
-              <>
+              <SectionBoundary>
                 <BarChart bars={hours} unit={measure.unit} label={`${measure.label} by hour`} />
                 {hours.every((h) => !h.value) ? <p className="insight-note">Nothing recorded for this day. Use fills the chart from the first minute.</p> : null}
-              </>
+              </SectionBoundary>
             )}
           </div>
         </section>
@@ -325,7 +362,15 @@ export default function Insights() {
                 <p>Choose a day to open it above.</p>
               </div>
             </div>
-            <div className="insight-card is-week">{data ? <BarChart bars={week} unit={measure.unit} label={`${measure.label} by day`} onPick={(b) => setDay(b.key)} /> : <div className="bar-loading" aria-hidden="true" />}</div>
+            <div className="insight-card is-week">
+              {data ? (
+                <SectionBoundary>
+                  <BarChart bars={week} unit={measure.unit} label={`${measure.label} by day`} onPick={(b) => setDay(b.key)} />
+                </SectionBoundary>
+              ) : (
+                <div className="bar-loading" aria-hidden="true" />
+              )}
+            </div>
           </section>
 
           <section className="auto-section" aria-label="Learned from your routine">
@@ -338,7 +383,13 @@ export default function Insights() {
               </div>
             </div>
             <div className="insight-card">
-              {learned ? <Learned habits={learned.habits} onSetUp={(template) => navigate('/autopilot', { state: { template } })} onDismiss={dismiss} /> : <div className="bar-loading" aria-hidden="true" />}
+              {learned ? (
+                <SectionBoundary>
+                  <Learned habits={learned.habits} onSetUp={(template) => navigate('/autopilot', { state: { template } })} onDismiss={dismiss} />
+                </SectionBoundary>
+              ) : (
+                <div className="bar-loading" aria-hidden="true" />
+              )}
             </div>
           </section>
         </div>
