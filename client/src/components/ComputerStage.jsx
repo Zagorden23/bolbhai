@@ -6,6 +6,7 @@ import Orrery from './Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { openCloudScreen } from '../lib/cloudScreen.js';
+import { useComputer } from '../lib/useComputer.js';
 import { cn, timeAgo } from '../lib/utils.js';
 
 const touchDevice = () => window.matchMedia('(pointer: coarse)').matches;
@@ -270,10 +271,12 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
 }
 
 /**
- * Karjak's "My Computer" stage: the user picks a cloud computer or their own computers, and sees the chosen one.
- * `frame` is the last screenshot of an own computer; children are the overlays, drawn over the screen itself.
+ * The "My Computer" stage: the user picks a cloud computer or their own computers, and sees the chosen one. While
+ * BolBhai works, it shows the computer BolBhai is using. `frame` is its last step ({ cloud, image }, with a picture for
+ * an own computer), and `onPick` forgets that step once the user picks a computer. Children are the overlays, drawn over
+ * the screen itself. In a chat it is only the screen.
  */
-export default function ComputerStage({ computer, reload, frame, onInput, children }) {
+export default function ComputerStage({ computer, reload, frame, onPick, onInput, inChat = false, children }) {
   const { notify } = useApp();
   const [control, setControl] = useState(false);
   const [busy, setBusy] = useState('');
@@ -281,7 +284,7 @@ export default function ComputerStage({ computer, reload, frame, onInput, childr
   const [managing, setManaging] = useState(false);
   const screenRef = useRef(null);
   const cloud = computer.cloud || {};
-  const onCloud = computer.mode === 'cloud';
+  const onCloud = frame ? frame.cloud : computer.mode === 'cloud';
   const running = onCloud && cloud.state === 'running';
 
   useEffect(() => {
@@ -299,10 +302,11 @@ export default function ComputerStage({ computer, reload, frame, onInput, childr
       setBusy('');
     }
   };
-  const setMode = (computerMode) => {
-    if (computerMode !== computer.mode) act('mode', () => api.patch('/account/prefs', { computerMode }));
+  const setMode = async (computerMode) => {
+    if (computerMode !== computer.mode) await act('mode', () => api.patch('/account/prefs', { computerMode }));
+    onPick();
   };
-  const showFrame = frame && computer.online && !managing;
+  const showFrame = frame?.image && computer.online && !managing;
 
   if (!computer.mode) {
     return (
@@ -315,7 +319,12 @@ export default function ComputerStage({ computer, reload, frame, onInput, childr
   return (
     <div className="sd-computer">
       <div className="sd-computer-bar">
-        {cloud.available ? (
+        {inChat ? (
+          <span className="sd-computer-name">
+            {onCloud ? <Cloud size={13} /> : <Laptop size={13} />} {onCloud ? 'Cloud computer' : 'Your computer'}
+            <span className="sd-desktop-dot is-on" aria-hidden="true" />
+          </span>
+        ) : cloud.available ? (
           <div className="sd-seg" role="group" aria-label="Which computer BolBhai uses">
             <button type="button" className={cn(onCloud && 'is-active')} aria-pressed={onCloud} onClick={() => setMode('cloud')} disabled={busy === 'mode'}>
               <Cloud size={13} /> Cloud computer
@@ -353,7 +362,7 @@ export default function ComputerStage({ computer, reload, frame, onInput, childr
             </button>
           </div>
         ) : null}
-        {!onCloud && frame && computer.online ? (
+        {!onCloud && !inChat && frame?.image && computer.online ? (
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setManaging((v) => !v)}>
             <Laptop size={14} /> {managing ? 'Show the screen' : 'My computers'}
           </button>
@@ -391,5 +400,26 @@ export default function ComputerStage({ computer, reload, frame, onInput, childr
         confirmLabel="Erase"
       />
     </div>
+  );
+}
+
+/** The same screen inside a chat, from the moment BolBhai uses a computer there. `latest`: in the newest answer. */
+export function ChatComputer({ frame, latest, children }) {
+  const { computer, reload, touched } = useComputer();
+  const state = computer.cloud?.state;
+  const own = frame ? !frame.cloud : computer.mode === 'physical';
+  const show = own ? Boolean(frame?.image && computer.online) : state === 'running' || state === 'starting' || (latest && state === 'paused');
+
+  useEffect(() => {
+    if (frame) reload(); // the first step means that the computer is up now
+  }, [Boolean(frame), frame?.cloud]);
+
+  if (!show) return null;
+  return (
+    <section className="ws-computer" aria-label="The computer BolBhai is using">
+      <ComputerStage computer={computer} reload={reload} frame={frame} onInput={touched} inChat>
+        {children}
+      </ComputerStage>
+    </section>
   );
 }

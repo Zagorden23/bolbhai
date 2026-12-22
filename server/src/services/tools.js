@@ -12,6 +12,7 @@ import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
 import { cloudCommand } from './cloudComputer.js';
 import { activeDevice, computerMode } from './computers.js';
+import { implFiles } from './pcFiles.js';
 import { sendDesktopCommand } from './desktopBridge.js';
 import { computeNextRun, normalizeTimezone, parseTime, describeSchedule } from '../utils/scheduleUtils.js';
 import { truncate, clampInt, cleanString, escapeRegex } from '../utils/validate.js';
@@ -250,7 +251,7 @@ export const TOOL_SPECS = {
   },
   desktop: {
     description:
-      'Operate the computer the user selected in BolBhai, which is either their own real computer or their private cloud computer (the system prompt says which): screenshot, click, double_click, right_click, move, scroll, type text, press a key combo, open an app or URL, or wait. Every action returns a fresh screenshot so you can verify the result. Coordinates are normalized 0-1000 relative to the latest screenshot (x from the left edge, y from the top). Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting or anything irreversible.',
+      'Operate the screen of the user\'s own real computer or of their private cloud computer (the system prompt says which are there): screenshot, click, double_click, right_click, move, scroll, type text, press a key combo, open an app or URL, or wait. Every action returns a fresh screenshot so you can verify the result. Coordinates are normalized 0-1000 relative to the latest screenshot (x from the left edge, y from the top). Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting or anything irreversible.',
     parameters: {
       type: 'object',
       properties: {
@@ -258,6 +259,7 @@ export const TOOL_SPECS = {
           type: 'string',
           enum: ['screenshot', 'click', 'double_click', 'right_click', 'move', 'scroll', 'type', 'key', 'open', 'wait'],
         },
+        computer: { type: 'string', enum: ['own', 'cloud'], description: 'own = the user\'s real computer, cloud = their cloud computer. Left out: the one the user selected.' },
         x: { type: 'number', description: 'Normalized X (0-1000) for click/move/scroll.' },
         y: { type: 'number', description: 'Normalized Y (0-1000) for click/move/scroll.' },
         text: { type: 'string', description: 'Text to type (action=type).' },
@@ -268,6 +270,20 @@ export const TOOL_SPECS = {
         ms: { type: 'integer', description: 'For action=wait: milliseconds (200-10000).' },
         target_label: { type: 'string', description: 'Short description of what you are acting on, shown to the user.' },
         risk_level: { type: 'string', enum: ['safe', 'sensitive'] },
+      },
+      required: ['action'],
+    },
+  },
+  files: {
+    description:
+      'Work with files and folders on the user\'s OWN connected computer (never the cloud one): find by name, list a folder, open, move or rename, or delete to the Recycle Bin. Exact and fast, so use it instead of clicking through a file manager. The app itself asks the user, with the exact path, before anything is opened, moved or deleted, so do not ask first yourself. Never guess a path: find it first. When several things fit, ask which one is meant before changing any.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['find', 'list', 'open', 'move', 'delete'] },
+        query: { type: 'string', description: 'For action=find: one or two words from the name, e.g. "fifa 27". Not the words "file" or "folder".' },
+        path: { type: 'string', description: 'Full path, e.g. "D:\\Games\\old.zip". For find: the drive or folder to search, e.g. "D:\\" (left out: all drives).' },
+        to: { type: 'string', description: 'For action=move: the new full path, including the name.' },
       },
       required: ['action'],
     },
@@ -1134,6 +1150,9 @@ function clampNorm(v, fallback = 500) {
 async function implAnnotateScreen(args, ctx) {
   const rawList = Array.isArray(args.annotations) ? args.annotations.slice(0, 8) : [];
   if (!rawList.length) throw new Error('Provide at least one annotation.');
+  if (ctx.noStage && !ctx.screenShown) {
+    throw new Error('There is no screen in this chat to mark yet, so the user would see nothing. Take a `desktop` screenshot first: its screen then appears in the chat, with your marks on it.');
+  }
   const clearPrevious = args.clear_previous !== false;
   const annotations = rawList.map((a, idx) => {
     const kind = OVERLAY_KINDS.has(a?.kind) ? a.kind : 'box';
@@ -1192,6 +1211,16 @@ async function implKarjakCursorAction(args, ctx) {
 const DESKTOP_POINT_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'scroll'];
 const DESKTOP_ACTIONS = ['screenshot', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'wait'];
 
+/** Which computer an action is for: the one the AI was asked about, or the one the user selected. */
+function pickComputer(user, wanted) {
+  const selected = computerMode(user);
+  if (wanted === 'own') return 'physical';
+  if (wanted === 'cloud' && selected !== 'cloud') {
+    throw new Error('The user chose to use only their own computers. They can switch the cloud computer on in Karjak Live → My Computer.');
+  }
+  return selected;
+}
+
 async function implDesktop(args, ctx) {
   if (ctx.unattended) throw new Error('Desktop control is off in unattended Autopilot runs: nobody is there to watch or stop it.');
   const action = DESKTOP_ACTIONS.includes(args.action) ? args.action : null;
@@ -1229,7 +1258,7 @@ async function implDesktop(args, ctx) {
   }
   if (action === 'wait') cmd.ms = clampInt(args.ms, 200, 10000, 1000);
 
-  const cloud = computerMode(ctx.user) === 'cloud';
+  const cloud = pickComputer(ctx.user, args.computer) === 'cloud';
   const result = cloud
     ? await cloudCommand(ctx.user, cmd, { signal: ctx.signal, onStatus: (message) => ctx.emit?.({ type: 'status', message }) })
     : await sendDesktopCommand(activeDevice(ctx.user), cmd, { signal: ctx.signal });
@@ -1238,6 +1267,7 @@ async function implDesktop(args, ctx) {
   const width = clampInt(result.width, 1, 10000, 0);
   const height = clampInt(result.height, 1, 10000, 0);
   // The browser already has the cloud computer's live picture, so only the action is sent for that one.
+  if (image) ctx.screenShown = true;
   if (image) ctx.emit?.({ type: 'desktop_frame', cloud, image: cloud ? '' : image, action, x: cmd.x, y: cmd.y, label, width, height });
   return {
     content: {
@@ -1365,6 +1395,7 @@ const IMPLEMENTATIONS = {
   clear_annotations: implClearAnnotations,
   karjak_cursor_action: implKarjakCursorAction,
   desktop: implDesktop,
+  files: implFiles,
   web_inspect_dom: implWebInspectDom,
   save_routine: implSaveRoutine,
   list_routines: implListRoutines,
@@ -1441,6 +1472,7 @@ export const TOOL_LABELS = {
   clear_annotations: 'Clear overlays',
   karjak_cursor_action: 'AI cursor action',
   desktop: 'Desktop control',
+  files: 'Files on your computer',
   web_inspect_dom: 'Inspect webpage DOM',
   save_routine: 'Save routine',
   list_routines: 'List routines',

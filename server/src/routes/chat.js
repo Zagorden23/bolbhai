@@ -9,7 +9,7 @@ import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
 import { findModel, isPcModel, modelChoice, resolveModel } from '../services/providers.js';
 import { cleanEffort } from '../services/effort.js';
 import { runAgent, extractFinalText, deriveTitle } from '../services/agent.js';
-import { runPcAgent, pcModelName, pcReady } from '../services/pcAgent.js';
+import { runPcAgent, pcModelName, pcReady, pcResting } from '../services/pcAgent.js';
 import { resolveApproval, cancelApprovalsForUser } from '../services/safetyGate.js';
 import { trackRun, stopRuns } from '../services/desktopBridge.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
@@ -88,8 +88,8 @@ chatRouter.post(
     let choice = modelChoice(req.body?.model ?? (convo ? convo.chosenModel() : req.user.prefs?.defaultModel)) || '';
     // Guide and Act need BolBhai's own screen tools, which the programs on the user's computer do not have.
     if (isPcModel(choice) && (mode === 'guide' || mode === 'act')) choice = '';
-    // That computer is off: BolBhai's own AI answers this one, and the choice stays for when it is back.
-    const pcOff = isPcModel(choice) && !pcReady(req.user);
+    // That computer is off, or the model there is at its limit: BolBhai's own AI answers this one, and the choice stays.
+    const pcOff = isPcModel(choice) && (!pcReady(req.user) || pcResting(req.user, choice));
     const onPc = isPcModel(choice) && !pcOff;
     const selected = onPc ? { id: choice, name: pcModelName(req.user, choice) } : resolveModel(pcOff ? '' : choice, effort);
     if (!selected) {
@@ -186,12 +186,16 @@ chatRouter.post(
       model: selected.id,
       modelName: selected.name,
       title: convo.title,
-      note: pcOff ? `Your computer is not connected, so ${selected.name} is answering instead.` : '',
+      note: !pcOff
+        ? ''
+        : pcReady(req.user)
+          ? `${pcModelName(req.user, choice)} is at its limit on your computer, so ${selected.name} is answering instead.`
+          : `Your computer is not connected, so ${selected.name} is answering instead.`,
     });
 
     let result;
     try {
-      result = await (onPc ? runPcAgent : runAgent)({
+      const run = {
         user: req.user,
         conversationId: convo._id,
         runId,
@@ -205,9 +209,28 @@ chatRouter.post(
         inlineFrame,
         screenContext,
         timezone,
+        onPhone: /iPhone|iPad|Android|Mobile/i.test(req.get('user-agent') || ''),
         signal: ac.signal,
         emit: (event) => writeEvent(res, event),
-      });
+      };
+      result = await (onPc ? runPcAgent : runAgent)(run);
+      const standIn = onPc && result.status === 'error' && !ac.signal.aborted && resolveModel('', effort);
+      if (standIn) {
+        // The program on the PC gave up (often its own quota). The user still gets an answer, and is told who gives it.
+        const first = result;
+        const text = `_${selected.name} stopped: ${first.error} BolBhai's own AI is carrying on._\n\n`;
+        run.emit({ type: 'delta', text });
+        const tried = first.blocks.filter((b) => b.type === 'tool').map((b) => `- ${b.label} (${b.status})`);
+        result = await runAgent({
+          ...run,
+          model: '',
+          userText: tried.length
+            ? `${message}\n\n[Another AI program began this and had to stop. Steps it tried:\n${tried.join('\n')}\nCheck what is already done before you repeat anything.]`
+            : message,
+        });
+        result.blocks = [...first.blocks, { type: 'text', text }, ...result.blocks];
+        result.durationMs += first.durationMs;
+      }
     } catch (err) {
       log.error('Unexpected agent error', err?.message);
       result = {

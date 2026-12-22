@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import mongoose from 'mongoose';
 import { bridgeStatus, deliverDesktopEvents, deliverDesktopResult, pollForCommand } from './desktopBridge.js';
 import { resolveApproval } from './safetyGate.js';
-import { pcPrompt, runPcAgent } from './pcAgent.js';
+import { limitMs, pcPrompt, pcResting, runPcAgent } from './pcAgent.js';
 
 mongoose.set('bufferCommands', false); // the flight recorder is best-effort; there is no database here
 
@@ -106,6 +106,23 @@ test('no computer, an old bridge and a stopped run each end clearly', async () =
   stop();
   assert.equal(out.status, 'stopped');
   assert.equal(cancelled.length, 1);
+});
+
+test('a model that used up its quota rests until the time it names', async () => {
+  const quota = 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 117h47m52s.';
+  assert.equal(limitMs(quota), (117 * 3600 + 47 * 60 + 52) * 1000);
+  assert.equal(limitMs('429 Too Many Requests'), 10 * 60_000);
+  assert.equal(limitMs('The file was not found.'), 0);
+
+  const user = { _id: 'u3', prefs: { deviceId: 'pc3' } };
+  const stop = fakeBridge('pc3', (cmd) => {
+    deliverDesktopResult('pc3', cmd.action === 'agent' ? { id: cmd.id, ok: false, error: quota } : { id: cmd.id, ok: true, engines: [] });
+  });
+  const out = await runPcAgent({ user, model: MODEL, userText: 'hi' });
+  stop();
+  assert.equal(out.status, 'error');
+  assert.equal(pcResting(user, MODEL), true);
+  assert.equal(pcResting(user, 'opencode:opencode/b-free'), false);
 });
 
 test('pcPrompt carries the conversation, the new message and the files', () => {

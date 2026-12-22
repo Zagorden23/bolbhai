@@ -6,13 +6,14 @@
 // No npm install needed (Node 18+). Windows only for now.
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { readdir, rename, stat } from 'node:fs/promises';
 import os from 'node:os';
 import readline from 'node:readline';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 
@@ -331,6 +332,174 @@ export function createRunner(native, screen, onTakeover) {
     if (settle) await sleep(settle);
     return { ok: true, ...(await screenshot()) };
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Files on this computer                                              */
+/* ------------------------------------------------------------------ */
+
+// Looking is free. BolBhai asks you in the browser, with the exact path, before it opens, moves or deletes anything,
+// and "delete" only ever means the Recycle Bin.
+const FIND_MS = 25_000;
+const FIND_MORE_MS = 4_000; // after the first hit; folders near the top are searched first
+const FACTS_MS = 4_000;
+const RECYCLE_WAIT_MS = 30_000;
+const NOT_SEARCHED = /^(\$.*|system volume information|windows|node_modules|\.git)$/i;
+
+const lower = (p) => path.resolve(p).toLowerCase();
+const inside = (p, folder) => lower(p) === lower(folder) || lower(p).startsWith(`${lower(folder)}\\`);
+
+/** A path as Windows really knows it: no "..", short names or trailing dots. Throws when it is not a plain local path. */
+function localPath(value) {
+  const text = String(value || '').trim().replace(/\//g, '\\');
+  if (!/^[a-z]:\\/i.test(text) || /[*?"<>|\u0000-\u001f]/.test(text) || text.indexOf(':', 2) > 0) {
+    throw new Error('Give one full path on this computer, like D:\\Games\\old.zip.');
+  }
+  return path.resolve(text);
+}
+
+/**
+ * The exact path that may be deleted or moved, or an error that says why not. It only looks and never changes anything.
+ * Refused: drives, Windows and program folders, and your main personal folders (what is in the personal ones is fine).
+ */
+export function changeablePath(value) {
+  const full = localPath(value);
+  if (!lstatSync(full, { throwIfNoEntry: false })) throw new Error(`${full} is not there.`);
+  const exact = full === path.parse(full).root ? full : path.join(realpathSync.native(path.dirname(full)), path.basename(full));
+  const home = os.homedir();
+  const system = [process.env.SystemRoot || 'C:\\Windows', process.env.ProgramData].filter(Boolean);
+  const keep = [
+    ...system, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], home,
+    ...['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos', 'AppData', 'AppData\\Local', 'AppData\\Roaming', 'OneDrive'].map((f) => path.join(home, f)),
+  ].filter(Boolean);
+  for (const p of [exact, realpathSync.native(full)]) {
+    if (p === path.parse(p).root || system.some((f) => inside(p, f)) || keep.some((f) => inside(f, p))) {
+      throw new Error(`${p} is protected: BolBhai never moves or deletes drives, Windows and program folders, or your main personal folders.`);
+    }
+  }
+  return exact;
+}
+
+const kindOf = (entry) => (entry.isDirectory() ? 'folder' : 'file');
+
+async function describe(full) {
+  const s = await stat(full).catch(() => null);
+  return { path: full, kind: s ? kindOf(s) : 'file', size: s?.isFile() ? s.size : undefined, changed: s?.mtime.toISOString().slice(0, 10) };
+}
+
+/** Walks folders side by side until `visit(dir, entry)` has seen everything, it returns true, or the time is up. */
+async function walk(folders, ms, visit) {
+  const until = Date.now() + ms;
+  const queue = [...folders];
+  while (queue.length) {
+    if (Date.now() > until) return false;
+    const batch = queue.splice(0, 32);
+    const lists = await Promise.all(batch.map((dir) => readdir(dir, { withFileTypes: true }).catch(() => []))); // no permission: skipped
+    for (const [i, entries] of lists.entries()) {
+      for (const entry of entries) {
+        const next = visit(batch[i], entry);
+        if (next === 'stop') return false;
+        if (next !== 'skip' && entry.isDirectory()) queue.push(path.join(batch[i], entry.name));
+      }
+    }
+  }
+  return true;
+}
+
+async function findFiles(query, folder) {
+  const wanted = String(query || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (!wanted.length) throw new Error('Say what to look for: a word or two from the name.');
+  const drives = [...'CDEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => `${l}:\\`).filter((d) => existsSync(d));
+  const hits = [];
+  let enough = Infinity;
+  const complete = await walk(folder ? [localPath(folder)] : drives, FIND_MS, (dir, entry) => {
+    if (Date.now() > enough) return 'stop';
+    if (NOT_SEARCHED.test(entry.name)) return 'skip';
+    const name = entry.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    if (!wanted.every((w) => name.includes(w))) return '';
+    if (!hits.length) enough = Date.now() + FIND_MORE_MS;
+    hits.push(path.join(dir, entry.name));
+    return hits.length >= 40 ? 'stop' : 'skip'; // a folder that fits is one hit, not everything in it
+  });
+  return { items: await Promise.all(hits.map(describe)), complete };
+}
+
+// Windows itself moves it, in a process of its own: if something does not fit in the Recycle Bin, Windows asks on this
+// screen before it deletes for good (FOF_WANTNUKEWARNING), and that question must not hold up everything else.
+const RECYCLE_PS = `Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Bin {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Op {
+    public IntPtr hwnd; public uint func; public string from; public string to; public ushort flags;
+    [MarshalAs(UnmanagedType.Bool)] public bool aborted; public IntPtr names; public string title;
+  }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperationW(ref Op op);
+  public static void Recycle(string path) {
+    var op = new Op { func = 3, from = path + "\\0", flags = 0x0040 | 0x0010 | 0x0004 | 0x4000 };
+    SHFileOperationW(ref op);
+  }
+}
+'@
+[Bin]::Recycle($env:BOLBHAI_RECYCLE)`;
+
+function recycle(full) {
+  const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(RECYCLE_PS, 'utf16le').toString('base64')], {
+    env: { ...process.env, BOLBHAI_RECYCLE: full },
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, RECYCLE_WAIT_MS);
+    for (const event of ['exit', 'error']) ps.on(event, () => resolve(clearTimeout(timer)));
+  });
+}
+
+/** One file action. `tools` are the parts that really change something, so tests can replace them. */
+export async function fileAction(cmd, tools = {}) {
+  switch (cmd.op) {
+    case 'find':
+      return { ok: true, ...(await findFiles(cmd.query, cmd.path)) };
+    case 'list': {
+      const dir = localPath(cmd.path);
+      const entries = await readdir(dir, { withFileTypes: true });
+      const items = await Promise.all(entries.slice(0, 200).map((e) => describe(path.join(dir, e.name))));
+      return { ok: true, items, complete: entries.length <= 200 };
+    }
+    case 'facts': {
+      // What the user is shown before they approve: is it a folder, and how much is in it?
+      const full = cmd.change ? changeablePath(cmd.path) : localPath(cmd.path);
+      const s = await stat(full);
+      if (s.isFile()) return { ok: true, path: full, kind: 'file', size: s.size };
+      const found = [];
+      const complete = await walk([full], FACTS_MS, (dir, e) => {
+        if (e.isFile()) found.push(path.join(dir, e.name));
+        return '';
+      });
+      const sizes = await Promise.all(found.slice(0, 5000).map((f) => stat(f).then((x) => x.size, () => 0)));
+      return { ok: true, path: full, kind: 'folder', files: found.length, size: sizes.reduce((a, b) => a + b, 0), complete: complete && found.length <= 5000 };
+    }
+    case 'open': {
+      const full = localPath(cmd.path);
+      if (!existsSync(full)) throw new Error(`${full} is not there.`);
+      await tools.open(full);
+      return { ok: true, path: full };
+    }
+    case 'move': {
+      const from = changeablePath(cmd.path);
+      const to = localPath(cmd.to);
+      if (existsSync(to)) throw new Error(`There is already something at ${to}.`);
+      if (path.parse(from).root.toLowerCase() !== path.parse(to).root.toLowerCase()) throw new Error('Moving to another drive is not possible yet, only within the same drive.');
+      await rename(from, to);
+      return { ok: true, path: from, to };
+    }
+    case 'delete': {
+      const full = changeablePath(cmd.path);
+      await (tools.recycle || recycle)(full);
+      return { ok: true, path: full, done: !existsSync(full) };
+    }
+    default:
+      throw new Error(`Unsupported file action "${cmd.op}".`);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -728,11 +897,12 @@ async function main() {
 
   console.log(`BolBhai desktop bridge ${VERSION}`);
   console.log(`Server: ${SERVER}   Screen: ${screen.width}x${screen.height}`);
-  console.log('BolBhai can now see this screen and use the mouse and keyboard when you ask it to in Act mode.');
+  console.log('BolBhai can now see this screen and use the mouse and keyboard when you ask it to.');
+  console.log('It can also find files for you. It asks you in the browser before it opens, moves or deletes one.');
   console.log(`Chat can also use OpenCode and Google Antigravity if they are installed here. They work in ${AGENT_DIR}.`);
   console.log('Stop: press Esc twice, move your mouse while it acts, or press Ctrl+C here.\n');
 
-  const query = `screen=${screen.width}x${screen.height}&platform=${process.platform}&version=${VERSION}&agents=1&boot=${crypto.randomUUID()}`;
+  const query = `screen=${screen.width}x${screen.height}&platform=${process.platform}&version=${VERSION}&agents=1&files=1&boot=${crypto.randomUUID()}`;
   let backoff = 1000;
   let announced = false;
   while (!stopping) {
@@ -752,11 +922,10 @@ async function main() {
       const cmd = await res.json();
       // Labels are model-written: strip control characters so they cannot inject terminal escape codes.
       const label = String(cmd.label || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
-      if (AGENT_ACTIONS.has(cmd.action)) {
-        if (cmd.action === 'agent') console.log(`→ ${label}`);
+      if (AGENT_ACTIONS.has(cmd.action) || cmd.action === 'files') {
+        if (cmd.action === 'agent' || cmd.action === 'files') console.log(`→ ${label}`);
         // Runs beside the poll loop, so stop and approve commands still get through.
-        agents
-          .handle(cmd)
+        (cmd.action === 'files' ? fileAction(cmd, { open: (file) => native.call(`open ${b64(file)}`) }) : agents.handle(cmd))
           .catch((err) => ({ ok: false, error: err.message }))
           .then((out) => post('result', { id: cmd.id, ...out }))
           .catch((err) => console.log(`  ✗ could not report back (${err.message})`));

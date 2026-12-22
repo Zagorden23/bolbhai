@@ -4,6 +4,7 @@ import { Memory } from '../models/Memory.js';
 import { Message } from '../models/Message.js';
 import { HttpError } from '../utils/validate.js';
 import { describeHabits, habitsOf } from './habits.js';
+import { streamChat } from './providers.js';
 
 export const VOICES = ['female', 'male'];
 export const MOODS = ['happy', 'excited', 'calm', 'tired', 'stressed', 'sad', 'angry', 'worried'];
@@ -134,4 +135,29 @@ export async function createVoicePass({ user, timezone, attempt = 0 }) {
   const data = await res?.json().catch(() => null);
   if (!res?.ok || !data?.name) throw new HttpError(502, 'The voice service did not answer. Please try again.', 'voice_unavailable');
   return { token: data.name, model };
+}
+
+const WAV_BASE64 = /^UklGR[A-Za-z0-9+/]+={0,2}$/;
+
+/** Writes down what is said in a short WAV recording (base64). The recording itself is not stored. */
+export async function transcribe(audio) {
+  if (typeof audio !== 'string' || !WAV_BASE64.test(audio)) throw new HttpError(400, 'That is not a voice recording.');
+  const text = [
+    'Write down exactly what the person in this recording says, in the language and script they would write it in themselves, with normal punctuation.',
+    'Do not answer it, translate it or add anything. If nobody speaks, reply with exactly [nothing].',
+  ].join(' ');
+  let said = '';
+  try {
+    const steps = streamChat({
+      model: 'gemini-3.5-flash-lite', // quick, and the few strong answers a day stay free for questions
+      effort: 'low',
+      signal: AbortSignal.timeout(45_000),
+      messages: [{ role: 'user', content: [{ type: 'text', text }, { type: 'input_audio', input_audio: { data: audio, format: 'wav' } }] }],
+    });
+    for await (const step of steps) if (step.type === 'text') said += step.text;
+  } catch {
+    throw new HttpError(503, 'Your words could not be written down right now. Please try again, or type instead.', 'transcribe_failed');
+  }
+  said = said.trim();
+  return said === '[nothing]' ? '' : said;
 }

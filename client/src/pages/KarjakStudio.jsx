@@ -39,6 +39,7 @@ import { BrandName, withBrand } from '../components/Logo.jsx';
 import Orrery from '../components/Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api, streamChat } from '../lib/api.js';
+import { useComputer } from '../lib/useComputer.js';
 import { EFFORTS } from '../lib/models.js';
 import { cn, formatDuration, localTimezone, speakText, timeAgo } from '../lib/utils.js';
 
@@ -263,8 +264,7 @@ export default function KarjakStudio() {
   const [routines, setRoutines] = useState([]);
   const [routineForm, setRoutineForm] = useState({ name: '', prompt: '', description: '' });
   // The computer the AI may use: a cloud one, or the user's own through the bridge (bridge/bolbhai-bridge.mjs)
-  const [desktop, setDesktop] = useState({ online: false, info: null, mode: '', devices: [], cloud: null });
-  const cloudUsedRef = useRef(false); // the user worked on the cloud computer since the last status check
+  const { computer: desktop, reload: refreshDesktop, touched: cloudTouched } = useComputer();
   const [desktopFrame, setDesktopFrame] = useState(null);
 
   const videoRef = useRef(null);
@@ -324,23 +324,7 @@ export default function KarjakStudio() {
     if (dockTab === 'routines') refreshRoutines();
   }, [dockTab, timelineFilter, refreshTimeline, refreshRoutines]);
 
-  const refreshDesktop = useCallback(async () => {
-    const used = cloudUsedRef.current;
-    cloudUsedRef.current = false;
-    try {
-      setDesktop(await api.get(`/bridge/status${used ? '?active=1' : ''}`));
-    } catch {
-      /* the next check may work */
-    }
-  }, []);
-
-  useEffect(() => {
-    refreshDesktop();
-    const timer = setInterval(refreshDesktop, 5000);
-    return () => clearInterval(timer);
-  }, [refreshDesktop]);
-
-  const onCloud = desktop.mode === 'cloud';
+  const onCloud = desktopFrame ? desktopFrame.cloud : desktop.mode === 'cloud'; // the one BolBhai used last
   const desktopReady = onCloud ? desktop.cloud?.state === 'running' : desktop.online;
   /* Listen for live DOM snapshots from the sandbox iframe */
   useEffect(() => {
@@ -706,7 +690,7 @@ export default function KarjakStudio() {
               }
               setTimeout(() => setCursor((c) => ({ ...c, clicking: false })), 650);
             } else if (ev.type === 'desktop_frame') {
-              if (ev.image) setDesktopFrame(ev); // the cloud computer has a live picture instead
+              setDesktopFrame(ev);
               setStageSource('desktop');
               const pointed = Number.isFinite(ev.x) && Number.isFinite(ev.y);
               setCursor({
@@ -825,8 +809,10 @@ export default function KarjakStudio() {
     </>
   );
 
+  const hasScreen = stageSource === 'desktop' && desktopReady && (onCloud || Boolean(desktopFrame?.image));
+
   return (
-    <div className="sd-page">
+    <div className={cn('sd-page', hasScreen && 'has-screen')}>
       <header className="sd-topbar">
         <div className="sd-topbar-left">
           <div className="sd-title-group">
@@ -972,9 +958,8 @@ export default function KarjakStudio() {
                 computer={desktop}
                 reload={refreshDesktop}
                 frame={desktopFrame}
-                onInput={() => {
-                  cloudUsedRef.current = true;
-                }}
+                onPick={() => setDesktopFrame(null)}
+                onInput={cloudTouched}
               >
                 {overlays}
               </ComputerStage>

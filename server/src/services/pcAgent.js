@@ -26,6 +26,18 @@ const engineOf = (model) => model.slice(0, model.indexOf(':'));
 /** False when the selected computer is off or its bridge is too old to run AI programs. */
 export const pcReady = (user) => Boolean(bridgeStatus(activeDevice(user)).info?.agents);
 
+// Models that ran out of their own quota on that computer, and when they may be asked again.
+const resting = new Map(); // "deviceId|model" -> time
+
+/** How long a program's own error text asks for a break. 0 = it is not about a limit. */
+export function limitMs(message) {
+  if (!/quota|rate.?limit|usage limit|too many requests|exhausted/i.test(message)) return 0;
+  const [, h, m, s] = /resets? in\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?/i.exec(message) || [];
+  return ((Number(h) || 0) * 3600 + (Number(m) || 0) * 60 + (Number(s) || 0)) * 1000 || 10 * 60_000;
+}
+
+export const pcResting = (user, model) => (resting.get(`${activeDevice(user)}|${model}`) || 0) > Date.now();
+
 export function pcModelName(user, model) {
   const known = bridgeStatus(activeDevice(user)).engines?.flatMap((e) => e.models).find((m) => m.id === model);
   return known?.name || model.slice(model.indexOf(':') + 1).replace(/^opencode\//, '');
@@ -192,6 +204,8 @@ export async function runPcAgent({
     else {
       status = 'error';
       error = err.message;
+      const rest = limitMs(error);
+      if (rest) resting.set(`${device}|${model}`, Date.now() + rest);
     }
     if (bridgeStatus(device).info?.agents) {
       sendDesktopCommand(device, { action: 'agent_cancel', target: commandId }).catch(() => {});

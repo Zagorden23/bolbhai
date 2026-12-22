@@ -39,9 +39,13 @@ import { EffortPicker, ModelPicker } from '../components/ModelPicker.jsx';
 import Message from '../components/Message.jsx';
 import WordSuggest from '../components/WordSuggest.jsx';
 import ArtifactModal, { KIND_META } from '../components/ArtifactModal.jsx';
+import { ChatComputer } from '../components/ComputerStage.jsx';
+import CompanionCursor from '../components/CompanionCursor.jsx';
+import KarjakOverlay from '../components/KarjakOverlay.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api, streamChat } from '../lib/api.js';
 import { modelName } from '../lib/models.js';
+import { micProblem, mustRecord, startDictation } from '../lib/voice.js';
 import {
   artifactExtension,
   artifactMime,
@@ -180,6 +184,8 @@ const SUGGESTIONS = {
   ],
 };
 
+const usedComputer = (message) => Boolean(message?.blocks?.some((b) => b.type === 'tool' && b.name === 'desktop'));
+
 function untilLabel(input) {
   if (!input) return '—';
   const diff = new Date(input).getTime() - Date.now();
@@ -258,6 +264,9 @@ export default function Workspace() {
   const [approvals, setApprovals] = useState([]);
   const [runStats, setRunStats] = useState(null);
   const [listening, setListening] = useState(false);
+  const [writing, setWriting] = useState(false); // what the user said is being written down
+  const [frame, setFrame] = useState(null); // BolBhai's last step on a computer
+  const [annotations, setAnnotations] = useState([]);
   const [capturing, setCapturing] = useState(false);
   const [panelOpen, setPanelOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1180 : true));
   const [artifactModal, setArtifactModal] = useState(null);
@@ -280,6 +289,7 @@ export default function Workspace() {
   const scrollRef = useRef(null);
   const stickRef = useRef(true);
   const recRef = useRef(null);
+  const noSpeechService = useRef(false); // this browser has one, but it does not work
 
   useEffect(() => {
     modeRef.current = mode;
@@ -333,6 +343,8 @@ export default function Workspace() {
       modelRef.current = defaultModelPref;
       setEffort(defaultEffort);
       setApprovals([]);
+      setFrame(null);
+      setAnnotations([]);
       stickRef.current = true;
       setShowJump(false);
       return undefined;
@@ -351,6 +363,8 @@ export default function Workspace() {
     setStatusNote('');
     setLoadError('');
     setRunStats(null);
+    setFrame(null);
+    setAnnotations([]);
     setLoading(true);
     let alive = true;
     api
@@ -397,7 +411,7 @@ export default function Workspace() {
       runSeq.current += 1;
       abortRef.current?.abort();
       try {
-        recRef.current?.stop?.();
+        recRef.current?.abort();
       } catch {
         /* ignore */
       }
@@ -440,10 +454,18 @@ export default function Workspace() {
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [input]);
 
+  /* The newest text stays in view while anything changes size: the answer, the computer's screen, an approval card. */
+  const chatShown = messages.length > 0 && !loading && !loadError;
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
-  }, [messages, streaming]);
+    if (!el) return undefined;
+    const watch = new ResizeObserver(() => {
+      if (stickRef.current) el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
+    });
+    watch.observe(el);
+    watch.observe(el.firstElementChild);
+    return () => watch.disconnect();
+  }, [chatShown]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -552,12 +574,24 @@ export default function Workspace() {
   /* Voice + Screen                                                      */
   /* ------------------------------------------------------------------ */
 
+  /** For browsers without a working speech service: BolBhai records the voice and writes it down itself. */
+  const recordDictation = () => {
+    setListening(true);
+    recRef.current = startDictation({
+      writing: () => {
+        setListening(false);
+        setWriting(true);
+      },
+      text: (said) => setInput((now) => (now.trim() ? `${now.trimEnd()} ${said}` : said)),
+      end: (message) => {
+        setListening(false);
+        setWriting(false);
+        if (message) notify(message, 'warning');
+      },
+    });
+  };
+
   const toggleDictation = () => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      notify('Voice input is not supported in this browser. Try Chrome or Edge.', 'warning');
-      return;
-    }
     if (listening) {
       try {
         recRef.current?.stop();
@@ -568,6 +602,11 @@ export default function Workspace() {
       return;
     }
     try {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (noSpeechService.current || mustRecord({ hasSpeech: Boolean(SR), agent: navigator.userAgent })) {
+        recordDictation();
+        return;
+      }
       const rec = new SR();
       rec.lang = navigator.language || 'en-US';
       rec.interimResults = true;
@@ -585,11 +624,17 @@ export default function Workspace() {
         setInput(`${rec._base}${finalText}${interim}`);
       };
       rec.onerror = (event) => {
+        if (event.error === 'service-not-allowed' || event.error === 'network') {
+          noSpeechService.current = true;
+          rec.onend = null;
+          recordDictation();
+          return;
+        }
         setListening(false);
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-          notify('Microphone access was blocked. Allow it in your browser settings to dictate.', 'warning');
+        if (event.error === 'not-allowed') {
+          notify(micProblem({ name: 'NotAllowedError' }), 'warning');
         } else if (event.error === 'audio-capture') {
-          notify('No microphone was found.', 'warning');
+          notify(micProblem({ name: 'NotFoundError' }), 'warning');
         } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
           notify(`Voice input stopped: ${event.error}.`, 'warning');
         }
@@ -926,6 +971,18 @@ export default function Workspace() {
           ) {
             setOverviewTick((t) => t + 1);
           }
+          break;
+        }
+        case 'desktop_frame': {
+          setFrame(ev);
+          break;
+        }
+        case 'overlay': {
+          setAnnotations((prev) => [...(ev.clearPrevious ? [] : prev), ...(ev.annotations || [])]);
+          break;
+        }
+        case 'clear_overlays': {
+          setAnnotations([]);
           break;
         }
         case 'title': {
@@ -1337,6 +1394,14 @@ export default function Workspace() {
                           />
                         );
                       })}
+                      {messages.some(usedComputer) ? (
+                        <ChatComputer frame={frame} latest={usedComputer(messages[messages.length - 1])}>
+                          <KarjakOverlay annotations={annotations} onDismiss={(aid) => setAnnotations((prev) => prev.filter((a) => a.id !== aid))} />
+                          <CompanionCursor
+                            cursor={{ visible: Number.isFinite(frame?.x) && Number.isFinite(frame?.y), x: frame?.x, y: frame?.y, label: frame?.label || frame?.action }}
+                          />
+                        </ChatComputer>
+                      ) : null}
                     </div>
                   </div>
                   {showJump ? (
@@ -1400,7 +1465,13 @@ export default function Workspace() {
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={onKeyDown}
                   onPaste={handlePaste}
-                  placeholder={PLACEHOLDERS[mode] || 'Ask BolBhai anything…'}
+                  placeholder={
+                    listening
+                      ? 'Listening… tap the microphone when you are done'
+                      : writing
+                        ? 'Writing down what you said…'
+                        : PLACEHOLDERS[mode] || 'Ask BolBhai anything…'
+                  }
                   rows={1}
                   maxLength={20000}
                   aria-label="Message BolBhai"
@@ -1443,11 +1514,12 @@ export default function Workspace() {
                       type="button"
                       className={cn('composer-tool', listening && 'is-listening')}
                       onClick={toggleDictation}
+                      disabled={writing}
                       title={listening ? 'Stop dictating' : 'Dictate with your voice'}
                       aria-label={listening ? 'Stop voice input' : 'Start voice input'}
                       aria-pressed={listening}
                     >
-                      {listening ? <MicOff size={16} /> : <Mic size={16} />}
+                      {writing ? <Loader2 size={16} className="spin" /> : listening ? <MicOff size={16} /> : <Mic size={16} />}
                       {listening ? <span className="rec-dot" aria-hidden="true" /> : null}
                     </button>
                     <button
@@ -1459,7 +1531,11 @@ export default function Workspace() {
                     >
                       <AudioLines size={16} />
                     </button>
-                    {listening ? <span className="composer-listening">Listening…</span> : null}
+                    {listening || writing ? (
+                      <span className="composer-listening" role="status">
+                        {listening ? 'Listening…' : 'Writing…'}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="composer-right">
                     <ModePills mode={mode} onChange={changeMode} disabled={streaming || loading} meta={meta} />

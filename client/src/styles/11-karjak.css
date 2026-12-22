@@ -537,6 +537,34 @@
   bottom: 10px;
   background: rgba(10, 13, 21, 0.92);
 }
+/* The same screen inside a chat */
+.ws-computer {
+  flex: none;
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  background: #080a10;
+  overflow: hidden;
+}
+.ws-computer .sd-computer,
+.ws-computer .sd-computer-body .sd-stage-empty {
+  position: relative;
+}
+.ws-computer .orrery-stage {
+  width: min(170px, 45%);
+}
+.ws-computer .sd-screen {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  max-height: 46vh;
+}
+.sd-computer-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
 .sd-device-list {
   width: min(520px, 100%);
   margin: 0;
@@ -1176,6 +1204,45 @@
     aspect-ratio: 16 / 9;
     max-height: 75vh;
   }
+  /* With a computer on screen the page scrolls as one: the screen stays on top, the message box at the bottom. */
+  .has-screen {
+    overflow-y: auto;
+  }
+  .has-screen .sd-grid {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+  .has-screen .sd-stage-col {
+    display: contents;
+  }
+  .has-screen .sd-stage-toolbar {
+    padding: 14px 16px 12px;
+  }
+  .has-screen .sd-stage-frame {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    flex: none;
+    min-height: 0;
+    border-radius: 0;
+    border-width: 1px 0;
+  }
+  .has-screen .sd-screen {
+    max-height: 46vh;
+  }
+  .has-screen .sd-dock-col {
+    flex: 1 0 auto;
+  }
+  .has-screen .sd-dock-body {
+    overflow: visible;
+  }
+  .has-screen .sd-composer {
+    position: sticky;
+    bottom: 0;
+    z-index: 20;
+  }
   .sd-landing-canvas {
     grid-template-columns: 1fr;
   }
@@ -1183,6 +1250,17 @@
     font-size: 11.5px;
     padding: 7px 4px;
     gap: 4px;
+  }
+}
+
+@media (max-width: 640px) {
+  .sd-approval-pill {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .sd-approval-actions .btn {
+    flex: 1;
   }
 }
 

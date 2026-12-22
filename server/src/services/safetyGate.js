@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { changesFiles } from './pcFiles.js';
 
 /**
  * Human-in-the-Loop Safety Confirmation Gate.
@@ -16,6 +17,7 @@ export const SENSITIVE_TOOLS = new Set([
 ]);
 
 export function needsApproval(toolName, args, guardMode) {
+  if (toolName === 'files') return changesFiles(args); // the user's own files: asked even with Guard off
   if (!guardMode) return false;
   if (SENSITIVE_TOOLS.has(toolName)) return true;
   if ((toolName === 'karjak_cursor_action' || toolName === 'desktop') && args?.risk_level === 'sensitive') return true;

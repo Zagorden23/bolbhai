@@ -6,7 +6,7 @@ import { Message } from '../models/Message.js';
 import { requireAuth } from '../middleware/auth.js';
 import { deriveTitle } from '../services/agent.js';
 import { executeTool } from '../services/tools.js';
-import { createVoicePass, MOODS } from '../services/voice.js';
+import { createVoicePass, MOODS, transcribe } from '../services/voice.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
 
@@ -40,6 +40,15 @@ voiceRouter.post(
     if (name !== 'web_search' && name !== 'save_memory') throw new HttpError(400, 'Voice talk cannot use that tool.');
     const result = await executeTool(name, req.body?.args, { mode: 'chat', user: req.user, timezone: normalizeTimezone(req.body?.timezone) });
     res.json({ result: result.content });
+  }),
+);
+
+// For browsers that cannot turn speech into text themselves, such as Chrome on an iPhone.
+voiceRouter.post(
+  '/transcribe',
+  perUser(60, 'Too many voice messages. Please wait a few minutes.'),
+  asyncHandler(async (req, res) => {
+    res.json({ text: await transcribe(req.body?.audio) });
   }),
 );
 

@@ -1,0 +1,64 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { deliverDesktopResult, pollForCommand } from './desktopBridge.js';
+import { fileQuestion } from './pcFiles.js';
+import { needsApproval } from './safetyGate.js';
+import { executeTool } from './tools.js';
+
+const user = { _id: 'u1', prefs: { deviceId: 'filepc' } };
+
+/** Plays the bridge on the user's computer: `answer(cmd)` returns the result. */
+function fakeBridge(t, answer, info = { files: true, boot: 'f1' }) {
+  const seen = [];
+  let last;
+  let open = true;
+  const poll = () => {
+    if (!open) return;
+    last = Object.assign(new EventEmitter(), { headersSent: false, status: () => last, end: () => last });
+    last.json = (cmd) => {
+      seen.push(cmd);
+      setImmediate(() => {
+        poll();
+        deliverDesktopResult('filepc', { id: cmd.id, ...answer(cmd) });
+      });
+    };
+    pollForCommand('filepc', info, last);
+  };
+  poll();
+  t.after(() => {
+    open = false;
+    last.emit('close');
+  });
+  return seen;
+}
+
+test('opening, moving and deleting always need a yes, even with Guard off; looking never does', () => {
+  for (const action of ['open', 'move', 'delete', 'Delete', undefined]) assert.equal(needsApproval('files', { action }, false), true, String(action));
+  for (const action of ['find', 'list']) assert.equal(needsApproval('files', { action }, true), false);
+});
+
+test('the question shows the exact path and how much is in it, and nothing runs without a yes', async (t) => {
+  const seen = fakeBridge(t, (cmd) =>
+    cmd.op === 'facts' ? { ok: true, path: 'D:\\Games\\Old Game', kind: 'folder', files: 1200, size: 3 * 1024 ** 3, complete: true } : { ok: true, path: cmd.path, done: true },
+  );
+  const args = { action: 'delete', path: 'd:/games/old game' };
+  assert.deepEqual(await fileQuestion(user, args), { title: 'Move this to the Recycle Bin?', detail: 'D:\\Games\\Old Game\nFolder with 1,200 files, 3.0 GB' });
+
+  const ctx = { mode: 'agent', user };
+  assert.equal((await executeTool('files', args, ctx)).isError, true);
+  assert.deepEqual(seen.map((c) => c.op), ['facts'], 'the computer was not asked to delete');
+
+  ctx.userApproved = true;
+  assert.match((await executeTool('files', args, ctx)).content, /Recycle Bin/);
+  assert.equal((await executeTool('files', args, ctx)).isError, true, 'one yes is for one change');
+  assert.deepEqual(seen.map((c) => c.op), ['facts', 'delete']);
+  assert.equal((await executeTool('files', { action: 'find', query: 'x' }, { ...ctx, unattended: true })).isError, true);
+});
+
+test('a refusal from the computer and an older bridge are both explained', async (t) => {
+  fakeBridge(t, () => ({ ok: false, error: 'C:\\Windows is protected' }), { files: true, boot: 'f2' });
+  await assert.rejects(fileQuestion(user, { action: 'delete', path: 'C:\\Windows' }), /protected/);
+  fakeBridge(t, assert.fail, { agents: false, boot: 'f3' });
+  assert.match((await executeTool('files', { action: 'find', query: 'x' }, { mode: 'agent', user })).content, /older version/);
+});

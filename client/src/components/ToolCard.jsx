@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Eye,
   FileCode2,
+  FolderOpen,
   FileText,
   Globe,
   Laptop,
@@ -52,6 +53,8 @@ const TOOL_META = {
   list_routines: { icon: Layers, tint: 'violet' },
   delete_routine: { icon: Trash2, tint: 'red' },
   pc_tool: { icon: Laptop, tint: 'mint' },
+  desktop: { icon: Laptop, tint: 'mint' },
+  files: { icon: FolderOpen, tint: 'mint' },
 };
 
 function shortenArgs(args = {}) {

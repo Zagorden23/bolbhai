@@ -119,6 +119,7 @@ bridgeRouter.get('/poll', requireBridge, (req, res) => {
     version: cleanString(req.query.version, 20),
     boot: cleanString(req.query.boot, 40),
     agents: req.query.agents === '1', // bridge 1.1+: can run OpenCode and Antigravity
+    files: req.query.files === '1', // bridge 1.2+: can find, open, move and delete files
   };
   if (bridgeStatus(req.deviceId).info?.boot !== info.boot) {
     Device.updateOne({ _id: req.deviceId }, { $set: { platform: info.platform, lastSeenAt: new Date() } }).catch(() => {}); // only for the list

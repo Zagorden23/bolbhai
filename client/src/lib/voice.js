@@ -10,11 +10,138 @@ const MIC_PROBLEMS = {
   NotFoundError: 'No microphone was found. Connect one and try again.',
   NotReadableError: 'Another program is using the microphone. Close it and try again.',
 };
+const APPLE_BROWSERS = { CriOS: 'Chrome', FxiOS: 'Firefox', EdgiOS: 'Edge' };
+
+/** What went wrong with the microphone, and what the user can do about it on this device. */
+export function micProblem(err, agent = navigator.userAgent) {
+  if (err.name === 'NotAllowedError' && /iPhone|iPad/.test(agent)) {
+    const app = APPLE_BROWSERS[agent.match(/CriOS|FxiOS|EdgiOS/)?.[0]] || 'Safari';
+    return `The microphone is blocked. On your iPhone or iPad, open Settings → Apps → ${app} and turn on Microphone. Then reload this page, tap the microphone and choose Allow.`;
+  }
+  return MIC_PROBLEMS[err.name] || err.message;
+}
+
+/** True where the browser cannot turn speech into text itself. On iPhones they all claim to, but Apple only lets Safari. */
+export const mustRecord = ({ hasSpeech, agent }) => !hasSpeech || /CriOS|FxiOS|EdgiOS/.test(agent);
 
 function toBase64(buffer) {
   let text = '';
   for (const byte of new Uint8Array(buffer)) text += String.fromCharCode(byte);
   return btoa(text);
+}
+
+async function askForMic() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot use the microphone.');
+  return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+}
+
+/** Hands over the sound of the microphone in pieces of 40 milliseconds (16 kHz, 16-bit, mono). */
+async function readMic(audio, stream, onPiece) {
+  audio.resume().catch(() => {}); // an iPhone pauses the sound while it asks for permission
+  await audio.audioWorklet.addModule('/mic-worklet.js');
+  const mic = new AudioWorkletNode(audio, 'mic', { numberOfOutputs: 0 });
+  mic.port.onmessage = ({ data }) => onPiece(data);
+  audio.createMediaStreamSource(stream).connect(mic);
+}
+
+/** Puts pieces of microphone sound together into one WAV file. */
+export function wavOf(pieces) {
+  const size = pieces.reduce((sum, piece) => sum + piece.byteLength, 0);
+  const wav = new DataView(new ArrayBuffer(44 + size));
+  const word = (at, text) => [...text].forEach((c, i) => wav.setUint8(at + i, c.charCodeAt(0)));
+  word(0, 'RIFF');
+  wav.setUint32(4, 36 + size, true);
+  word(8, 'WAVEfmt ');
+  wav.setUint32(16, 16, true);
+  wav.setUint16(20, 1, true); // plain PCM
+  wav.setUint16(22, 1, true); // one channel
+  wav.setUint32(24, 16000, true);
+  wav.setUint32(28, 32000, true); // bytes per second
+  wav.setUint16(32, 2, true);
+  wav.setUint16(34, 16, true);
+  word(36, 'data');
+  wav.setUint32(40, size, true);
+  let at = 44;
+  for (const piece of pieces) {
+    new Uint8Array(wav.buffer).set(new Uint8Array(piece), at);
+    at += piece.byteLength;
+  }
+  return wav.buffer;
+}
+
+const LOUD = 0.015; // speech is well above this, a quiet room well below
+const PAUSE_MS = 1800;
+const NO_SPEECH_MS = 8000;
+const LONGEST_MS = 60_000;
+
+/**
+ * Records what the user says and has the server write it down. It stops by itself after a pause. Must be called from
+ * a click. Has stop() and abort(), like the browser's own speech service. `on`: writing(), text(words), end(message).
+ */
+export function startDictation(on) {
+  stopSpeaking();
+  const audio = new (window.AudioContext || window.webkitAudioContext)();
+  const pieces = [];
+  let stream = null;
+  let startedAt = 0;
+  let heardAt = 0;
+  let closed = false; // the microphone is off
+  let ended = false;
+
+  const closeMic = () => {
+    closed = true;
+    clearInterval(watch);
+    stream?.getTracks().forEach((track) => track.stop());
+    audio.close().catch(() => {});
+  };
+  const end = (message = '') => {
+    if (!closed) closeMic();
+    if (ended) return;
+    ended = true;
+    on.end(message);
+  };
+  const stop = async () => {
+    if (closed) return;
+    closeMic();
+    if (!pieces.length) {
+      end();
+      return;
+    }
+    on.writing();
+    try {
+      const { text } = await api.post('/voice/transcribe', { audio: toBase64(wavOf(pieces)) });
+      if (ended) return;
+      if (text) on.text(text);
+      end(text ? '' : 'I did not hear any words. Please try again a little closer to the microphone.');
+    } catch (err) {
+      end(err.message);
+    }
+  };
+
+  const watch = setInterval(() => {
+    const now = Date.now();
+    if (!startedAt) return; // still asking for permission
+    if (heardAt ? now - heardAt > PAUSE_MS || now - startedAt > LONGEST_MS : false) stop();
+    else if (!heardAt && now - startedAt > NO_SPEECH_MS) end('I did not hear anything. Tap the microphone and speak.');
+  }, 200);
+
+  audio.resume().catch(() => {});
+  askForMic()
+    .then((granted) => {
+      stream = granted;
+      if (closed) {
+        stream.getTracks().forEach((track) => track.stop());
+        return undefined;
+      }
+      startedAt = Date.now();
+      return readMic(audio, stream, (piece) => {
+        const samples = new Int16Array(piece);
+        if (Math.sqrt(samples.reduce((sum, v) => sum + (v / 32768) ** 2, 0) / samples.length) > LOUD) heardAt = Date.now();
+        pieces.push(piece);
+      });
+    })
+    .catch((err) => end(micProblem(err) || 'The microphone could not be started.'));
+  return { stop, abort: () => end() };
 }
 
 /**
@@ -175,27 +302,23 @@ export function startTalk(on) {
   };
 
   const listen = async () => {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot use the microphone.');
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    stream = await askForMic();
     if (ended) {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
     on.state('connecting', stream);
-    await audio.audioWorklet.addModule('/mic-worklet.js');
-    const mic = new AudioWorkletNode(audio, 'mic', { numberOfOutputs: 0 });
-    mic.port.onmessage = ({ data }) => {
+    await readMic(audio, stream, (data) => {
       const piece = JSON.stringify({ realtimeInput: { audio: { data: toBase64(data), mimeType: 'audio/pcm;rate=16000' } } });
       if (!ready) {
         beforeOpen.push(piece);
         if (beforeOpen.length > 750) beforeOpen.shift(); // the last 30 seconds
       } else if (ws.readyState === WebSocket.OPEN) ws.send(piece);
-    };
-    audio.createMediaStreamSource(stream).connect(mic);
+    });
   };
 
   on.state('connecting', null);
   audio.resume().catch(() => {});
-  Promise.all([listen(), connect(0)]).catch((err) => end(MIC_PROBLEMS[err.name] || err.message || 'The voice call could not start.'));
+  Promise.all([listen(), connect(0)]).catch((err) => end(micProblem(err) || 'The voice call could not start.'));
   return { end };
 }

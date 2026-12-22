@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { keysToVk, isSafeOpenTarget, createRunner, createAgentRunner, eventQueue, pickLevel } from './bolbhai-bridge.mjs';
+import { changeablePath, keysToVk, isSafeOpenTarget, createRunner, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
 
 test('keysToVk maps combos, function keys and punctuation', () => {
   assert.deepEqual(keysToVk('ctrl+l'), [0x11, 0x4c]);
@@ -177,4 +178,55 @@ test('AI programs: "deny" and "stop" both end the run without the command', asyn
       runner.stop();
     }
   }
+});
+
+const windows = { skip: process.platform !== 'win32' && 'the bridge is for Windows' };
+
+// Real file actions happen only in a folder this test makes for itself.
+function ownFolder(t) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'bolbhai-files-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// changeablePath only looks. Never call a real move or delete on these.
+test('files: Windows, drives and the main personal folders are refused', windows, () => {
+  const win = process.env.SystemRoot;
+  const home = os.homedir();
+  const never = [
+    'C:\\', 'c:/', win, `${win}.`, `${win.toLowerCase()}\\System32`, `${win}\\..\\Windows`, home, path.dirname(home), path.join(home, 'Desktop'),
+    path.join(home, 'AppData'), process.env.ProgramFiles, process.env.ProgramData, 'C:\\*', 'C:\\Windows::$INDEX_ALLOCATION', 'notes.txt',
+    '\\\\server\\share\\file.txt', '\\\\?\\C:\\Windows', '', undefined,
+  ];
+  for (const target of never) assert.throws(() => changeablePath(target), /protected|full path|not there/, String(target));
+});
+
+test('files: finds by words in any order, lists, counts, and moves without overwriting', windows, async (t) => {
+  const dir = ownFolder(t);
+  mkdirSync(path.join(dir, 'games', 'Old_Game 27 Ultimate'), { recursive: true });
+  writeFileSync(path.join(dir, 'games', 'Old_Game 27 Ultimate', 'data.bin'), 'x'.repeat(2000));
+  writeFileSync(path.join(dir, 'notes.txt'), 'hi');
+  writeFileSync(path.join(dir, 'other.txt'), 'hi');
+
+  const found = await fileAction({ op: 'find', query: '27 old game', path: dir });
+  assert.deepEqual(found.items.map((i) => [path.basename(i.path), i.kind]), [['Old_Game 27 Ultimate', 'folder']]);
+  assert.equal(found.complete, true);
+  assert.equal((await fileAction({ op: 'find', query: 'nothing like this', path: dir })).items.length, 0);
+  assert.deepEqual((await fileAction({ op: 'list', path: dir })).items.map((i) => path.basename(i.path)).sort(), ['games', 'notes.txt', 'other.txt']);
+  const facts = await fileAction({ op: 'facts', path: path.join(dir, 'games') });
+  assert.deepEqual([facts.kind, facts.files, facts.size, facts.complete], ['folder', 1, 2000, true]);
+
+  await assert.rejects(fileAction({ op: 'move', path: path.join(dir, 'notes.txt'), to: path.join(dir, 'other.txt') }), /already/);
+  await fileAction({ op: 'move', path: path.join(dir, 'notes.txt'), to: path.join(dir, 'renamed.txt') });
+  assert.ok(existsSync(path.join(dir, 'renamed.txt')) && !existsSync(path.join(dir, 'notes.txt')));
+});
+
+test('files: delete hands over the exact path, and says so when it is still there', windows, async (t) => {
+  const file = path.join(ownFolder(t), 'old game.iso');
+  writeFileSync(file, 'x');
+  await assert.rejects(fileAction({ op: 'delete', path: `${file}.missing` }, { recycle: assert.fail }), /not there/);
+  assert.equal((await fileAction({ op: 'delete', path: file }, { recycle: async () => {} })).done, false, 'Windows is still asking');
+  const done = await fileAction({ op: 'delete', path: file }, { recycle: async (p) => renameSync(p, `${p}.gone`) });
+  assert.equal(done.done, true);
+  assert.equal(path.basename(done.path), 'old game.iso');
 });
