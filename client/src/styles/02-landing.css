@@ -6,7 +6,6 @@
   position: relative;
   min-height: 100vh;
   overflow: clip;
-  background: var(--bg);
 }
 .landing-bg {
   position: absolute;

@@ -34,6 +34,7 @@ import {
 import Modal from '../components/Modal.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { BrandName, withBrand } from '../components/Logo.jsx';
+import Orrery from '../components/Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { cn, formatDateTime, formatDuration, formatNumber, isoToZonedInputs, localTimezone, timeAgo, timezoneList, zonedWallToIso } from '../lib/utils.js';
@@ -833,6 +834,7 @@ export default function Autopilot() {
       <div className="page-ambient" aria-hidden="true" />
       <div className="page-inner">
         <header className="page-head">
+          <Orrery shape="clock" className="orrery-page" />
           <div className="page-head-copy">
             <span className="section-kicker">
               <Zap size={12} /> Autopilot

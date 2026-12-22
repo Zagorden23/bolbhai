@@ -1,36 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useScene } from '../lib/useScene.js';
 
 /**
- * BolBhai's 3D armillary sphere. mood: 'idle' | 'listening' | 'working'.
- * three.js loads only when this is on the page. Without WebGL the CSS rings behind it stay (styles/12-effects.css).
+ * BolBhai's 3D emblems. mood: 'idle' | 'listening' | 'working'.
+ * shape: 'sphere' (armillary sphere), 'clock' (gears), 'shelf' (floating pages), 'gyro' (gyroscope) or 'computer'.
  */
-export default function Orrery({ mood = 'idle', className = '' }) {
-  const host = useRef(null);
-  const sphere = useRef(null);
-  const latestMood = useRef(mood);
-  latestMood.current = mood;
-
-  useEffect(() => {
-    let alive = true;
-    import('../lib/orrery.js')
-      .then(({ mountOrrery }) => {
-        if (!alive) return;
-        sphere.current = mountOrrery(host.current);
-        sphere.current.setMood(latestMood.current);
-      })
-      .catch(() => {
-        /* decoration only: the CSS rings are the fallback */
-      });
-    return () => {
-      alive = false;
-      sphere.current?.dispose();
-      sphere.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    sphere.current?.setMood(mood);
-  }, [mood]);
-
+export default function Orrery({ mood = 'idle', shape = 'sphere', className = '' }) {
+  const host = useScene(() => import('../lib/orrery.js').then(({ mountOrrery }) => (el) => mountOrrery(el, shape)), mood);
   return <div ref={host} className={`orrery ${className}`} aria-hidden="true" />;
 }

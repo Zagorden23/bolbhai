@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AppProvider, useApp } from './context/AppContext.jsx';
 import AppShell from './components/AppShell.jsx';
+import Sky from './components/Sky.jsx';
 import { BrandName, LogoMark } from './components/Logo.jsx';
 import Landing from './pages/Landing.jsx';
 import AuthPage from './pages/AuthPage.jsx';
@@ -74,6 +75,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AppProvider>
+        <Sky />
         <ScrollToTop />
         <Routes>
           <Route path="/" element={<Landing />} />

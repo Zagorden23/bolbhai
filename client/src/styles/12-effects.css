@@ -1,6 +1,30 @@
 /* ==========================================================================
-   3D effects: the armillary sphere (components/Orrery.jsx) and cards that lean toward the pointer (lib/tilt.js)
+   3D effects: the sky behind every page (components/Sky.jsx), the emblems (components/Orrery.jsx),
+   and cards that lean toward the pointer (lib/tilt.js)
    ========================================================================== */
+
+.sky {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity 1.2s var(--ease);
+}
+.sky canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: sky-in 1.6s ease both;
+}
+/* Behind an open chat the text comes first. */
+.sky.is-quiet {
+  opacity: 0.4;
+}
+@keyframes sky-in {
+  from {
+    opacity: 0;
+  }
+}
 
 .orrery {
   position: relative;
@@ -55,7 +79,7 @@
   position: absolute;
   top: -40px;
   right: -110px;
-  width: min(520px, 62%);
+  width: min(440px, 53%);
 }
 .orrery-title {
   width: 54px;
@@ -65,6 +89,38 @@
   width: 190px;
   margin: -6px auto -2px;
 }
+.orrery-page {
+  align-self: center;
+  width: 148px;
+  margin: -16px -6px -16px -14px;
+}
+.orrery-page + .page-head-copy {
+  flex: 1;
+}
+.orrery-stage {
+  width: min(270px, 60%);
+  margin: -14px 0 -18px;
+}
+@media (max-width: 860px) {
+  .orrery-page {
+    width: 92px;
+    margin: -8px -4px -8px -8px;
+  }
+  /* Title beside the emblem, buttons on the next line. */
+  .orrery-page + .page-head-copy {
+    flex: 1 1 calc(100% - 110px);
+  }
+  .orrery-dock {
+    width: 120px;
+  }
+}
+/* Stacked layout: the stage grows with its content, so the laptop is never cut off. */
+@media (max-width: 1080px) {
+  .sd-stage-empty {
+    position: relative;
+    min-height: inherit;
+  }
+}
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .bento-card:hover,
@@ -72,8 +128,110 @@
   .suggest-card:hover,
   .template-card:hover,
   .lib-card:hover,
+  .lib-stat:hover,
+  .auto-stat:hover,
   .auth-points li:hover {
     transform: perspective(900px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(-3px);
     transition-duration: 0.12s;
+  }
+}
+
+/* See-through cards get a dark backing, so no star sits behind their text. */
+.auto-stat,
+.auto-empty,
+.template-card,
+.lib-stat,
+.lib-empty,
+.suggest-card,
+.empty-inline,
+.settings-nav-list,
+.settings-nav-card,
+.settings-head-user,
+.segmented,
+.bento-card,
+.mode-card,
+.auth-points li {
+  background-color: rgba(9, 12, 18, 0.8);
+}
+
+/* On a computer the sky also shows faintly through the side panels. On phones they slide over the page, so they stay solid. */
+@media (min-width: 1021px) {
+  .sidebar,
+  .ws-panel {
+    background: linear-gradient(180deg, rgba(11, 15, 23, 0.8), rgba(8, 11, 17, 0.88));
+  }
+}
+/* Room for the floating Karjak button above the page title. */
+@media (min-width: 901px) {
+  .page-inner {
+    padding-top: 62px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A new page arrives from a little further away. */
+  .page-inner,
+  .sd-grid,
+  .auth-art,
+  .auth-main {
+    animation: arrive 0.6s var(--ease) backwards;
+  }
+  /* Cards swing up into place, one after the other. */
+  .auto-stat,
+  .lib-stat,
+  .auto-card,
+  .lib-card,
+  .template-card,
+  .suggest-card,
+  .settings-card {
+    animation: swing-up 0.65s var(--ease) backwards;
+  }
+  :is(.auto-stat, .lib-stat, .auto-card, .lib-card, .template-card, .suggest-card, .settings-card):nth-child(2) { animation-delay: 0.07s; }
+  :is(.auto-stat, .lib-stat, .auto-card, .lib-card, .template-card, .suggest-card, .settings-card):nth-child(3) { animation-delay: 0.14s; }
+  :is(.auto-stat, .lib-stat, .auto-card, .lib-card, .template-card, .suggest-card, .settings-card):nth-child(n + 4) { animation-delay: 0.21s; }
+  .modal-panel {
+    animation-name: swing-up;
+  }
+  /* Icons turn like coins. */
+  .side-nav-item:hover > svg,
+  .brand:hover .logo-mark,
+  .suggest-card:hover .suggest-icon svg,
+  .auto-stat:hover .auto-stat-icon svg,
+  .lib-stat:hover .lib-stat-icon svg,
+  .bento-card:hover .bento-icon svg,
+  .mode-card:hover .mode-card-icon svg {
+    animation: coin 0.8s var(--ease);
+  }
+  .boot-mark .logo-mark {
+    animation: coin 2.4s ease-in-out infinite;
+  }
+  /* On the front page the cards swing up as you scroll to them. */
+  @supports (animation-timeline: view()) {
+    .bento-card,
+    .mode-showcase .mode-card {
+      animation: swing-up linear backwards;
+      animation-timeline: view();
+      animation-range: entry 0% entry 70%;
+    }
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: perspective(1400px) translateZ(-110px) rotateX(3deg);
+  }
+}
+@keyframes swing-up {
+  from {
+    opacity: 0;
+    transform: perspective(900px) translateY(34px) rotateX(-24deg);
+  }
+}
+@keyframes coin {
+  from {
+    transform: perspective(160px) rotateY(0);
+  }
+  to {
+    transform: perspective(160px) rotateY(360deg);
   }
 }

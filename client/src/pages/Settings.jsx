@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import Modal from '../components/Modal.jsx';
 import { BrandName, withBrand } from '../components/Logo.jsx';
+import Orrery from '../components/Orrery.jsx';
 import { EFFORTS, isPcModel, modelName, useBridge } from '../lib/models.js';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
@@ -603,6 +604,7 @@ export default function Settings() {
     <div className="page settings-page">
       <div className="page-inner">
         <header className="page-head">
+          <Orrery shape="gyro" className="orrery-page" />
           <div className="page-head-copy">
             <span className="section-kicker">Account & workspace</span>
             <h1 className="page-title">Settings</h1>

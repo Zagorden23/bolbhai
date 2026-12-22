@@ -8,7 +8,6 @@
   grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--bg);
   color: var(--text);
   overflow: hidden;
 }
@@ -26,7 +25,7 @@
   border-right: 1px solid var(--line);
   background:
     radial-gradient(120% 90% at 12% 8%, rgba(var(--amber-rgb), 0.1), transparent 58%),
-    linear-gradient(160deg, #0c1019 0%, #080b11 55%, #07090d 100%);
+    linear-gradient(160deg, rgba(12, 16, 25, 0.62), rgba(8, 11, 17, 0.4) 55%, rgba(7, 9, 13, 0.3));
 }
 
 .auth-art-bg {
@@ -225,9 +224,7 @@
   justify-content: center;
   gap: 18px;
   padding: 40px clamp(24px, 4.4vw, 72px);
-  background:
-    radial-gradient(70% 50% at 80% 0%, rgba(var(--amber-rgb), 0.055), transparent 65%),
-    var(--bg);
+  background: radial-gradient(70% 50% at 80% 0%, rgba(var(--amber-rgb), 0.055), transparent 65%);
   overflow-y: auto;
 }
 

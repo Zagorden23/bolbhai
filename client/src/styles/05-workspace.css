@@ -9,9 +9,7 @@
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background:
-    radial-gradient(60% 38% at 50% 0%, rgba(var(--amber-rgb), 0.055), transparent 62%),
-    var(--bg);
+  background: radial-gradient(60% 38% at 50% 0%, rgba(var(--amber-rgb), 0.055), transparent 62%);
 }
 
 .ws.is-dragging {
@@ -1495,7 +1493,7 @@
   position: relative;
   z-index: 4;
   padding: 8px 24px 14px;
-  background: linear-gradient(180deg, rgba(7, 9, 13, 0), var(--bg) 36%);
+  background: linear-gradient(180deg, rgba(7, 9, 13, 0), rgba(7, 9, 13, 0.62) 36%);
 }
 
 .composer {

@@ -1,5 +1,5 @@
 // Cards that lean toward the pointer in 3D. The transform itself is in styles/12-effects.css.
-const CARDS = '.bento-card, .mode-card, .suggest-card, .template-card, .lib-card, .auth-points li';
+const CARDS = '.bento-card, .mode-card, .suggest-card, .template-card, .lib-card, .lib-stat, .auto-stat, .auth-points li';
 const MAX_DEG = 7;
 
 /** Watches the pointer for the whole page. Returns a function that stops it. */

@@ -1038,7 +1038,7 @@ export default function KarjakStudio() {
                 <img className="sd-video" src={desktopFrame.image} alt="Latest screenshot of your computer, taken by BolBhai" />
               ) : (
                 <div className="sd-stage-empty">
-                  <Laptop size={34} color="#5ce1ff" />
+                  <Orrery shape="computer" className="orrery-stage" mood={desktop.online ? 'listening' : 'idle'} />
                   {desktop.online ? (
                     <>
                       <h2>Your computer is connected</h2>
@@ -1094,7 +1094,7 @@ export default function KarjakStudio() {
                 <video ref={videoRef} className="sd-video" autoPlay muted playsInline />
               ) : (
                 <div className="sd-stage-empty">
-                  <MonitorUp size={34} color="#5ce1ff" />
+                  <Orrery shape="computer" className="orrery-stage" />
                   <h2>Share any screen, window, or browser tab</h2>
                   <p>
                     <BrandName /> streams transient live frames straight to Gemini Vision (never stored), projects glowing on-screen
@@ -1431,6 +1431,7 @@ export default function KarjakStudio() {
               </button>
               <textarea
                 rows={1}
+                title="Commands: /guide, /act, /run, /clear"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1441,10 +1442,10 @@ export default function KarjakStudio() {
                 }}
                 placeholder={
                   streaming
-                    ? 'Speak or type to interrupt & redirect BolBhai mid-task…'
+                    ? 'Type to redirect BolBhai…'
                     : mode === 'guide'
-                      ? 'Ask where something is or how to do it… (/act, /clear)'
-                      : 'Tell BolBhai what to operate, build, or automate… (/guide, /run)'
+                      ? 'Ask how to do something…'
+                      : 'Tell BolBhai what to do…'
                 }
               />
               <button type="submit" className="sd-cap-send" disabled={!input.trim()} title="Send command">

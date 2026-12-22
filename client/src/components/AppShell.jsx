@@ -3,7 +3,6 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import {
   Check,
   Clock,
-  Command,
   Library,
   LogOut,
   Menu,
@@ -37,6 +36,8 @@ const NAV = [
   { to: '/library', label: 'Library', icon: Library },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
+
+const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 
 const PAGE_TITLES = { '/karjak': 'Karjak Live', '/app': 'Workspace', '/autopilot': 'Autopilot', '/library': 'Library', '/settings': 'Settings' };
 
@@ -201,9 +202,7 @@ export default function AppShell() {
             <SquarePen size={16} />
           </span>
           <span>New chat</span>
-          <kbd>
-            <Command size={10} />K
-          </kbd>
+          <kbd>{SHORTCUT}</kbd>
         </button>
 
         <nav className="side-nav" aria-label="Workspace sections">

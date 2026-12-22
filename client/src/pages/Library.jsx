@@ -24,6 +24,7 @@ import Modal from '../components/Modal.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import ArtifactModal, { KIND_META, KindBadge } from '../components/ArtifactModal.jsx';
 import { BrandName, withBrand } from '../components/Logo.jsx';
+import Orrery from '../components/Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import {
@@ -699,6 +700,7 @@ export default function Library() {
     <div className="page lib-page">
       <div className="page-inner">
         <header className="page-head">
+          <Orrery shape="shelf" className="orrery-page" />
           <div className="page-head-copy">
             <span className="section-kicker">Your workspace assets</span>
             <h1 className="page-title">Library</h1>
