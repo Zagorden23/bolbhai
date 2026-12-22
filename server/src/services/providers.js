@@ -427,7 +427,8 @@ async function* parseJsonResponse(res, candidate, messages, state) {
   };
 }
 
-const SILENCE_MS = 180_000; // deep thinking can stay silent for a long time before the first word
+// Deep thinking can stay silent for a long time before the first word; light models answer fast or not at all.
+const silenceMs = (candidate) => (candidate.tier === 'light' ? 60_000 : 180_000);
 
 export async function* streamChat({ model, effort, messages, tools = [], signal }) {
   const all = modelChain(model, effort);
@@ -459,7 +460,7 @@ export async function* streamChat({ model, effort, messages, tools = [], signal 
         clearTimeout(silenceTimer);
         silenceTimer = setTimeout(
           () => silence.abort(new ProviderError(`${candidate.name} took too long to answer.`, { code: 'timeout' })),
-          SILENCE_MS,
+          silenceMs(candidate),
         );
       };
       const state = { emitted: false, signal, onChunk };

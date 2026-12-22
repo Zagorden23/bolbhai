@@ -12,6 +12,7 @@ const MAX_BYTES = 12 * 1024 * 1024;
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_BYTES, files: 1, fields: 4 },
+  defParamCharset: 'utf8', // browsers send file names as UTF-8; the default (latin1) garbles Hindi and accents
 });
 
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
@@ -143,11 +144,11 @@ assetsRouter.get(
     res.setHeader('Content-Length', asset.data.length);
     res.setHeader('Cache-Control', 'private, max-age=86400');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (asset.kind === 'image') {
-      res.setHeader('Content-Disposition', `inline; filename="${asciiName}"`);
-    } else {
-      res.setHeader('Content-Disposition', `attachment; filename="${asciiName}"`);
-    }
+    const fullName = encodeURIComponent(asset.name.toWellFormed()).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+    res.setHeader(
+      'Content-Disposition',
+      `${asset.kind === 'image' ? 'inline' : 'attachment'}; filename="${asciiName}"; filename*=UTF-8''${fullName}`,
+    );
     res.end(asset.data);
   }),
 );

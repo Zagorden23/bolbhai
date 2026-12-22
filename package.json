@@ -13,7 +13,7 @@
     "build": "npm run build -w client",
     "start": "npm run start -w server",
     "smoke": "node scripts/api-test.mjs",
-    "test": "node --test \"bridge/*.test.mjs\" \"server/src/**/*.test.js\""
+    "test": "node --test \"bridge/*.test.mjs\" \"server/src/**/*.test.js\" \"client/src/**/*.test.js\""
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

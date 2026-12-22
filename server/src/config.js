@@ -22,6 +22,9 @@ if (isProd && !process.env.JWT_SECRET) {
 export const JWT_SECRET = process.env.JWT_SECRET || generatedSecret;
 export const JWT_EXPIRES_DAYS = 30;
 export const SESSION_COOKIE = 'bb_session';
+// Signed out after 30 minutes without activity (IDLE_MS in the client's IdleGuard.jsx). The browser reports
+// activity at most once a minute, so the server waits 2 minutes longer before it refuses the session itself.
+export const SESSION_IDLE_MS = 32 * 60 * 1000;
 
 export const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/bolbhai';
 

@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react';
+import IdleGuard from '../components/IdleGuard.jsx';
 import { api } from '../lib/api.js';
+import { voiceCall } from '../lib/utils.js';
 
 const AppContext = createContext(null);
 
@@ -16,6 +18,8 @@ export function AppProvider({ children }) {
   const [meta, setMeta] = useState(null);
   const [metaError, setMetaError] = useState('');
   const [toasts, setToasts] = useState([]);
+  const [signedOutWhy, setSignedOutWhy] = useState(''); // shown on the sign-in page until the next sign-in
+  const [words, setWords] = useState({}); // the user's own texts, for the word suggestions
   const timers = useRef(new Map());
 
   const dismissToast = useCallback((id) => {
@@ -74,15 +78,30 @@ export function AppProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    const onUnauthorized = () => {
-      setUser((prev) => {
-        if (prev) notify('Your session ended. Please sign in again.', 'warning');
-        return null;
-      });
+    const onUnauthorized = (e) => {
+      setSignedOutWhy(e.detail || 'Your session ended. Please sign in again.');
+      setUser(null);
     };
     window.addEventListener('bb:unauthorized', onUnauthorized);
     return () => window.removeEventListener('bb:unauthorized', onUnauthorized);
-  }, [notify]);
+  }, []);
+
+  const userId = user?.id;
+  const loadWords = useCallback(async () => {
+    setWords(await api.get('/insights/words').catch(() => ({}))); // suggestions are a comfort, never an error
+  }, []);
+  useEffect(() => {
+    setWords({});
+    if (!userId) return undefined;
+    setSignedOutWhy('');
+    loadWords();
+    window.addEventListener('bb:conversations-changed', loadWords); // every new chat teaches it something
+    return () => window.removeEventListener('bb:conversations-changed', loadWords);
+  }, [userId, loadWords]);
+
+  useEffect(() => {
+    voiceCall.gender = user?.prefs?.voice || 'female';
+  }, [user]);
 
   useEffect(
     () => () => {
@@ -99,6 +118,11 @@ export function AppProvider({ children }) {
     }
     setUser(null);
   }, []);
+
+  const onIdle = useCallback(async () => {
+    await logout();
+    setSignedOutWhy('You were signed out after 30 minutes without activity, to keep your account safe.');
+  }, [logout]);
 
   const refreshUser = useCallback(async () => {
     try {
@@ -123,13 +147,17 @@ export function AppProvider({ children }) {
       notify,
       toasts,
       dismissToast,
+      signedOutWhy,
+      words,
+      loadWords,
     }),
-    [user, refreshUser, logout, booting, meta, metaError, loadMeta, notify, toasts, dismissToast],
+    [user, refreshUser, logout, booting, meta, metaError, loadMeta, notify, toasts, dismissToast, signedOutWhy, words, loadWords],
   );
 
   return (
     <AppContext.Provider value={value}>
       {children}
+      {user ? <IdleGuard onIdle={onIdle} /> : null}
       <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
         {toasts.map((t) => (
           <div key={t.id} className={`toast toast-${t.type}`}>

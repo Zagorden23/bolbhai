@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
+  BarChart3,
   Clock,
   Command,
   FilePlus2,
   Library,
   MessageSquare,
+  Mic,
   Plus,
   Search,
   Settings,
@@ -15,22 +17,27 @@ import {
   Zap,
 } from 'lucide-react';
 import Modal from './Modal.jsx';
+import WordSuggest from './WordSuggest.jsx';
 import { BrandName } from './Logo.jsx';
+import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { timeAgo } from '../lib/utils.js';
 
 const STATIC_ACTIONS = [
   { id: 'new-chat', label: 'New chat', hint: 'Start a fresh conversation', icon: SquarePen, keywords: 'new chat ask agent', run: (navigate) => navigate('/app', { state: { newChat: Date.now() } }) },
+  { id: 'talk', label: 'Talk to BolBhai', hint: 'Live voice call', icon: Mic, keywords: 'talk voice call speak microphone', run: () => window.dispatchEvent(new Event('bb:talk')) },
   { id: 'autopilot', label: 'Open Autopilot', hint: 'Scheduled & recurring tasks', icon: Zap, keywords: 'autopilot schedule automation', run: (navigate) => navigate('/autopilot') },
   { id: 'new-automation', label: 'New automation', hint: 'Schedule a task on autopilot', icon: Clock, keywords: 'new automation schedule cron reminder', run: (navigate) => navigate('/autopilot?new=1') },
   { id: 'library', label: 'Open Library', hint: 'Artifacts & memories', icon: Library, keywords: 'library artifacts files', run: (navigate) => navigate('/library') },
   { id: 'new-artifact', label: 'New artifact', hint: 'Create an HTML app, doc or dataset', icon: FilePlus2, keywords: 'new artifact create html document', run: (navigate) => navigate('/library?new=1') },
   { id: 'memories', label: 'Manage memories', hint: 'What BolBhai remembers about you', icon: Sparkles, keywords: 'memory memories remember', run: (navigate) => navigate('/library?tab=memories') },
+  { id: 'insights', label: 'Open Insights', hint: 'Your use by hour, and what BolBhai learned', icon: BarChart3, keywords: 'insights chart usage analytics statistics habits activity', run: (navigate) => navigate('/insights') },
   { id: 'settings', label: 'Open Settings', hint: 'Profile, preferences, security', icon: Settings, keywords: 'settings preferences account password', run: (navigate) => navigate('/settings') },
 ];
 
 export default function CommandPalette({ open, onClose }) {
   const navigate = useNavigate();
+  const { words } = useApp();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [conversations, setConversations] = useState([]);
@@ -125,6 +132,7 @@ export default function CommandPalette({ open, onClose }) {
           />
           <kbd>ESC</kbd>
         </div>
+        <WordSuggest texts={words.chats} value={query} onChange={setQuery} inputRef={inputRef} />
         <div className="palette-list" role="listbox">
           {results.length === 0 && !loading ? (
             <div className="palette-empty">

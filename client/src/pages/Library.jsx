@@ -25,6 +25,7 @@ import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import ArtifactModal, { KIND_META, KindBadge } from '../components/ArtifactModal.jsx';
 import { BrandName, withBrand } from '../components/Logo.jsx';
 import Orrery from '../components/Orrery.jsx';
+import WordSuggest from '../components/WordSuggest.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import {
@@ -471,7 +472,7 @@ function CardSkeletons({ count = 6, tall = false }) {
 /* ------------------------------------------------------------------ */
 
 export default function Library() {
-  const { user, notify } = useApp();
+  const { user, notify, words } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get('tab') === 'memories' ? 'memories' : 'artifacts';
 
@@ -489,6 +490,8 @@ export default function Library() {
   const [artifactDeleteBusy, setArtifactDeleteBusy] = useState(false);
   const [downloadingId, setDownloadingId] = useState('');
   const artReq = useRef(0);
+  const artSearchRef = useRef(null);
+  const memSearchRef = useRef(null);
 
   // Memories
   const [memories, setMemories] = useState([]);
@@ -769,28 +772,30 @@ export default function Library() {
           </div>
 
           {tab === 'artifacts' ? (
-            <div className="lib-tools">
+            <div className="lib-tools search-with-words">
               <div className="search-field">
                 <Search size={15} />
-                <input value={artQuery} onChange={(e) => setArtQuery(e.target.value)} placeholder="Search artifacts…" aria-label="Search artifacts" />
+                <input ref={artSearchRef} value={artQuery} onChange={(e) => setArtQuery(e.target.value)} placeholder="Search artifacts…" aria-label="Search artifacts" />
                 {artQuery ? (
                   <button type="button" onClick={() => setArtQuery('')} aria-label="Clear artifact search">
                     <X size={13} />
                   </button>
                 ) : null}
               </div>
+              <WordSuggest texts={words.artifacts} value={artQuery} onChange={setArtQuery} inputRef={artSearchRef} />
             </div>
           ) : (
-            <div className="lib-tools">
+            <div className="lib-tools search-with-words">
               <div className="search-field">
                 <Search size={15} />
-                <input value={memQuery} onChange={(e) => setMemQuery(e.target.value)} placeholder="Search memories…" aria-label="Search memories" />
+                <input ref={memSearchRef} value={memQuery} onChange={(e) => setMemQuery(e.target.value)} placeholder="Search memories…" aria-label="Search memories" />
                 {memQuery ? (
                   <button type="button" onClick={() => setMemQuery('')} aria-label="Clear memory search">
                     <X size={13} />
                   </button>
                 ) : null}
               </div>
+              <WordSuggest texts={words.memories} value={memQuery} onChange={setMemQuery} inputRef={memSearchRef} />
             </div>
           )}
         </div>

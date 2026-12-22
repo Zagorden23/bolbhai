@@ -2,7 +2,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import * as cheerio from 'cheerio';
 import { XMLParser } from 'fast-xml-parser';
-import { getQuickJS } from 'quickjs-emscripten';
+import { newQuickJSWASMModule } from 'quickjs-emscripten';
 import { DateTime } from 'luxon';
 import { Artifact } from '../models/Artifact.js';
 import { Memory } from '../models/Memory.js';
@@ -530,6 +530,33 @@ function asArray(v) {
   return Array.isArray(v) ? v : [v];
 }
 
+const SEARCH_FILLER = new Set(
+  'the and for how who what when where why which are was were can does did best way new with from into about between this that you your'.split(' '),
+);
+
+function searchWords(text) {
+  const all = String(text).toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [];
+  const key = all.filter((w) => w.length > 2 && !SEARCH_FILLER.has(w));
+  return key.length ? key : all;
+}
+
+/** False when most results never mention a word of the question, i.e. the feed sent unrelated pages. */
+function isOnTopic(results, words) {
+  const hits = results.filter((r) => {
+    const text = `${r.title} ${r.snippet} ${r.url}`.toLowerCase();
+    const tokens = new Set(text.match(/[\p{L}\p{M}\p{N}]+/gu));
+    return words.some((w) => (w.length > 3 ? text.includes(w) : tokens.has(w)));
+  });
+  return hits.length > 0 && hits.length >= results.length / 2;
+}
+
+/** 'hi' or 'bn' when the text is written in that script, else 'en'. */
+function searchLanguage(text) {
+  if (/\p{Script=Devanagari}/u.test(text)) return 'hi';
+  if (/\p{Script=Bengali}/u.test(text)) return 'bn';
+  return 'en';
+}
+
 async function searchBing(query, limit, signal) {
   const url = `https://www.bing.com/search?format=rss&count=${Math.min(10, limit + 2)}&q=${encodeURIComponent(query)}`;
   const { res } = await safeFetch(url, { signal, timeoutMs: 12000 });
@@ -547,7 +574,9 @@ async function searchBing(query, limit, signal) {
 }
 
 async function searchGoogleNews(query, limit, signal) {
-  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`;
+  const lang = searchLanguage(query);
+  const edition = lang === 'en' ? 'hl=en-US&gl=US&ceid=US:en' : `hl=${lang}&gl=IN&ceid=IN:${lang}`;
+  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${edition}`;
   const { res } = await safeFetch(url, { signal, timeoutMs: 12000 });
   if (!res.ok) throw new Error(`Google News returned ${res.status}`);
   const xml = await readLimited(res, 1_500_000);
@@ -566,15 +595,16 @@ async function searchGoogleNews(query, limit, signal) {
 }
 
 async function searchWikipedia(query, limit, signal) {
-  const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=${limit}`;
+  const host = `${searchLanguage(query)}.wikipedia.org`;
+  const url = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=${limit}`;
   const { res } = await safeFetch(url, { signal, timeoutMs: 10000, headers: { Accept: 'application/json' } });
   if (!res.ok) throw new Error(`Wikipedia returned ${res.status}`);
   const j = await res.json();
   return asArray(j?.query?.search).map((it) => ({
     title: it.title,
-    url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(it.title).replace(/ /g, '_'))}`,
+    url: `https://${host}/wiki/${encodeURIComponent(String(it.title).replace(/ /g, '_'))}`,
     snippet: decodeEntities(it.snippet),
-    source: 'en.wikipedia.org',
+    source: host,
   }));
 }
 
@@ -585,8 +615,16 @@ async function implWebSearch(args, ctx) {
   const results = [];
   const errors = [];
 
+  // Bing's free feed answers some wordings with random pages. The key words alone, or in reverse, usually work.
+  const words = searchWords(query);
   try {
-    results.push(...(await searchBing(query, limit, ctx.signal)));
+    for (const wording of new Set([query, words.join(' '), [...words].reverse().join(' ')])) {
+      const found = await searchBing(wording, limit, ctx.signal);
+      if (isOnTopic(found, words)) {
+        results.push(...found);
+        break;
+      }
+    }
   } catch (e) {
     if (ctx.signal?.aborted) throw e;
     errors.push(`web index: ${e.message}`);
@@ -729,7 +767,7 @@ async function implReadUrl(args, ctx) {
 
 let quickJsPromise = null;
 function getRuntime() {
-  if (!quickJsPromise) quickJsPromise = getQuickJS();
+  if (!quickJsPromise) quickJsPromise = newQuickJSWASMModule();
   return quickJsPromise;
 }
 
@@ -748,6 +786,8 @@ function safeDump(ctx, handle) {
     return '[unserializable value]';
   }
 }
+
+const SANDBOX_TIMEOUT = 'Execution timed out after 4 seconds. Check for infinite loops.';
 
 async function runSandboxedJs(code, signal) {
   const QuickJS = await getRuntime();
@@ -788,7 +828,41 @@ async function runSandboxedJs(code, signal) {
     ctx.setProp(ctx.global, 'print', printFn);
     printFn.dispose();
 
-    const result = ctx.evalCode(String(code));
+    const source = String(code);
+    let result = ctx.evalCode(source);
+    if (result.error && /\bawait\b/.test(source) && ctx.getProp(result.error, 'name').consume(ctx.getString) === 'SyntaxError') {
+      // await outside a function: run the code as the body of an async function (print results with console.log).
+      result.error.dispose();
+      result = ctx.evalCode(`(async () => {\n${source}\n})()`);
+    }
+    if (!result.error) {
+      // Async code: run what is waiting, then read the promise's value (or its error).
+      // Small batches, so an endless chain of promises stops at the deadline and its memory can be freed.
+      let jobs = runtime.executePendingJobs(200);
+      while (!jobs.error && runtime.hasPendingJob()) {
+        jobs.dispose();
+        if (Date.now() > deadline) {
+          result.value.dispose();
+          throw new Error(SANDBOX_TIMEOUT);
+        }
+        jobs = runtime.executePendingJobs(200);
+      }
+      if (jobs.error) {
+        result.value.dispose();
+        result = jobs;
+      } else {
+        jobs.dispose();
+        const state = ctx.getPromiseState(result.value);
+        if (state.type === 'pending') {
+          result.value.dispose();
+          return { error: 'The code is still waiting for a promise that never finishes. Timers and network are not available here.', logs };
+        }
+        if (!state.notAPromise) {
+          result.value.dispose();
+          result = state;
+        }
+      }
+    }
     if (result.error) {
       const err = ctx.dump(result.error);
       result.error.dispose();
@@ -799,7 +873,7 @@ async function runSandboxedJs(code, signal) {
           e.name = 'AbortError';
           throw e;
         }
-        throw new Error('Execution timed out after 4 seconds. Check for infinite loops.');
+        throw new Error(SANDBOX_TIMEOUT);
       }
       const name = err?.name ? `${err.name}: ` : '';
       const where = err?.stack ? `\n${String(err.stack).split('\n').slice(0, 4).join('\n')}` : '';
@@ -817,7 +891,7 @@ async function runSandboxedJs(code, signal) {
     try {
       runtime.dispose();
     } catch {
-      /* ignore */
+      quickJsPromise = null; // the engine could not clean up (a huge promise chain does that), so the next run gets a new one
     }
   }
 }

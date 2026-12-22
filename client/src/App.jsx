@@ -10,6 +10,7 @@ import Workspace from './pages/Workspace.jsx';
 import KarjakStudio from './pages/KarjakStudio.jsx';
 import Autopilot from './pages/Autopilot.jsx';
 import Library from './pages/Library.jsx';
+import Insights from './pages/Insights.jsx';
 import Settings from './pages/Settings.jsx';
 import { startTilt } from './lib/tilt.js';
 
@@ -88,6 +89,7 @@ export default function App() {
               <Route path="/karjak" element={<KarjakStudio />} />
               <Route path="/autopilot" element={<Autopilot />} />
               <Route path="/library" element={<Library />} />
+              <Route path="/insights" element={<Insights />} />
               <Route path="/settings" element={<Settings />} />
             </Route>
           </Route>

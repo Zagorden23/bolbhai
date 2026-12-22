@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  BarChart3,
   Check,
   Clock,
   Library,
@@ -25,6 +26,7 @@ import { Logo, LogoMark } from './Logo.jsx';
 import CommandPalette from './CommandPalette.jsx';
 import ConfirmDialog from './ConfirmDialog.jsx';
 import KarjakCapsule from './KarjakCapsule.jsx';
+import WordSuggest from './WordSuggest.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { cn, initials, timeAgo } from '../lib/utils.js';
@@ -34,12 +36,13 @@ const NAV = [
   { to: '/app', label: 'Chat', icon: MessageSquare, end: false, match: (p) => p.startsWith('/app') },
   { to: '/autopilot', label: 'Autopilot', icon: Zap },
   { to: '/library', label: 'Library', icon: Library },
+  { to: '/insights', label: 'Insights', icon: BarChart3 },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
 const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 
-const PAGE_TITLES = { '/karjak': 'Karjak Live', '/app': 'Workspace', '/autopilot': 'Autopilot', '/library': 'Library', '/settings': 'Settings' };
+const PAGE_TITLES = { '/karjak': 'Karjak Live', '/app': 'Workspace', '/autopilot': 'Autopilot', '/library': 'Library', '/insights': 'Insights', '/settings': 'Settings' };
 
 function sortConversations(list) {
   return [...list].sort((a, b) => {
@@ -49,7 +52,7 @@ function sortConversations(list) {
 }
 
 export default function AppShell() {
-  const { user, logout, notify } = useApp();
+  const { user, logout, notify, words } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const [conversations, setConversations] = useState([]);
@@ -61,6 +64,7 @@ export default function AppShell() {
   const [deleting, setDeleting] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const renameRef = useRef(null);
+  const searchRef = useRef(null);
 
   const refreshConversations = useCallback(async (q = '') => {
     try {
@@ -228,13 +232,14 @@ export default function AppShell() {
           </div>
           <div className="side-search">
             <Search size={14} />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats…" aria-label="Search conversations" />
+            <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats…" aria-label="Search conversations" />
             {query ? (
               <button type="button" onClick={() => setQuery('')} aria-label="Clear search">
                 <X size={12} />
               </button>
             ) : null}
           </div>
+          <WordSuggest texts={words.chats} value={query} onChange={setQuery} inputRef={searchRef} />
 
           <div className="convo-list">
             {listLoading ? (

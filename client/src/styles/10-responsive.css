@@ -421,18 +421,8 @@
     display: none;
   }
 
-  /* Model menu anchors to the header so it never clips off-screen ----------- */
-  .model-picker {
-    position: static;
-  }
-
-  .model-menu {
-    top: calc(100% + 6px);
-    right: 10px;
-    left: 10px;
-    width: auto;
-    max-width: none;
-  }
+  /* Model/effort menus are portalled + viewport-clamped in JS (PickerMenu),
+     so no header anchoring is needed at any width. */
 
   .model-btn-text strong,
   .model-btn-text em {

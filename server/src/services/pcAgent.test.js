@@ -58,7 +58,7 @@ test('a run on the PC streams text and tools, and a permission waits for the use
       deliverDesktopResult('pc1', { id: run.id, ok: true, stopReason: 'end_turn', usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } });
     }
   });
-  await tick();
+  for (let i = 0; i < 200 && !bridgeStatus('pc1').engines?.length; i += 1) await tick();
   assert.deepEqual(bridgeStatus('pc1').engines, [
     { id: 'opencode', name: 'OpenCode', error: '', models: [{ id: 'opencode:opencode/a-free', name: 'A Free', free: true }] },
   ]);

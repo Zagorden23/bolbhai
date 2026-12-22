@@ -323,7 +323,36 @@ function computer({ rig, gold, silver, lit, lamp, glow }) {
   };
 }
 
-const SHAPES = { sphere, clock, shelf, gyro, computer };
+/** Insights: the 24 hours of a day as a ring of bars that rise and fall. */
+function day({ rig, gold, silver, lit }) {
+  const dial = new Group();
+  dial.rotation.x = 0.5;
+  const post = new BoxGeometry(0.16, 1, 0.16).translate(0, 0.5, 0); // grows from its foot
+  const bars = Array.from({ length: 24 }, (_, i) => {
+    const bar = new Mesh(post, i % 6 ? gold : lit);
+    const a = (i / 24) * TURN;
+    bar.position.set(Math.cos(a) * 1.42, -0.5, Math.sin(a) * 1.42);
+    bar.rotation.y = -a;
+    return bar;
+  });
+  const floor = new Group();
+  floor.add(ring(1.72, 0.03, gold, 2), marks(24, 1.6, [0.1, 0.02, 0.05], silver));
+  floor.rotation.x = Math.PI / 2;
+  floor.position.y = -0.5;
+  const core = new Mesh(new IcosahedronGeometry(0.34, 1), lit);
+  dial.add(floor, core, wireCage(0.56), ...bars);
+  rig.add(dial);
+
+  return (turn) => {
+    dial.rotation.y = turn * 0.35;
+    core.rotation.set(turn * 0.6, turn * 0.8, 0);
+    bars.forEach((bar, i) => {
+      bar.scale.y = 0.5 + Math.sin(turn * 1.3 + i * 0.52) * 0.24 + Math.sin(turn * 0.7 + i * 1.31) * 0.16;
+    });
+  };
+}
+
+const SHAPES = { sphere, clock, shelf, gyro, computer, day };
 
 /** Draws one of BolBhai's emblems inside `host`. */
 export function mountOrrery(host, shape = 'sphere') {

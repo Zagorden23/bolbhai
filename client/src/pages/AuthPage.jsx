@@ -109,7 +109,7 @@ function PasswordField({ label, value, onChange, autoComplete = 'current-passwor
 }
 
 export default function AuthPage({ mode = 'signin' }) {
-  const { user, setUser, notify } = useApp();
+  const { user, setUser, notify, signedOutWhy } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -585,6 +585,7 @@ export default function AuthPage({ mode = 'signin' }) {
           <p>Pick up where you left off — your chats, artifacts and automations are waiting.</p>
         </div>
         <FormError>{error}</FormError>
+        <FormNotice>{signedOutWhy}</FormNotice>
         <form className="auth-form" onSubmit={submitSignin} noValidate>
           <label className="field">
             <span>Email address</span>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
+  AudioLines,
   Brain,
   Check,
   CheckCircle2,
@@ -66,6 +67,7 @@ function prefsFromUser(user) {
     defaultModel: p.defaultModel || '',
     effort: p.effort || 'auto',
     voiceOutput: Boolean(p.voiceOutput),
+    voice: p.voice || 'female',
     memoryEnabled: p.memoryEnabled !== false,
     autoScreenContext: Boolean(p.autoScreenContext),
     guardMode: p.guardMode !== false,
@@ -877,6 +879,28 @@ export default function Settings() {
                         checked={prefs.voiceOutput}
                         onChange={(v) => setPrefs((p) => ({ ...p, voiceOutput: v }))}
                       />
+                      <div className="pref-toggle-row">
+                        <span className="pref-toggle-icon tint-cyan">
+                          <AudioLines size={17} />
+                        </span>
+                        <div className="pref-toggle-copy">
+                          <strong>Voice of the assistant</strong>
+                          <span>Used in live voice calls and when answers are read aloud.</span>
+                        </div>
+                        <div className="segmented" role="group" aria-label="Voice of the assistant">
+                          {['female', 'male'].map((voice) => (
+                            <button
+                              key={voice}
+                              type="button"
+                              className={cn('segmented-btn', prefs.voice === voice && 'is-active')}
+                              aria-pressed={prefs.voice === voice}
+                              onClick={() => setPrefs((p) => ({ ...p, voice }))}
+                            >
+                              {voice === 'female' ? 'Female' : 'Male'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                       <ToggleRow
                         icon={MonitorUp}
                         tint="amber"

@@ -16,6 +16,8 @@ import { accountRouter } from './routes/account.js';
 import { metaRouter } from './routes/meta.js';
 import { karjakRouter } from './routes/karjak.js';
 import { bridgeRouter } from './routes/bridge.js';
+import { insightsRouter } from './routes/insights.js';
+import { voiceRouter } from './routes/voice.js';
 import { isDbReady } from './db.js';
 import { log } from './utils/logger.js';
 
@@ -58,6 +60,7 @@ export function createApp() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    if (isProd) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=()');
     res.setHeader('X-BolBhai-Version', APP_VERSION);
     next();
@@ -102,6 +105,8 @@ export function createApp() {
   app.use('/api/meta', metaRouter);
   app.use('/api/karjak', karjakRouter);
   app.use('/api/bridge', bridgeRouter);
+  app.use('/api/insights', insightsRouter);
+  app.use('/api/voice', voiceRouter);
 
   app.use('/api', (req, res) => {
     res.status(404).json({ error: 'API route not found.' });

@@ -9,6 +9,9 @@ node_modules/
 *.pem
 *.key
 
+# downloaded bridge copy (canonical one lives in bridge/)
+/bolbhai-bridge.mjs
+
 # build output
 client/dist/
 dist/

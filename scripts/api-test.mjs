@@ -157,6 +157,11 @@ async function main() {
   const assetBuf = Buffer.from(await assetRes.arrayBuffer());
   ok('asset stream', assetRes.status === 200 && assetRes.headers.get('content-type') === 'image/png' && assetBuf.length === png.length);
 
+  const hindi = new FormData();
+  hindi.append('file', new Blob(['नमस्ते'], { type: 'text/plain' }), 'सूची.txt');
+  const upHindi = await api('/api/assets', { method: 'POST', form: hindi });
+  ok('upload keeps a Hindi file name', upHindi.data.asset?.name === 'सूची.txt', JSON.stringify(upHindi.data));
+
   const art = await api('/api/artifacts', {
     method: 'POST',
     body: { title: 'Smoke Artifact', kind: 'html', description: 'Testing CRUD', content: '<!doctype html><h1>Hello</h1>' },
@@ -262,8 +267,15 @@ async function main() {
   // Export + password + account erase.
   const exp = await api('/api/account/export');
   ok('account export', exp.status === 200 && exp.data.user?.email === email && Array.isArray(exp.data.messages));
+  const thisDevice = cookie;
+  await api('/api/auth/login', { method: 'POST', body: { email, password } });
+  const otherDevice = cookie;
+  cookie = thisDevice;
   const pw = await api('/api/account/password', { method: 'POST', body: { currentPassword: password, newPassword: 'Newpass456' } });
   ok('password change', pw.status === 200);
+  ok('password change keeps this device signed in', (await api('/api/auth/me')).status === 200);
+  cookie = otherDevice;
+  ok('password change signs out the other devices', (await api('/api/auth/me')).status === 401);
   await api('/api/auth/logout', { method: 'POST' });
   cookie = '';
   const loginOld = await api('/api/auth/login', { method: 'POST', body: { email, password } });

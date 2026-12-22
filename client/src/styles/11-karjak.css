@@ -216,7 +216,12 @@
     radial-gradient(circle at 86% 12%, rgba(255, 179, 71, 0.08), transparent 38%);
 }
 
+/* Positioned + layered above .sd-grid: without this the topbar's
+   backdrop-filter stacking context (z-index auto) let grid descendants
+   (stage overlays/cursor/approvals) paint over header content. */
 .sd-topbar {
+  position: relative;
+  z-index: 50;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -233,6 +238,7 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 .sd-title-group {
   display: flex;
@@ -297,6 +303,8 @@
   box-shadow: 0 0 0 1px rgba(92, 225, 255, 0.34) inset;
 }
 .sd-grid {
+  position: relative;
+  z-index: 0;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -743,11 +751,13 @@
 }
 .sd-dock-tabs button {
   flex: 1;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   padding: 7px 8px;
+  white-space: nowrap;
   border-radius: 9px;
   border: 1px solid transparent;
   background: transparent;
@@ -1039,6 +1049,11 @@
   }
   .sd-landing-canvas {
     grid-template-columns: 1fr;
+  }
+  .sd-dock-tabs button {
+    font-size: 11.5px;
+    padding: 7px 4px;
+    gap: 4px;
   }
 }
 

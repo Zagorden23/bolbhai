@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { User } from '../models/User.js';
+import { Activity } from '../models/Activity.js';
 import {
   hashPassword,
   verifyPassword,
@@ -10,7 +11,7 @@ import {
   otpCode,
 } from '../utils/crypto.js';
 import { asyncHandler, cleanString, isEmail, HttpError } from '../utils/validate.js';
-import { SESSION_COOKIE, JWT_EXPIRES_DAYS, isProd, MAIL_CONFIGURED, EXPOSE_DEV_OTP } from '../config.js';
+import { SESSION_COOKIE, SESSION_IDLE_MS, isProd, MAIL_CONFIGURED, EXPOSE_DEV_OTP } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 import { sendOtpEmail, mailConfigured, logMailFailure } from '../services/mailer.js';
 import { publicConfig } from '../config.js';
@@ -34,15 +35,36 @@ const otpLimiter = rateLimit({
   message: { error: 'Too many code requests. Please wait a few minutes and try again.' },
 });
 
+// Counts per account, not per IP address, so a bot that guesses one password from many addresses is stopped too.
+const wrongPasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => normalizeEmail(req.body?.email),
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many wrong passwords for this account. Wait 15 minutes, or reset your password.' },
+});
+
+// Stops a bot from filling the app with fake accounts.
+const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 20,
+  skipFailedRequests: true,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many new accounts from this network. Please try again in an hour.' },
+});
+
 const AVATAR_COLORS = ['#ffb347', '#7cf5c4', '#8b9cff', '#ff8aa8', '#5ad1ff', '#ffd166', '#c4a1ff', '#ff9f7a'];
 
-function setSession(res, user) {
-  const token = signSession(user);
+export function setSession(res, user, exp) {
+  const token = signSession(user, exp);
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
     secure: isProd,
-    maxAge: JWT_EXPIRES_DAYS * 24 * 60 * 60 * 1000,
+    maxAge: SESSION_IDLE_MS,
     path: '/',
   });
 }
@@ -122,6 +144,7 @@ authRouter.get('/me', requireAuth, (req, res) => {
 authRouter.post(
   '/register',
   authLimiter,
+  signupLimiter,
   asyncHandler(async (req, res) => {
     const name = cleanString(req.body?.name, 60);
     const email = normalizeEmail(req.body?.email);
@@ -156,6 +179,7 @@ authRouter.post(
 authRouter.post(
   '/login',
   authLimiter,
+  wrongPasswordLimiter,
   asyncHandler(async (req, res) => {
     const email = normalizeEmail(req.body?.email);
     const password = String(req.body?.password || '');
@@ -163,10 +187,25 @@ authRouter.post(
     const user = await User.findOne({ email });
     const ok = user ? await verifyPassword(password, user.passwordHash) : false;
     if (!ok) throw new HttpError(401, 'Incorrect email or password.');
-    user.lastActiveAt = new Date();
-    await user.save();
     setSession(res, user);
     res.json({ user: user.toPublic() });
+  }),
+);
+
+// The page calls this at most once a minute, and only after a real click, key press or movement.
+authRouter.post(
+  '/activity',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const now = new Date();
+    setSession(res, req.user, req.sessionExp);
+    // Two open tabs report the same minute twice; only the first one counts.
+    const { modifiedCount } = await User.updateOne(
+      { _id: req.user._id, lastActiveAt: { $not: { $gt: new Date(now - 50_000) } } },
+      { $set: { lastActiveAt: now } },
+    );
+    if (modifiedCount) await Activity.countMinute(req.user._id, now);
+    res.json({ ok: true });
   }),
 );
 
@@ -259,6 +298,7 @@ authRouter.post(
     const password = validatePassword(req.body?.password);
     const user = await loadOtpUser(email, req.body?.code, 'reset');
     user.passwordHash = await hashPassword(password);
+    user.sessionVersion = (user.sessionVersion || 0) + 1;
     clearOtp(user);
     await user.save();
     setSession(res, user);

@@ -184,11 +184,15 @@
   transform: rotate(180deg);
 }
 
+/* Portalled to <body> and positioned `fixed` by PickerMenu (left/top/width/
+   max-height are set inline from the button's rect). z-index 900 sits above
+   page headers, the Karjak capsule (80) and stage overlays (<=40), and below
+   toasts (1000) and modals (2100+). */
 .model-menu {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 70;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 900;
   width: 348px;
   max-width: min(348px, calc(100vw - 28px));
   max-height: min(560px, calc(100dvh - 110px));

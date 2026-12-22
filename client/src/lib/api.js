@@ -7,10 +7,10 @@ export class ApiError extends Error {
   }
 }
 
-function emitUnauthorized(path) {
+function emitUnauthorized(path, reason = '') {
   if (typeof window === 'undefined') return;
   if (path.startsWith('/auth/login') || path.startsWith('/auth/register') || path.startsWith('/auth/me')) return;
-  window.dispatchEvent(new CustomEvent('bb:unauthorized'));
+  window.dispatchEvent(new CustomEvent('bb:unauthorized', { detail: reason }));
 }
 
 async function parseResponse(res, path) {
@@ -24,7 +24,7 @@ async function parseResponse(res, path) {
     }
   }
   if (!res.ok) {
-    if (res.status === 401) emitUnauthorized(path);
+    if (res.status === 401) emitUnauthorized(path, data?.error);
     const message =
       (typeof data === 'object' && data?.error) ||
       (res.status === 413 ? 'That file is too large.' : `Request failed (${res.status}).`);
@@ -69,6 +69,7 @@ export const api = {
  * Calls onEvent for every parsed JSON event.
  */
 export async function streamChat(payload, { signal, onEvent } = {}) {
+  window.dispatchEvent(new Event('bb:activity')); // a request by voice or shortcut counts as activity too
   let res;
   try {
     res = await fetch('/api/chat', {
@@ -90,7 +91,7 @@ export async function streamChat(payload, { signal, onEvent } = {}) {
     } catch {
       /* ignore */
     }
-    if (res.status === 401) emitUnauthorized('/chat');
+    if (res.status === 401) emitUnauthorized('/chat', data?.error);
     throw new ApiError(data?.error || `The run could not start (${res.status}).`, res.status, data?.code || '');
   }
   if (!res.body) throw new ApiError('Streaming is not supported by this browser.', 0, 'no_stream');

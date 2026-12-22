@@ -5,25 +5,29 @@ import {
   Eye,
   EyeOff,
   Mic,
-  MicOff,
   MousePointerClick,
   PanelTopClose,
+  PhoneOff,
   Send,
   Sparkles,
   Square,
   Zap,
 } from 'lucide-react';
+import { BrandName } from './Logo.jsx';
 import VoiceWaveform from './VoiceWaveform.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
+import { startTalk } from '../lib/voice.js';
 
 /**
  * Floating Karjak Top Capsule — accessible on every workspace route via Ctrl+Shift+Space.
- * Docks Top-Left / Top-Center / Top-Right, supports Ctrl+D voice/text flip,
+ * Docks Top-Left / Top-Center / Top-Right, holds the live voice call (Ctrl+D or the bb:talk event),
  * Esc x2 emergency stop, and dispatches live prompts directly into Karjak Live.
  */
+const TALK_STATES = { connecting: 'Opening the line. You can start talking.', listening: 'Listening', thinking: 'Looking it up', speaking: 'Speaking. Talk over me any time.' };
+
 export default function KarjakCapsule() {
-  const { notify } = useApp();
+  const { user, setUser, notify } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -32,10 +36,13 @@ export default function KarjakCapsule() {
   const [mode, setMode] = useState('guide');
   const [visionHeld, setVisionHeld] = useState(false);
   const [prompt, setPrompt] = useState('');
-  const [listening, setListening] = useState(false);
+  const [talk, setTalk] = useState(null); // { state, stream, heard, said, mood } while a voice call is open
 
   const inputRef = useRef(null);
-  const recRef = useRef(null);
+  const talkRef = useRef(null);
+  // A call outlives many renders, so its callbacks read the page and the blindfold from here.
+  const nowRef = useRef({});
+  nowRef.current = { path: location.pathname, visionHeld };
   const lastEscRef = useRef(0);
 
   useEffect(() => {
@@ -43,9 +50,9 @@ export default function KarjakCapsule() {
       if (e.ctrlKey && e.shiftKey && e.code === 'Space') {
         e.preventDefault();
         setOpen((v) => !v);
-      } else if (open && e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
+      } else if ((open || nowRef.current.path.startsWith('/karjak')) && e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
         e.preventDefault();
-        toggleMic();
+        toggleTalk();
       } else if (e.key === 'Escape') {
         const now = Date.now();
         if (now - lastEscRef.current < 850) {
@@ -57,9 +64,20 @@ export default function KarjakCapsule() {
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('bb:talk', toggleTalk);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('bb:talk', toggleTalk);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, listening]);
+  }, [open]);
+
+  useEffect(() => () => talkRef.current?.end(), []);
+
+  // A hidden capsule never keeps listening.
+  useEffect(() => {
+    if (!open) talkRef.current?.end();
+  }, [open]);
 
   useEffect(() => {
     const onToggle = () => setOpen((v) => !v);
@@ -72,6 +90,7 @@ export default function KarjakCapsule() {
   }, [open]);
 
   const emergencyStop = async () => {
+    talkRef.current?.end();
     window.dispatchEvent(new CustomEvent('bb:emergency-stop'));
     try {
       await api.post('/chat/emergency-stop', {});
@@ -81,43 +100,55 @@ export default function KarjakCapsule() {
     notify('Emergency Stop triggered — active runs & pending approvals halted.', 'warning');
   };
 
-  const toggleMic = () => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      notify('Browser speech recognition requires Chrome or Edge.', 'warning');
+  const launch = (text, launchMode) => {
+    const { path, visionHeld: held } = nowRef.current;
+    if (path === '/karjak') {
+      window.dispatchEvent(new CustomEvent('bb:karjak-command', { detail: { text, mode: launchMode, visionHeld: held } }));
+    } else {
+      navigate('/karjak', { state: { launchPrompt: text, launchMode, visionHeld: held } });
+    }
+  };
+
+  const beginTalk = () => {
+    const update = (patch) => setTalk((t) => t && { ...t, ...patch });
+    let failedToSave = false;
+    setTalk({ state: 'connecting', stream: null, heard: '', said: '', mood: '' });
+    talkRef.current = startTalk({
+      state: (state, stream) => update({ state, stream }),
+      heard: (heard) => update({ heard, said: '' }),
+      said: (said) => update({ said }),
+      mood: (mood) => update({ mood }),
+      task: ({ task, mode: taskMode }) => launch(String(task || ''), taskMode === 'act' ? 'act' : 'guide'),
+      notSaved: () => {
+        if (!failedToSave) notify('Part of this talk could not be saved to your chats.', 'warning');
+        failedToSave = true;
+      },
+      end: (message) => {
+        talkRef.current = null;
+        setTalk(null);
+        if (message) notify(message, 'warning');
+      },
+    });
+  };
+
+  const toggleTalk = () => {
+    if (talkRef.current) {
+      talkRef.current.end();
       return;
     }
-    if (listening) {
-      try {
-        recRef.current?.stop();
-      } catch {
-        /* ignore */
-      }
-      setListening(false);
-      return;
-    }
+    setOpen(true);
+    beginTalk();
+  };
+
+  const chooseVoice = async (voice) => {
     try {
-      const rec = new SR();
-      rec.lang = navigator.language || 'en-US';
-      rec.interimResults = true;
-      rec.continuous = false;
-      let finalStr = '';
-      rec.onresult = (ev) => {
-        let interim = '';
-        for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
-          const t = ev.results[i][0]?.transcript || '';
-          if (ev.results[i].isFinal) finalStr += t;
-          else interim += t;
-        }
-        setPrompt(`${finalStr}${interim}`.trim());
-      };
-      rec.onerror = () => setListening(false);
-      rec.onend = () => setListening(false);
-      recRef.current = rec;
-      rec.start();
-      setListening(true);
-    } catch {
-      setListening(false);
+      const data = await api.patch('/account/prefs', { voice });
+      setUser(data.user);
+      if (!talkRef.current) return;
+      talkRef.current.end(); // a voice is fixed for the length of a call
+      beginTalk();
+    } catch (err) {
+      notify(err?.message || 'Could not change the voice.', 'error');
     }
   };
 
@@ -130,11 +161,7 @@ export default function KarjakCapsule() {
       return;
     }
     setPrompt('');
-    if (location.pathname === '/karjak') {
-      window.dispatchEvent(new CustomEvent('bb:karjak-command', { detail: { text: clean, mode, visionHeld } }));
-    } else {
-      navigate('/karjak', { state: { launchPrompt: clean, launchMode: mode, visionHeld } });
-    }
+    launch(clean, mode);
     setOpen(false);
   };
 
@@ -170,13 +197,13 @@ export default function KarjakCapsule() {
 
         <button
           type="button"
-          className={`sd-cap-icon ${listening ? 'is-live' : ''}`}
-          onClick={toggleMic}
-          title="Voice / Text flip (Ctrl+D)"
-          aria-label="Toggle voice input"
+          className={`sd-cap-icon ${talk ? 'is-live' : ''}`}
+          onClick={toggleTalk}
+          title={talk ? 'End the voice call (Ctrl+D)' : 'Talk to BolBhai (Ctrl+D)'}
+          aria-label={talk ? 'End the voice call' : 'Talk to BolBhai'}
         >
-          {listening ? <MicOff size={14} /> : <Mic size={14} />}
-          <VoiceWaveform active={listening} compact />
+          {talk ? <PhoneOff size={14} /> : <Mic size={14} />}
+          {talk ? <VoiceWaveform stream={talk.stream} /> : <span>Talk</span>}
         </button>
 
         <form className="sd-cap-form" onSubmit={dispatchPrompt}>
@@ -184,7 +211,7 @@ export default function KarjakCapsule() {
             ref={inputRef}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder={listening ? 'Listening… speak naturally' : `Ask BolBhai to ${mode === 'act' ? 'do something' : 'guide you on screen'}…`}
+            placeholder={`Ask BolBhai to ${mode === 'act' ? 'do something' : 'guide you on screen'}…`}
             aria-label="Karjak quick command"
           />
           <button type="submit" className="sd-cap-send" title="Run in Karjak Live">
@@ -228,6 +255,44 @@ export default function KarjakCapsule() {
           <PanelTopClose size={14} />
         </button>
       </div>
+
+      {talk ? (
+        <div className={`sd-talk is-${talk.state}`}>
+          <div className="sd-talk-head">
+            <span className="sd-talk-dot" aria-hidden="true" />
+            <span className="sd-talk-state" role="status">
+              {TALK_STATES[talk.state]}
+            </span>
+            {talk.mood ? <span className="sd-talk-mood">You sound {talk.mood}</span> : null}
+            <div className="segmented" role="group" aria-label="Voice of the assistant">
+              {['female', 'male'].map((voice) => (
+                <button
+                  key={voice}
+                  type="button"
+                  className={`segmented-btn ${(user?.prefs?.voice || 'female') === voice ? 'is-active' : ''}`}
+                  aria-pressed={(user?.prefs?.voice || 'female') === voice}
+                  onClick={() => chooseVoice(voice)}
+                >
+                  {voice === 'female' ? 'Female' : 'Male'}
+                </button>
+              ))}
+            </div>
+          </div>
+          {talk.heard ? (
+            <p className="sd-talk-line">
+              <strong>You</strong> {talk.heard}
+            </p>
+          ) : null}
+          {talk.said ? (
+            <p className="sd-talk-line is-reply">
+              <strong>
+                <BrandName />
+              </strong>{' '}
+              {talk.said}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

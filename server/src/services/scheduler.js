@@ -57,6 +57,7 @@ async function executeClaimed(schedule, run, trigger) {
       mode,
       model,
       status: 'done',
+      runId: `autopilot_${run._id}`, // not typed by the user, so it never counts as a habit
     });
 
     const emit = () => {};
@@ -175,11 +176,31 @@ export async function triggerManualRun(schedule) {
   return run;
 }
 
+/** Runs cut off by a server restart would show "running" for ever; after the lock time they are marked failed. */
+async function failInterruptedRuns(now) {
+  const cutoff = new Date(now.getTime() - STALE_LOCK_MS);
+  const stuck = await ScheduleRun.find({
+    status: { $in: ['queued', 'running'] },
+    createdAt: { $lt: cutoff },
+    scheduleId: { $nin: [...runningIds] },
+  }).select('scheduleId');
+  if (!stuck.length) return;
+  await ScheduleRun.updateMany(
+    { _id: { $in: stuck.map((r) => r._id) } },
+    { $set: { status: 'failed', error: 'The server restarted during this run. Press Run now to try again.', finishedAt: now } },
+  );
+  await Schedule.updateMany(
+    { _id: { $in: stuck.map((r) => r.scheduleId) }, lastStatus: { $in: ['queued', 'running'] }, lockedAt: { $lt: cutoff } },
+    { $set: { lastStatus: 'failed', lockedAt: null } },
+  );
+}
+
 export async function tickScheduler() {
   if (ticking) return;
   ticking = true;
   try {
     const now = new Date();
+    await failInterruptedRuns(now);
     const due = await Schedule.find({
       enabled: true,
       nextRunAt: { $lte: now },

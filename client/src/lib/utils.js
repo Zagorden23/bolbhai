@@ -238,20 +238,32 @@ export function stripMarkdown(text = '') {
     .trim();
 }
 
+// `on` is true during a live voice call: nothing else may talk then. `gender` follows the user's setting.
+export const voiceCall = { on: false, gender: 'female' };
+
+// Browsers do not say whether a voice is male or female, so the names have to tell.
+const VOICE_NAMES = {
+  male: /\bmale\b|david|mark|george|ravi|hemant|prabhat|madhur|bashkar|guy|ryan|daniel|rishi|james|thomas/i,
+  female: /female|zira|hazel|susan|heera|kalpana|neerja|swara|tanishaa|samantha|karen|moira|tessa|veena|lekha|aria|jenny|sonia|libby|google (us english|हिन्दी|বাংলা)/i,
+};
+
 let currentUtterance = null;
 export function speakText(text, { onEnd } = {}) {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  if (typeof window === 'undefined' || !('speechSynthesis' in window) || voiceCall.on) return false;
   try {
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(stripMarkdown(text).slice(0, 4500));
-    const voices = window.speechSynthesis.getVoices();
-    const preferred =
-      voices.find((v) => /en-IN|en-GB|en-US/i.test(v.lang) && /google|natural|online/i.test(v.name)) ||
-      voices.find((v) => /^en/i.test(v.lang)) ||
-      voices[0];
-    if (preferred) utter.voice = preferred;
+    const spoken = stripMarkdown(text).slice(0, 4500);
+    const utter = new SpeechSynthesisUtterance(spoken);
+    const lang = /[\u0900-\u097F]/.test(spoken) ? 'hi' : /[\u0980-\u09FF]/.test(spoken) ? 'bn' : 'en';
+    const voices = window.speechSynthesis
+      .getVoices()
+      .filter((v) => v.lang.toLowerCase().startsWith(lang))
+      .sort((a, b) => /google|natural|online/i.test(b.name) - /google|natural|online/i.test(a.name));
+    const match = voices.find((v) => VOICE_NAMES[voiceCall.gender].test(v.name));
+    utter.lang = lang === 'en' ? 'en-US' : `${lang}-IN`;
+    if (match || voices[0]) utter.voice = match || voices[0];
     utter.rate = 1.03;
-    utter.pitch = 1;
+    utter.pitch = match ? 1 : voiceCall.gender === 'male' ? 0.8 : 1.15; // no such voice on this device: get closer by pitch
     utter.onend = () => {
       currentUtterance = null;
       onEnd?.();

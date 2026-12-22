@@ -3,7 +3,7 @@ import { AlertTriangle, Check, Copy, Feather, Loader2, Sparkles, Square, Volume2
 import Markdown from './Markdown.jsx';
 import ToolCard from './ToolCard.jsx';
 import { BrandName, LogoMark } from './Logo.jsx';
-import { copyText, formatDuration, formatNumber, formatDateTime, speakText, stopSpeaking, stripMarkdown } from '../lib/utils.js';
+import { voiceCall, copyText, formatDuration, formatNumber, formatDateTime, speakText, stopSpeaking, stripMarkdown } from '../lib/utils.js';
 import { modelName } from '../lib/models.js';
 import { useApp } from '../context/AppContext.jsx';
 
@@ -79,7 +79,7 @@ export default function Message({ message, streaming = false, statusNote = '', o
     if (!footerText.trim()) return;
     const started = speakText(footerText, { onEnd: () => setSpeaking(false) });
     if (!started) {
-      notify('Voice output is not supported in this browser.', 'warning');
+      notify(voiceCall.on ? 'End the voice call first, then press Listen.' : 'Voice output is not supported in this browser.', 'warning');
       return;
     }
     setSpeaking(true);

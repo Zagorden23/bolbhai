@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import jwt from 'jsonwebtoken';
-import { JWT_SECRET, JWT_EXPIRES_DAYS } from '../config.js';
+import { JWT_SECRET, JWT_EXPIRES_DAYS, SESSION_IDLE_MS } from '../config.js';
 
 const scrypt = promisify(crypto.scrypt);
 const SCRYPT_KEYLEN = 64;
@@ -50,11 +50,9 @@ export function safeEqual(a, b) {
   return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
 }
 
-export function signSession(user) {
-  return jwt.sign({ sub: String(user._id), email: user.email }, JWT_SECRET, {
-    expiresIn: `${JWT_EXPIRES_DAYS}d`,
-    issuer: 'bolbhai',
-  });
+/** `exp` (in seconds) keeps the end date of a session that is only being kept alive. */
+export function signSession(user, exp = Math.floor(Date.now() / 1000) + JWT_EXPIRES_DAYS * 24 * 60 * 60) {
+  return jwt.sign({ sub: String(user._id), email: user.email, sv: user.sessionVersion || 0, exp }, JWT_SECRET, { issuer: 'bolbhai' });
 }
 
 export function verifySession(token) {
@@ -63,6 +61,11 @@ export function verifySession(token) {
   } catch {
     return null;
   }
+}
+
+/** True when nobody used the session for 30 minutes: every activity signs it again with a new `iat`. */
+export function isIdle(payload, now = Date.now()) {
+  return now - (payload.iat || 0) * 1000 > SESSION_IDLE_MS;
 }
 
 export function otpCode() {

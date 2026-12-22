@@ -1,17 +1,72 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Check, ChevronDown, Laptop, Loader2, Sparkles } from 'lucide-react';
 import { cn } from '../lib/utils.js';
 import { EFFORTS, isPcModel, modelName, useBridge } from '../lib/models.js';
 
-/** Button + dropdown shared by the model and the effort picker. */
-function PickerMenu({ label, sub, glyph, title, head, headNote, foot, disabled, open, setOpen, children }) {
+/**
+ * Button + dropdown shared by the model and the effort picker.
+ *
+ * The menu is portalled to <body> and positioned `fixed` from the button's
+ * rect (clamped to the viewport, flipping above the button when there is no
+ * room below). It used to be absolutely positioned inside the page header,
+ * so ancestors trapped it: Karjak's topbar had no positioning/z-index of its
+ * own (its menu painted under the stage/dock layers below it, and on narrow
+ * screens the menu anchored to whatever positioned ancestor it could find),
+ * and `overflow: hidden` shells clipped it. A portal escapes all of that —
+ * the menu always paints above the header, the stage toolbar and the dock
+ * tabs it overlaps, and dismissing it leaves those tabs untouched.
+ */
+function PickerMenu({ label, sub, glyph, title, head, headNote, foot, disabled, open, setOpen, align = 'end', children }) {
   const ref = useRef(null);
+  const btnRef = useRef(null);
+  const menuRef = useRef(null);
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const place = (e) => {
+      const btn = btnRef.current;
+      const menu = menuRef.current;
+      if (!btn || !menu || e?.target === menu) return;
+      const r = btn.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const PAD = 10;
+      const GAP = 8;
+      const width = Math.min(348, vw - PAD * 2);
+      let left = align === 'start' ? r.left : r.right - width;
+      left = Math.max(PAD, Math.min(left, Math.max(PAD, vw - PAD - width)));
+      const below = vh - r.bottom - GAP - PAD;
+      const above = r.top - GAP - PAD;
+      const flip = below < 240 && above > below;
+      menu.style.width = `${width}px`;
+      menu.style.left = `${left}px`;
+      menu.style.maxHeight = `${Math.max(160, Math.min(560, flip ? above : below))}px`;
+      if (flip) {
+        menu.style.top = 'auto';
+        menu.style.bottom = `${vh - r.top + GAP}px`;
+        menu.style.transformOrigin = align === 'start' ? 'bottom left' : 'bottom right';
+      } else {
+        menu.style.bottom = 'auto';
+        menu.style.top = `${r.bottom + GAP}px`;
+        menu.style.transformOrigin = align === 'start' ? 'top left' : 'top right';
+      }
+      menu.style.visibility = 'visible';
+    };
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+    };
+  }, [open, align]);
 
   useEffect(() => {
     if (!open) return undefined;
     const onDoc = (e) => {
-      if (!ref.current?.contains(e.target)) setOpen(false);
+      if (!ref.current?.contains(e.target) && !menuRef.current?.contains(e.target)) setOpen(false);
     };
     const onKey = (e) => {
       if (e.key !== 'Escape') return;
@@ -33,6 +88,7 @@ function PickerMenu({ label, sub, glyph, title, head, headNote, foot, disabled, 
   return (
     <div className="model-picker" ref={ref}>
       <button
+        ref={btnRef}
         type="button"
         className={cn('model-btn', open && 'is-open')}
         onClick={() => setOpen((v) => !v)}
@@ -49,16 +105,19 @@ function PickerMenu({ label, sub, glyph, title, head, headNote, foot, disabled, 
         </span>
         <ChevronDown size={14} className={cn('model-btn-chev', open && 'open')} />
       </button>
-      {open ? (
-        <div className="model-menu" role="listbox" aria-label={title}>
-          <div className="model-menu-head">
-            <span>{head}</span>
-            <em>{headNote}</em>
-          </div>
-          {children}
-          {foot ? <div className="model-menu-foot">{foot}</div> : null}
-        </div>
-      ) : null}
+      {open
+        ? createPortal(
+            <div ref={menuRef} className="model-menu" role="listbox" aria-label={title} style={{ visibility: 'hidden' }}>
+              <div className="model-menu-head">
+                <span>{head}</span>
+                <em>{headNote}</em>
+              </div>
+              {children}
+              {foot ? <div className="model-menu-foot">{foot}</div> : null}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

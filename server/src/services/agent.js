@@ -5,6 +5,8 @@ import { executeTool, toolsForMode, isToolAllowed, TOOL_LABELS } from './tools.j
 import { needsApproval, requestApproval } from './safetyGate.js';
 import { bridgeStatus } from './desktopBridge.js';
 import { autoEffort, cleanEffort, stepLimit } from './effort.js';
+import { describeHabits, habitsOf } from './habits.js';
+import { describeMood, lastMood } from './voice.js';
 import { Memory } from '../models/Memory.js';
 import { Artifact } from '../models/Artifact.js';
 import { Routine } from '../models/Routine.js';
@@ -85,13 +87,17 @@ async function buildSystemPrompt({ user, mode, effort, timezone, screenContext, 
   let memories = [];
   let artifacts = [];
   let routines = [];
+  let habits = null;
+  let mood = null;
   try {
     const queries = [
       memoryEnabled ? Memory.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(25).lean() : Promise.resolve([]),
       Artifact.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(10).lean(),
       Routine.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(10).lean(),
+      memoryEnabled ? habitsOf(user, timezone) : null,
+      memoryEnabled ? lastMood(user._id) : null,
     ];
-    [memories, artifacts, routines] = await Promise.all(queries);
+    [memories, artifacts, routines, habits, mood] = await Promise.all(queries);
   } catch {
     /* context enrichment is best-effort */
   }
@@ -156,6 +162,9 @@ async function buildSystemPrompt({ user, mode, effort, timezone, screenContext, 
   if (memories.length) {
     lines.push('', '## Remembered user context', formatMemories(memories));
   }
+  const learned = habits && describeHabits(habits, now);
+  if (learned) lines.push('', learned);
+  if (mood) lines.push('', describeMood(mood, now));
   if (artifacts.length) {
     lines.push('', '## Recent Library artifacts', formatArtifacts(artifacts), 'Use read_artifact before revising an existing artifact.');
   }

@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
+  AudioLines,
   BookOpen,
   Brain,
   CalendarClock,
@@ -36,6 +37,7 @@ import Orrery from '../components/Orrery.jsx';
 import ApprovalCard from '../components/ApprovalCard.jsx';
 import { EffortPicker, ModelPicker } from '../components/ModelPicker.jsx';
 import Message from '../components/Message.jsx';
+import WordSuggest from '../components/WordSuggest.jsx';
 import ArtifactModal, { KIND_META } from '../components/ArtifactModal.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api, streamChat } from '../lib/api.js';
@@ -224,7 +226,7 @@ export default function Workspace() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, meta, metaError, notify, loadMeta } = useApp();
+  const { user, meta, metaError, notify, loadMeta, words } = useApp();
 
   const prefs = user?.prefs || {};
   const defaultMode = prefs.defaultMode || 'agent';
@@ -1399,6 +1401,7 @@ export default function Workspace() {
                   aria-label="Message BolBhai"
                   disabled={loading}
                 />
+                <WordSuggest texts={words.messages} value={input} onChange={setInput} inputRef={textareaRef} />
 
                 <div className="composer-bar">
                   <div className="composer-tools">
@@ -1441,6 +1444,15 @@ export default function Workspace() {
                     >
                       {listening ? <MicOff size={16} /> : <Mic size={16} />}
                       {listening ? <span className="rec-dot" aria-hidden="true" /> : null}
+                    </button>
+                    <button
+                      type="button"
+                      className="composer-tool"
+                      onClick={() => window.dispatchEvent(new Event('bb:talk'))}
+                      title="Talk with BolBhai in a live voice call"
+                      aria-label="Talk with BolBhai"
+                    >
+                      <AudioLines size={16} />
                     </button>
                     {listening ? <span className="composer-listening">Listening…</span> : null}
                   </div>

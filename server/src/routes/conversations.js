@@ -53,9 +53,11 @@ conversationsRouter.get(
   '/:id',
   asyncHandler(async (req, res) => {
     const convo = await ownedConversation(req);
+    // The newest 300, shown oldest first.
     const messages = await Message.find({ conversationId: convo._id, userId: req.user._id })
-      .sort({ createdAt: 1, _id: 1 })
+      .sort({ createdAt: -1, _id: -1 })
       .limit(300);
+    messages.reverse();
     const artifacts = await Artifact.find({ userId: req.user._id, conversationId: convo._id })
       .sort({ updatedAt: -1 })
       .limit(30);

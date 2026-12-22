@@ -9,11 +9,14 @@ import { Memory } from '../models/Memory.js';
 import { Schedule, ScheduleRun } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { AuditEvent } from '../models/AuditEvent.js';
+import { Activity } from '../models/Activity.js';
 import { requireAuth } from '../middleware/auth.js';
+import { setSession } from './auth.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
 import { hashPassword, verifyPassword } from '../utils/crypto.js';
 import { modelChoice, MODEL_CATALOG } from '../services/providers.js';
 import { EFFORTS } from '../services/effort.js';
+import { VOICES } from '../services/voice.js';
 import { isProd, SESSION_COOKIE } from '../config.js';
 
 export const accountRouter = Router();
@@ -74,6 +77,10 @@ accountRouter.patch(
       if (!EFFORTS.includes(b.effort)) throw new HttpError(400, 'Unknown effort level.');
       prefs.effort = b.effort;
     }
+    if (b.voice !== undefined) {
+      if (!VOICES.includes(b.voice)) throw new HttpError(400, 'Unknown voice.');
+      prefs.voice = b.voice;
+    }
     for (const key of ['voiceOutput', 'memoryEnabled', 'autoScreenContext', 'guardMode']) {
       if (b[key] !== undefined) prefs[key] = Boolean(b[key]);
     }
@@ -94,8 +101,10 @@ accountRouter.post(
     if (!ok) throw new HttpError(400, 'Current password is incorrect.');
     if (current === next) throw new HttpError(400, 'Choose a password different from your current one.');
     req.user.passwordHash = await hashPassword(next);
+    req.user.sessionVersion = (req.user.sessionVersion || 0) + 1;
     req.user.otp = { digest: '', purpose: '', expiresAt: null, attempts: 0, lastSentAt: null };
     await req.user.save();
+    setSession(res, req.user); // every other device is signed out; this one stays signed in
     res.json({ ok: true });
   }),
 );
@@ -104,7 +113,7 @@ accountRouter.get(
   '/export',
   asyncHandler(async (req, res) => {
     const uid = req.user._id;
-    const [conversations, messages, artifacts, memories, schedules, scheduleRuns, routines, auditEvents] = await Promise.all([
+    const [conversations, messages, artifacts, memories, schedules, scheduleRuns, routines, auditEvents, activity] = await Promise.all([
       Conversation.find({ userId: uid }).lean(),
       Message.find({ userId: uid }).lean(),
       Artifact.find({ userId: uid }).lean(),
@@ -113,6 +122,7 @@ accountRouter.get(
       ScheduleRun.find({ userId: uid }).lean(),
       Routine.find({ userId: uid }).lean(),
       AuditEvent.find({ userId: uid }).sort({ createdAt: -1 }).limit(300).lean(),
+      Activity.find({ userId: uid }).sort({ slot: 1 }).lean(),
     ]);
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -125,6 +135,7 @@ accountRouter.get(
       scheduleRuns,
       routines,
       auditEvents,
+      activity,
       models: MODEL_CATALOG,
     };
     res.setHeader('Content-Disposition', `attachment; filename="bolbhai-export-${new Date().toISOString().slice(0, 10)}.json"`);
@@ -153,6 +164,7 @@ accountRouter.delete(
       ScheduleRun.deleteMany({ userId: uid }),
       Routine.deleteMany({ userId: uid }),
       AuditEvent.deleteMany({ userId: uid }),
+      Activity.deleteMany({ userId: uid }),
       User.deleteOne({ _id: uid }),
     ]);
     res.clearCookie(SESSION_COOKIE, { path: '/', httpOnly: true, sameSite: 'lax', secure: isProd });

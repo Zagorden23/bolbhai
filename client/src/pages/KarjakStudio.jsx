@@ -15,7 +15,6 @@ import {
   Layers,
   Loader2,
   Mic,
-  MicOff,
   MonitorOff,
   MonitorUp,
   MousePointerClick,
@@ -33,7 +32,6 @@ import {
 } from 'lucide-react';
 import KarjakOverlay from '../components/KarjakOverlay.jsx';
 import CompanionCursor from '../components/CompanionCursor.jsx';
-import VoiceWaveform from '../components/VoiceWaveform.jsx';
 import Message from '../components/Message.jsx';
 import ArtifactModal from '../components/ArtifactModal.jsx';
 import ApprovalCard from '../components/ApprovalCard.jsx';
@@ -257,7 +255,6 @@ export default function KarjakStudio() {
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [statusNote, setStatusNote] = useState('');
-  const [listening, setListening] = useState(false);
   const [artifactModal, setArtifactModal] = useState(null);
 
   // Flight Recorder Timeline & Routines
@@ -277,7 +274,6 @@ export default function KarjakStudio() {
   const iframeRef = useRef(null);
   const prevPixelsRef = useRef(null);
   const abortRef = useRef(null);
-  const recRef = useRef(null);
   const feedEndRef = useRef(null);
   const launchHandledRef = useRef(false);
 
@@ -395,14 +391,11 @@ export default function KarjakStudio() {
     return () => window.removeEventListener('message', onMsg);
   }, []);
 
-  /* Keyboard shortcuts: Esc clears overlays, Ctrl+D voice/text flip */
+  /* Esc clears overlays. Ctrl+D belongs to the capsule, which runs the voice call. */
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape' && annotations.length) {
         setAnnotations([]);
-      } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
-        e.preventDefault();
-        toggleVoice();
       }
     };
     const onStop = () => stopRun();
@@ -416,7 +409,7 @@ export default function KarjakStudio() {
       window.removeEventListener('bb:vision-held', onVisionHeld);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [annotations.length, listening]);
+  }, [annotations.length]);
 
   /* Change-gated live screen pixel-delta monitor */
   useEffect(() => {
@@ -456,11 +449,6 @@ export default function KarjakStudio() {
     () => () => {
       abortRef.current?.abort();
       streamRef.current?.getTracks?.().forEach((t) => t.stop());
-      try {
-        recRef.current?.stop?.();
-      } catch {
-        /* ignore */
-      }
     },
     [],
   );
@@ -560,47 +548,6 @@ export default function KarjakStudio() {
     setCursor((c) => ({ ...c, thinking: false, clicking: false }));
   };
 
-  const toggleVoice = () => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      notify('Voice input is not supported in this browser. Try Chrome or Edge.', 'warning');
-      return;
-    }
-    if (listening) {
-      try {
-        recRef.current?.stop();
-      } catch {
-        /* ignore */
-      }
-      setListening(false);
-      return;
-    }
-    try {
-      const rec = new SR();
-      rec.lang = navigator.language || 'en-US';
-      rec.interimResults = true;
-      rec.continuous = false;
-      const base = input.trim() ? `${input.trimEnd()} ` : '';
-      let finalStr = '';
-      rec.onresult = (ev) => {
-        let interim = '';
-        for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
-          const t = ev.results[i][0]?.transcript || '';
-          if (ev.results[i].isFinal) finalStr += t;
-          else interim += t;
-        }
-        setInput(`${base}${finalStr}${interim}`);
-      };
-      rec.onerror = () => setListening(false);
-      rec.onend = () => setListening(false);
-      recRef.current = rec;
-      rec.start();
-      setListening(true);
-    } catch {
-      setListening(false);
-    }
-  };
-
   /* Handle real SSE Karjak execution */
   const sendCommand = async (rawText, overrideOpts = {}) => {
     const trimmed = String(rawText ?? input).trim();
@@ -667,6 +614,7 @@ export default function KarjakStudio() {
     // Mid-task interruption & steering: cleanly abort active stream before launching new instruction
     if (streaming) {
       abortRef.current?.abort();
+      setApprovals([]);
     }
 
     const activeMode = overrideOpts.mode || mode;
@@ -829,7 +777,9 @@ export default function KarjakStudio() {
         },
       );
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (err?.name === 'AbortError') {
+        updateAssistant((m) => ({ ...m, status: 'stopped' }));
+      } else {
         notify(err?.message || 'Karjak run failed.', 'error');
         updateAssistant((m) => ({
           ...m,
@@ -839,10 +789,13 @@ export default function KarjakStudio() {
         }));
       }
     } finally {
-      setStreaming(false);
-      setStatusNote('');
-      setApprovals([]);
-      setCursor((c) => ({ ...c, thinking: false }));
+      // After a redirect the newer run owns the Stop button and the approvals, so this one leaves them alone.
+      if (abortRef.current === ac) {
+        setStreaming(false);
+        setStatusNote('');
+        setApprovals([]);
+        setCursor((c) => ({ ...c, thinking: false }));
+      }
       refreshTimeline(timelineFilter);
       window.dispatchEvent(new CustomEvent('bb:conversations-changed'));
     }
@@ -900,7 +853,7 @@ export default function KarjakStudio() {
       <header className="sd-topbar">
         <div className="sd-topbar-left">
           <div className="sd-title-group">
-            <Orrery className="orrery-title" mood={listening ? 'listening' : streaming ? 'working' : 'idle'} />
+            <Orrery className="orrery-title" mood={streaming ? 'working' : 'idle'} />
             <span className={cn('sd-title-badge', (screenActive || stageSource === 'sandbox') && 'is-live')}>
               <Sparkles size={12} /> Karjak Live
             </span>
@@ -1170,7 +1123,7 @@ export default function KarjakStudio() {
               <>
                 {messages.length === 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <Orrery className="orrery-dock" mood={listening ? 'listening' : 'idle'} />
+                    <Orrery className="orrery-dock" />
                     <div className="sd-guard-card">
                       <strong>Ready for real-time {mode === 'guide' ? 'Visual Guidance' : 'Autonomous Action'}</strong>
                       <span className="sd-event-detail">
@@ -1422,12 +1375,12 @@ export default function KarjakStudio() {
             <div className="sd-composer-box">
               <button
                 type="button"
-                className={cn('sd-cap-icon', listening && 'is-live')}
-                onClick={toggleVoice}
-                title="Voice / Text flip (Ctrl+D)"
+                className="sd-cap-icon"
+                onClick={() => window.dispatchEvent(new Event('bb:talk'))}
+                title="Talk to BolBhai (Ctrl+D)"
+                aria-label="Talk to BolBhai"
               >
-                {listening ? <MicOff size={14} /> : <Mic size={14} />}
-                <VoiceWaveform active={listening} compact />
+                <Mic size={14} />
               </button>
               <textarea
                 rows={1}
@@ -1456,7 +1409,7 @@ export default function KarjakStudio() {
               <span>
                 {!meta ? 'Checking models…' : !meta.models?.length ? 'No AI model is set up' : lastModel ? `Model: ${lastModel}` : 'Model: best for your effort level'}
               </span>
-              <span>Ctrl+D voice · Esc clear · Esc×2 stop</span>
+              <span>Ctrl+D talk · Esc clear · Esc×2 stop</span>
             </div>
           </form>
         </aside>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -35,6 +35,7 @@ import Modal from '../components/Modal.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { BrandName, withBrand } from '../components/Logo.jsx';
 import Orrery from '../components/Orrery.jsx';
+import WordSuggest from '../components/WordSuggest.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { cn, formatDateTime, formatDuration, formatNumber, isoToZonedInputs, localTimezone, timeAgo, timezoneList, zonedWallToIso } from '../lib/utils.js';
@@ -539,7 +540,10 @@ function RunRow({ run, scheduleTitle, showSchedule = false }) {
 /* ------------------------------------------------------------------ */
 
 export default function Autopilot() {
-  const { meta, notify } = useApp();
+  const { meta, notify, words } = useApp();
+  const navigate = useNavigate();
+  const suggested = useLocation().state?.template;
+  const searchRef = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const [schedules, setSchedules] = useState([]);
   const [recentRuns, setRecentRuns] = useState([]);
@@ -637,6 +641,13 @@ export default function Autopilot() {
       setSearchParams(next, { replace: true });
     }
   }, [searchParams, setSearchParams]);
+
+  // An idea from Insights arrives filled in; the user still checks and saves it.
+  useEffect(() => {
+    if (!suggested) return;
+    setModal({ key: Date.now(), editing: null, template: suggested });
+    navigate('.', { replace: true, state: null });
+  }, [suggested, navigate]);
 
   const stopPolling = useCallback((scheduleId) => {
     for (const [key, timer] of [...timersRef.current.entries()]) {
@@ -942,14 +953,17 @@ export default function Autopilot() {
                   </button>
                 ))}
               </div>
-              <div className="search-field">
-                <Search size={14} />
-                <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search automations…" aria-label="Search automations" />
-                {query ? (
-                  <button type="button" onClick={() => setQuery('')} aria-label="Clear search">
-                    Clear
-                  </button>
-                ) : null}
+              <div className="search-with-words">
+                <div className="search-field">
+                  <Search size={14} />
+                  <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search automations…" aria-label="Search automations" />
+                  {query ? (
+                    <button type="button" onClick={() => setQuery('')} aria-label="Clear search">
+                      Clear
+                    </button>
+                  ) : null}
+                </div>
+                <WordSuggest texts={words.automations} value={query} onChange={setQuery} inputRef={searchRef} />
               </div>
             </div>
           </div>

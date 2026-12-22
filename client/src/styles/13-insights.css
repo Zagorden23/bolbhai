@@ -1,0 +1,389 @@
+/* Insights page, word suggestions and the panel of the live voice call. */
+
+.insight-card {
+  padding: 18px 18px 14px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.insight-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: 22px;
+}
+
+.insight-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+.insight-facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.insight-idea {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.insight-idea strong {
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.insight-idea p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-3);
+}
+
+.insight-idea-actions {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---- Bar chart ---- */
+
+.bar-chart {
+  --bar: #d9861f; /* a step of the brand amber that passes the chart colour checks on --panel */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  height: 224px;
+  border-radius: var(--r-xs);
+}
+
+.is-week .bar-chart {
+  height: 180px;
+}
+
+.bar-chart:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 6px;
+}
+
+.bar-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  margin: 12px 0 16px;
+  text-align: right;
+  font-size: 11px;
+  line-height: 12px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-plot {
+  position: relative;
+  display: flex;
+  margin: 18px 0 22px;
+  border-bottom: 1px solid var(--line-3);
+  background: linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat, linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat;
+}
+
+.bar-slot {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+}
+
+.bar-slot.is-link {
+  cursor: pointer;
+}
+
+.bar-fill {
+  position: relative;
+  width: calc(100% - 2px);
+  max-width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--bar);
+  transition: height 0.4s var(--ease), opacity 0.15s;
+}
+
+.bar-slot.is-dim .bar-fill {
+  opacity: 0.45;
+}
+
+.bar-slot.is-active {
+  background: var(--surface-2);
+}
+
+.bar-slot.is-active .bar-fill {
+  opacity: 1;
+}
+
+.bar-peak {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-2);
+}
+
+.bar-tick {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.bar-tip {
+  position: absolute;
+  top: -10px;
+  z-index: 2;
+  display: grid;
+  gap: 1px;
+  padding: 7px 11px;
+  transform: translateX(-50%);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line-3);
+  background: var(--panel-3);
+  box-shadow: var(--shadow-1);
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.bar-tip strong {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.bar-loading {
+  height: 150px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+
+.insight-table {
+  max-height: 320px;
+  overflow: auto;
+}
+
+.insight-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.insight-table th,
+.insight-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.insight-table th:first-child {
+  text-align: left;
+}
+
+.insight-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  color: var(--text-3);
+}
+
+/* ---- Word suggestions ---- */
+
+.word-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.word-suggest button {
+  max-width: 100%;
+  padding: 4px 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: var(--panel-3);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.word-suggest button:hover,
+.word-suggest button:focus-visible {
+  border-color: rgba(var(--amber-rgb), 0.5);
+  color: var(--text);
+}
+
+.side-convos > .word-suggest {
+  margin: -2px 2px 10px;
+}
+
+.palette > .word-suggest {
+  padding: 10px 18px 0;
+}
+
+.composer > .word-suggest {
+  padding: 2px 12px 6px;
+}
+
+/* Next to other controls the suggestions float, so nothing jumps while typing. */
+.search-with-words {
+  position: relative;
+}
+
+.search-with-words > .word-suggest {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 5;
+}
+
+/* ---- Live voice call ---- */
+
+.sd-talk {
+  display: grid;
+  gap: 9px;
+  margin: 8px auto 0;
+  padding: 13px 16px;
+  max-width: 620px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line-2);
+  background: rgba(14, 17, 26, 0.96);
+  box-shadow: var(--shadow-2);
+}
+
+.sd-talk-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+}
+
+.sd-talk-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-4);
+}
+
+.sd-talk.is-listening .sd-talk-dot {
+  background: var(--mint);
+}
+
+.sd-talk.is-thinking .sd-talk-dot,
+.sd-talk.is-speaking .sd-talk-dot {
+  background: var(--amber);
+  animation: talk-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes talk-pulse {
+  50% {
+    box-shadow: 0 0 0 6px rgba(var(--amber-rgb), 0.18);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-talk-dot {
+    animation: none !important;
+  }
+}
+
+.sd-talk-state {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sd-talk-mood {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(var(--violet-rgb), 0.13);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.sd-talk-head .segmented {
+  margin-left: auto;
+}
+
+.sd-talk-line {
+  margin: 0;
+  max-height: 7.5em;
+  overflow-y: auto;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.sd-talk-line strong {
+  color: var(--text-2);
+}
+
+.sd-talk-line.is-reply {
+  color: var(--text);
+}
+
+@media (max-width: 900px) {
+  .insight-pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+
+@media (max-width: 620px) {
+  .insight-card {
+    padding: 14px 10px 10px;
+  }
+
+  /* 24 bars on a phone: a label every six hours is all that fits. */
+  .bar-slot:nth-child(6n + 4) .bar-tick {
+    display: none;
+  }
+
+  .is-week .bar-slot:nth-child(6n + 4) .bar-tick {
+    display: inline;
+  }
+
+  .sd-capsule .sd-cap-docks,
+  .sd-capsule .sd-cap-mode span {
+    display: none;
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

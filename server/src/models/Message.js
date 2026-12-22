@@ -37,11 +37,13 @@ const messageSchema = new mongoose.Schema(
     status: { type: String, enum: ['done', 'stopped', 'error'], default: 'done' },
     error: { type: String, default: '' },
     runId: { type: String, default: '' },
+    mood: { type: String, default: '' }, // how the user sounded, only from voice talks
   },
   { timestamps: true },
 );
 
 messageSchema.index({ conversationId: 1, createdAt: 1 });
+messageSchema.index({ userId: 1, createdAt: -1 });
 
 messageSchema.methods.toPublic = function toPublic() {
   return {

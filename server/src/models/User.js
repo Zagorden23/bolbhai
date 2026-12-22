@@ -18,6 +18,7 @@ const prefsSchema = new mongoose.Schema(
     defaultModel: { type: String, default: '' },
     effort: { type: String, enum: EFFORTS, default: 'auto' },
     voiceOutput: { type: Boolean, default: false },
+    voice: { type: String, enum: ['female', 'male'], default: 'female' },
     memoryEnabled: { type: Boolean, default: true },
     autoScreenContext: { type: Boolean, default: false },
     guardMode: { type: Boolean, default: true },
@@ -30,13 +31,17 @@ const userSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true, maxlength: 60 },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
     passwordHash: { type: String, required: true },
+    // Goes up when the password changes, which ends every session signed with an older number.
+    sessionVersion: { type: Number, default: 0 },
     emailVerified: { type: Boolean, default: false },
     avatarColor: { type: String, default: '#ff9b52' },
     prefs: { type: prefsSchema, default: () => ({}) },
     otp: { type: otpSchema, default: () => ({}) },
     // sha256 of the desktop-bridge pairing token; the token itself is shown once and never stored.
     bridgeTokenHash: { type: String, select: false, index: true, sparse: true },
-    lastActiveAt: { type: Date, default: Date.now },
+    lastActiveAt: { type: Date },
+    // Suggested automations the user said no to, as their key words (see services/habits.js).
+    dismissedHabits: { type: [String], default: [] },
   },
   { timestamps: true },
 );
@@ -53,6 +58,7 @@ userSchema.methods.toPublic = function toPublic() {
       defaultModel: this.prefs?.defaultModel || '',
       effort: cleanEffort(this.prefs?.effort),
       voiceOutput: Boolean(this.prefs?.voiceOutput),
+      voice: this.prefs?.voice || 'female',
       memoryEnabled: this.prefs?.memoryEnabled !== false,
       autoScreenContext: Boolean(this.prefs?.autoScreenContext),
       guardMode: this.prefs?.guardMode !== false,

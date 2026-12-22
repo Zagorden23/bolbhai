@@ -62,3 +62,21 @@ test('a model at its limit is skipped now and on the next request, and the think
     ['gemini-4-hydrogen', 'xhigh'],
   ]);
 });
+
+test('a light model that says nothing for a minute makes way for the next one', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const asked = [];
+  globalThis.fetch = (url, { body, signal }) => {
+    asked.push(JSON.parse(body).model);
+    if (asked.length > 1) return Promise.resolve(sse('hello'));
+    return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+    });
+  };
+  const run = collect({ model: 'gemini-3.1-flash-lite', effort: 'low' });
+  await new Promise(setImmediate);
+  t.mock.timers.tick(60_000);
+  assert.equal((await run).find((e) => e.type === 'text').text, 'hello');
+  assert.equal(asked[0], 'gemini-3.1-flash-lite');
+  assert.equal(asked.length, 2, 'the silent model is not asked again');
+});
