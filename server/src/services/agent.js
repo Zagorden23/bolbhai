@@ -457,6 +457,7 @@ async function runAgentLoop({
     runId,
     unattended,
     noStage: !screenContext,
+    onPhone,
     mode,
     timezone: tz,
     model, // the user's choice ('' = Auto), so schedules the agent creates are not pinned to today's model

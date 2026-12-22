@@ -1275,6 +1275,10 @@ async function implDesktop(args, ctx) {
       action,
       screenshot: image ? `${width}x${height}, attached below` : 'not returned',
       cursor: result.cursor || null,
+      // Said again here because small models forget the same rule in their instructions.
+      note: ctx.onPhone
+        ? 'The user sees this screen on their PHONE, so that phone cannot scan a QR code shown on it. For a QR sign-in, tell them: press "Take control" above the screen and choose the other way in, such as "Log in with phone number".'
+        : undefined,
     },
     display: { desktop: { action, label, x: cmd.x, y: cmd.y } },
     image,
