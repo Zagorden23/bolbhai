@@ -522,8 +522,8 @@ async function* parseSseResponse(res, candidate, messages, state) {
       buffer = buffer.slice(nl + 1);
       if (!line.startsWith('data:')) continue; // e.g. ": OPENROUTER PROCESSING", which only means "still in the queue"
       const out = handleData(line.slice(5).trim());
-      state.onChunk();
       if (out?.progress) state.onProgress?.();
+      state.onChunk();
       if (out?.reasoning && !state.thinkingNoted) {
         state.thinkingNoted = true;
         yield { type: 'status', message: `${candidate.name} is thinking…` };
@@ -536,8 +536,8 @@ async function* parseSseResponse(res, candidate, messages, state) {
     const clean = line.replace(/\r$/, '');
     if (!clean.startsWith('data:')) continue;
     const out = handleData(clean.slice(5).trim());
-    state.onChunk();
     if (out?.progress) state.onProgress?.();
+    state.onChunk();
     if (out?.reasoning && !state.thinkingNoted) {
       state.thinkingNoted = true;
       yield { type: 'status', message: `${candidate.name} is thinking…` };
@@ -701,19 +701,22 @@ export async function* streamChat({ model, effort, messages, tools = [], signal,
           emitted: false,
           signal,
           onChunk: () => listen(true),
-          onProgress: () => clearTimeout(firstTimer),
+          onProgress: () => {
+            state.begun = true; // text, or a tool call that is still being written
+            clearTimeout(firstTimer);
+          },
           thinkingNoted: false,
         };
         let silenceTimer;
         let firstTimer;
         let deadlineHit = false;
         const fireTimeout = () => {
-          if (!state.emitted && Date.now() >= waitUntil) deadlineHit = true;
+          if (!state.begun && Date.now() >= waitUntil) deadlineHit = true;
           silence.abort(new ProviderError(`${candidate.name} took too long to answer.`, { code: 'timeout' }));
         };
         // Before the model has begun to answer, the round deadline caps its patience. Once it is answering, its own
         // budgets apply so a reply already arriving is not cut short.
-        const waitMs = (ms) => (!state.emitted ? Math.min(ms, waitUntil - Date.now()) : ms);
+        const waitMs = (ms) => (state.begun ? ms : Math.min(ms, waitUntil - Date.now()));
         const listen = (begun) => {
           clearTimeout(silenceTimer);
           const ms = waitMs(silenceMs(candidate, effort, begun));

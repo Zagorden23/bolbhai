@@ -345,3 +345,34 @@ test('a timed-out model is left alone while a busy model gets another chance', a
   assert.equal(asked.filter((m) => m === 'gemini-3.8-flash').length, 1, 'the silent model is not asked again');
   assert.equal(asked.filter((m) => m === 'gemini-3.6-flash').length, 2, 'the busy model is retried');
 });
+
+test('a model that is busy writing a long tool call, such as a whole web page, is not cut short', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON_2099 + 4 * 24 * 3600_000 });
+  const asked = [];
+  const part = (delta) => new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
+  let page;
+  globalThis.fetch = async (url, { body, signal }) => {
+    asked.push(JSON.parse(body).model);
+    const stream = new ReadableStream({
+      start(controller) {
+        page = controller;
+        signal.addEventListener('abort', () => controller.error(signal.reason));
+      },
+    });
+    return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
+  };
+  const run = collect({ model: '', effort: 'medium' });
+  run.catch(() => {});
+  await settle();
+  page.enqueue(part({ tool_calls: [{ index: 0, id: 'a', function: { name: 'create_artifact', arguments: '' } }] }));
+  for (let waited = 0; waited < chainWaitMs('medium') + 60_000 && asked.length === 1; waited += 5_000) {
+    page.enqueue(part({ tool_calls: [{ index: 0, function: { arguments: 'x' } }] }));
+    await settle();
+    t.mock.timers.tick(5_000);
+    await settle();
+  }
+  assert.equal(asked.length, 1, 'no other model took over');
+  page.close();
+  const done = (await run).find((e) => e.type === 'done');
+  assert.equal(done.toolCalls[0].function.arguments, 'x'.repeat(30));
+});
