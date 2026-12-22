@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { connectDB, disconnectDB } from './db.js';
 import { PORT, MONGODB_URI, isProd } from './config.js';
 import { startScheduler, stopScheduler } from './services/scheduler.js';
+import { startCloudSweeper, stopCloudSweeper } from './services/cloudComputer.js';
 import { log } from './utils/logger.js';
 
 async function connectWithRetry(attempts = 5) {
@@ -30,6 +31,7 @@ async function main() {
     log.info(`BolBhai listening on http://0.0.0.0:${PORT}`);
   });
   startScheduler();
+  startCloudSweeper();
 
   let closing = false;
   const shutdown = async (signal) => {
@@ -37,6 +39,7 @@ async function main() {
     closing = true;
     log.info(`Received ${signal}. Shutting down gracefully…`);
     stopScheduler();
+    stopCloudSweeper();
     server.close(async () => {
       await disconnectDB().catch(() => {});
       process.exit(0);

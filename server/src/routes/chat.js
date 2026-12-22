@@ -9,7 +9,7 @@ import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
 import { findModel, isPcModel, modelChoice, resolveModel } from '../services/providers.js';
 import { cleanEffort } from '../services/effort.js';
 import { runAgent, extractFinalText, deriveTitle } from '../services/agent.js';
-import { runPcAgent, pcModelName } from '../services/pcAgent.js';
+import { runPcAgent, pcModelName, pcReady } from '../services/pcAgent.js';
 import { resolveApproval, cancelApprovalsForUser } from '../services/safetyGate.js';
 import { trackRun, stopRuns } from '../services/desktopBridge.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
@@ -88,8 +88,10 @@ chatRouter.post(
     let choice = modelChoice(req.body?.model ?? (convo ? convo.chosenModel() : req.user.prefs?.defaultModel)) || '';
     // Guide and Act need BolBhai's own screen tools, which the programs on the user's computer do not have.
     if (isPcModel(choice) && (mode === 'guide' || mode === 'act')) choice = '';
-    const onPc = isPcModel(choice);
-    const selected = onPc ? { id: choice, name: pcModelName(req.user._id, choice) } : resolveModel(choice, effort);
+    // That computer is off: BolBhai's own AI answers this one, and the choice stays for when it is back.
+    const pcOff = isPcModel(choice) && !pcReady(req.user);
+    const onPc = isPcModel(choice) && !pcOff;
+    const selected = onPc ? { id: choice, name: pcModelName(req.user, choice) } : resolveModel(pcOff ? '' : choice, effort);
     if (!selected) {
       const err = new HttpError(503, 'No AI provider is configured on this server yet. Add GEMINI_API_KEY and restart.', 'no_provider');
       throw err;
@@ -184,6 +186,7 @@ chatRouter.post(
       model: selected.id,
       modelName: selected.name,
       title: convo.title,
+      note: pcOff ? `Your computer is not connected, so ${selected.name} is answering instead.` : '',
     });
 
     let result;
@@ -195,7 +198,7 @@ chatRouter.post(
         mode,
         effort,
         guardMode,
-        model: choice,
+        model: pcOff ? '' : choice,
         history,
         userText: message,
         assets,

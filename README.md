@@ -6,7 +6,8 @@ BolBhai is an autonomous interactive AI agent platform built on **MERN (MongoDB,
 
 ## Core Real Features
 
-- **Real desktop control (Act mode → My Computer)**: a small JS bridge you run on your Windows PC (`bridge/bolbhai-bridge.mjs`, no npm install) lets the agent's `desktop` tool take real screenshots, click, type, press keys, scroll and open apps or URLs. It checks a fresh screenshot after every step. The bridge connects out over HTTPS (no open ports) using a per-account pairing token stored only as a hash. Press `Esc` twice or move your mouse to stop a run instantly. Sensitive steps pause for your approval, screenshots are never stored, and scheduled Autopilot runs can never use the desktop.
+- **Cloud computer or your own (Act mode → My Computer)**: each user chooses. The cloud computer is a private Linux desktop with Chrome that needs nothing installed: watch it live from any phone, tablet or laptop you sign in on, and take control at any time. Or connect several PCs of your own. How it works: [docs/cloud-computers.md](docs/cloud-computers.md).
+- **Real desktop control of your own PC**: a small JS bridge you run on your Windows PC (`bridge/bolbhai-bridge.mjs`, no npm install) lets the agent's `desktop` tool take real screenshots, click, type, press keys, scroll and open apps or URLs. It checks a fresh screenshot after every step. The bridge connects out over HTTPS (no open ports) using one pairing token per computer, stored only as a hash. Press `Esc` twice or move your mouse to stop a run instantly. Sensitive steps pause for your approval, screenshots are never stored, and scheduled Autopilot runs can never use the desktop.
 - **Karjak Live (`/karjak`)**:
   - **Real Live Screen Vision (`getDisplayMedia`)**: streams transient screen/window/tab frames directly to Gemini Vision with a live change-gated pixel-delta HUD, **Zero-Retention** memory-only processing (frames are never written to MongoDB or disk), and a 1-click **Vision Blindfold** privacy shield.
   - **Guide (Show) Mode**: calls `annotate_screen` to project glowing SVG/DOM boxes, highlights, circles, animated curved arrows, numbered step badges, pointers, and callout cards directly over the live screen or interactive stage (per-overlay `✕` dismiss + `Esc` clear all).
@@ -30,15 +31,15 @@ npm run dev
 
 - API server: `http://localhost:5000`
 - React client: `http://localhost:5173`
-- Tests: `npm test` (bridge, desktop relay, model choice, effort levels and PC models). `node scripts/api-test.mjs` runs an end-to-end check against a local server.
+- Tests: `npm test` (bridge, desktop relay, cloud and own computers, live screen input, model choice, effort levels and PC models). `node scripts/api-test.mjs` runs an end-to-end check against a local server.
 
 ## Connect your computer
 
-1. Open **Karjak Live → My Computer → Connect this computer**.
+1. Open **Karjak Live → My Computer → My own computers → Connect a computer**.
 2. Paste the shown command into PowerShell and keep the window open. It needs Node.js 18+ and downloads `bolbhai-bridge.mjs` from your BolBhai server.
 3. Ask in **Act** mode, e.g. "open Notepad and write a shopping list".
 
-Pairing again or pressing **Disconnect** revokes the token. The bridge drives Windows only for now, and the primary monitor only.
+You can connect up to 10 computers; BolBhai operates the one marked **In use**. Removing a computer from the list revokes its token. The bridge drives Windows only for now, and the primary monitor only.
 
 ### Use OpenCode and Antigravity models
 

@@ -22,6 +22,9 @@ const prefsSchema = new mongoose.Schema(
     memoryEnabled: { type: Boolean, default: true },
     autoScreenContext: { type: Boolean, default: false },
     guardMode: { type: Boolean, default: true },
+    // Which computer the AI may use (services/computers.js). '' = not chosen yet.
+    computerMode: { type: String, enum: ['', 'cloud', 'physical'], default: '' },
+    deviceId: { type: String, default: '' },
   },
   { _id: false },
 );
@@ -37,7 +40,7 @@ const userSchema = new mongoose.Schema(
     avatarColor: { type: String, default: '#ff9b52' },
     prefs: { type: prefsSchema, default: () => ({}) },
     otp: { type: otpSchema, default: () => ({}) },
-    // sha256 of the desktop-bridge pairing token; the token itself is shown once and never stored.
+    // Pairing from before an account could have several computers; moved to a Device on its next poll.
     bridgeTokenHash: { type: String, select: false, index: true, sparse: true },
     lastActiveAt: { type: Date },
     // Suggested automations the user said no to, as their key words (see services/habits.js).

@@ -147,7 +147,10 @@ function ComputerModels({ bridge, value, pick }) {
   );
   if (!bridge) return null;
   if (!bridge.online) {
-    return connect('Connect your PC to use OpenCode (DeepSeek, Muse and more, free) and Antigravity (Gemini Neon, Claude) here.', 'Connect this computer');
+    return connect(
+      'Optional: connect a PC to use its OpenCode (DeepSeek, Muse and more, free) and Antigravity (Gemini Neon, Claude) here. Without one, the models above do everything.',
+      'Connect a computer',
+    );
   }
   if (!bridge.info?.agents) return connect('Your PC runs an older bridge that cannot share its models.', 'Get the new command');
   if (!bridge.engines) {
@@ -207,7 +210,7 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
   };
 
   let sub = 'Best model for the job';
-  if (onPc) sub = bridge && !bridge.online ? 'Your PC is offline' : 'On your PC';
+  if (onPc) sub = bridge && !bridge.online ? 'PC offline · Auto answers' : 'On your PC';
   else if (value) sub = models.find((m) => m.id === value)?.tag || 'Selected';
 
   return (

@@ -9,6 +9,8 @@ import { Memory } from '../models/Memory.js';
 import { Schedule } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
+import { cloudCommand } from './cloudComputer.js';
+import { activeDevice, computerMode } from './computers.js';
 import { sendDesktopCommand } from './desktopBridge.js';
 import { computeNextRun, normalizeTimezone, parseTime, describeSchedule } from '../utils/scheduleUtils.js';
 import { truncate, clampInt, cleanString, escapeRegex } from '../utils/validate.js';
@@ -247,7 +249,7 @@ export const TOOL_SPECS = {
   },
   desktop: {
     description:
-      'Operate the user\'s REAL computer through their paired BolBhai desktop bridge: screenshot, click, double_click, right_click, move, scroll, type text, press a key combo, open an app or URL, or wait. Every action returns a fresh screenshot so you can verify the result. Coordinates are normalized 0-1000 relative to the latest screenshot (x from the left edge, y from the top). Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting or anything irreversible.',
+      'Operate the computer the user selected in BolBhai, which is either their own real computer or their private cloud computer (the system prompt says which): screenshot, click, double_click, right_click, move, scroll, type text, press a key combo, open an app or URL, or wait. Every action returns a fresh screenshot so you can verify the result. Coordinates are normalized 0-1000 relative to the latest screenshot (x from the left edge, y from the top). Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting or anything irreversible.',
     parameters: {
       type: 'object',
       properties: {
@@ -259,7 +261,7 @@ export const TOOL_SPECS = {
         y: { type: 'number', description: 'Normalized Y (0-1000) for click/move/scroll.' },
         text: { type: 'string', description: 'Text to type (action=type).' },
         keys: { type: 'string', description: 'Key combo for action=key, e.g. "enter", "ctrl+l", "alt+tab", "win+d".' },
-        target: { type: 'string', description: 'For action=open: an http(s) URL or a plain app name such as "notepad" or "msedge".' },
+        target: { type: 'string', description: 'For action=open: an http(s) URL or a plain app name such as "notepad" or "msedge" (cloud computer: "browser", "files", "editor", "terminal").' },
         direction: { type: 'string', enum: ['up', 'down'], description: 'Scroll direction.' },
         amount: { type: 'integer', description: 'Scroll notches (1-20). Default 5.' },
         ms: { type: 'integer', description: 'For action=wait: milliseconds (200-10000).' },
@@ -1299,6 +1301,7 @@ async function implDesktop(args, ctx) {
   // runId + fresh let the bridge tell "the user took over" apart from "a new run started" or "the user just approved".
   const cmd = { action, label, runId: String(ctx.runId || ''), fresh: Boolean(ctx.userApproved) };
   ctx.userApproved = false;
+  if (action === 'scroll' && args.x == null && args.y == null) Object.assign(args, { x: 500, y: 500 }); // the middle of the screen
   if (DESKTOP_POINT_ACTIONS.includes(action)) {
     if (!Number.isFinite(Number(args.x)) || !Number.isFinite(Number(args.y))) {
       throw new Error('x and y (0-1000, from the latest screenshot) are required for this action.');
@@ -1327,12 +1330,16 @@ async function implDesktop(args, ctx) {
   }
   if (action === 'wait') cmd.ms = clampInt(args.ms, 200, 10000, 1000);
 
-  const result = await sendDesktopCommand(ctx.user._id, cmd, { signal: ctx.signal });
+  const cloud = computerMode(ctx.user) === 'cloud';
+  const result = cloud
+    ? await cloudCommand(ctx.user, cmd, { signal: ctx.signal, onStatus: (message) => ctx.emit?.({ type: 'status', message }) })
+    : await sendDesktopCommand(activeDevice(ctx.user), cmd, { signal: ctx.signal });
   if (!result?.ok) throw new Error(cleanString(result?.error || 'The desktop action failed.', 300));
-  const image = typeof result.image === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(result.image) ? result.image : null;
+  const image = typeof result.image === 'string' && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(result.image) ? result.image : null;
   const width = clampInt(result.width, 1, 10000, 0);
   const height = clampInt(result.height, 1, 10000, 0);
-  if (image) ctx.emit?.({ type: 'desktop_frame', image, action, x: cmd.x, y: cmd.y, label, width, height });
+  // The browser already has the cloud computer's live picture, so only the action is sent for that one.
+  if (image) ctx.emit?.({ type: 'desktop_frame', cloud, image: cloud ? '' : image, action, x: cmd.x, y: cmd.y, label, width, height });
   return {
     content: {
       ok: true,

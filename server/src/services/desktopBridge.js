@@ -2,12 +2,13 @@ import crypto from 'node:crypto';
 import { cleanString } from '../utils/validate.js';
 import { isPcModel } from './providers.js';
 
-// Relay between agent runs and each user's paired desktop bridge (bridge/bolbhai-bridge.mjs).
+// Relay between agent runs and the desktop bridge (bridge/bolbhai-bridge.mjs) on each connected computer.
+// A user can have several computers; services/computers.js knows which one is selected.
 // shortcut: state lives in this process's memory, so it works with one server instance only;
 // move the queue to a shared pub/sub (e.g. Redis) before running more than one instance.
 const ONLINE_MS = 45_000;
 const POLL_MS = 25_000;
-const bridges = new Map(); // userId -> { lastSeen, info, waiter, queue, pending, engines }
+const bridges = new Map(); // deviceId -> { lastSeen, info, waiter, queue, pending, engines }
 const runs = new Map(); // userId -> Set<AbortController>
 
 export const hashBridgeToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -17,20 +18,20 @@ export function newBridgeToken() {
   return { token, hash: hashBridgeToken(token) };
 }
 
-function stateFor(userId) {
-  const uid = String(userId);
-  let s = bridges.get(uid);
+function stateFor(deviceId) {
+  const id = String(deviceId);
+  let s = bridges.get(id);
   if (!s) {
     s = { lastSeen: 0, info: null, waiter: null, queue: [], pending: new Map(), engines: null, loadingEngines: null };
-    bridges.set(uid, s);
+    bridges.set(id, s);
   }
   return s;
 }
 
 const isOnline = (s) => Boolean(s && Date.now() - s.lastSeen < ONLINE_MS);
 
-export function bridgeStatus(userId) {
-  const s = bridges.get(String(userId));
+export function bridgeStatus(deviceId) {
+  const s = bridges.get(String(deviceId));
   const online = isOnline(s);
   return {
     online,
@@ -41,14 +42,14 @@ export function bridgeStatus(userId) {
 }
 
 /** Long-poll from the bridge: answers with the next command, or 204 after POLL_MS. */
-export function pollForCommand(userId, info, res) {
-  const s = stateFor(userId);
+export function pollForCommand(deviceId, info, res) {
+  const s = stateFor(deviceId);
   const restarted = s.info?.boot !== info.boot;
   s.lastSeen = Date.now();
   s.info = info;
   if (restarted) {
     s.engines = null;
-    if (info.agents) loadEngines(userId, s);
+    if (info.agents) loadEngines(deviceId, s);
   }
   if (s.waiter) {
     clearTimeout(s.waiter.timer);
@@ -70,9 +71,9 @@ export function pollForCommand(userId, info, res) {
 }
 
 // Asks the bridge which AI programs (OpenCode, Antigravity) and models this computer has.
-function loadEngines(userId, s, { retry = true } = {}) {
+function loadEngines(deviceId, s, { retry = true } = {}) {
   if (s.loadingEngines) return s.loadingEngines;
-  const task = sendDesktopCommand(userId, { action: 'models' }, { timeoutMs: 120_000 })
+  const task = sendDesktopCommand(deviceId, { action: 'models' }, { timeoutMs: 120_000 })
     .then((body) => {
       s.engines = cleanEngines(body.engines);
       return s.engines;
@@ -82,7 +83,7 @@ function loadEngines(userId, s, { retry = true } = {}) {
         s.loadingEngines = null;
         return new Promise((resolve) => {
           setTimeout(() => {
-            if (isOnline(s)) loadEngines(userId, s, { retry: false }).then(resolve);
+            if (isOnline(s)) loadEngines(deviceId, s, { retry: false }).then(resolve);
             else resolve([]);
           }, 2500);
         });
@@ -97,11 +98,11 @@ function loadEngines(userId, s, { retry = true } = {}) {
   return task;
 }
 
-export function refreshEngines(userId) {
-  const s = bridges.get(String(userId));
+export function refreshEngines(deviceId) {
+  const s = bridges.get(String(deviceId));
   if (!isOnline(s) || !s.info?.agents) return Promise.resolve([]);
   s.engines = null;
-  return loadEngines(userId, s, { retry: false });
+  return loadEngines(deviceId, s, { retry: false });
 }
 
 export function cleanEngines(engines) {
@@ -120,14 +121,14 @@ export function cleanEngines(engines) {
 }
 
 /**
- * Sends one action to the user's bridge and resolves with its result (screenshot included).
+ * Sends one action to a computer's bridge and resolves with its result (screenshot included).
  * onEvent receives progress the bridge posts while a long action (an AI run) is still going.
  */
-export function sendDesktopCommand(userId, command, { signal, timeoutMs = 45_000, onEvent } = {}) {
-  const s = bridges.get(String(userId));
+export function sendDesktopCommand(deviceId, command, { signal, timeoutMs = 45_000, onEvent } = {}) {
+  const s = bridges.get(String(deviceId));
   if (!isOnline(s)) {
     return Promise.reject(
-      new Error('No computer is connected. Ask the user to open Karjak Live → My Computer → "Connect this computer" and run the bridge command.'),
+      new Error('No computer is connected right now. Ask the user to open Karjak Live → My Computer and run the bridge command on their computer, or to pick another computer there.'),
     );
   }
   const msg = { id: crypto.randomUUID(), ...command };
@@ -163,8 +164,8 @@ export function sendDesktopCommand(userId, command, { signal, timeoutMs = 45_000
   });
 }
 
-export function deliverDesktopResult(userId, body) {
-  const s = bridges.get(String(userId));
+export function deliverDesktopResult(deviceId, body) {
+  const s = bridges.get(String(deviceId));
   if (!s) return false;
   s.lastSeen = Date.now();
   const entry = s.pending.get(String(body?.id || ''));
@@ -174,8 +175,8 @@ export function deliverDesktopResult(userId, body) {
 }
 
 /** Progress of a running action. A batch the bridge had to resend is ignored (same seq). */
-export function deliverDesktopEvents(userId, body) {
-  const s = bridges.get(String(userId));
+export function deliverDesktopEvents(deviceId, body) {
+  const s = bridges.get(String(deviceId));
   if (!s) return false;
   s.lastSeen = Date.now();
   const entry = s.pending.get(String(body?.id || ''));
@@ -186,10 +187,10 @@ export function deliverDesktopEvents(userId, body) {
   return true;
 }
 
-export function forgetBridge(userId) {
-  const s = bridges.get(String(userId));
+export function forgetBridge(deviceId) {
+  const s = bridges.get(String(deviceId));
   if (s?.waiter && !s.waiter.res.headersSent) s.waiter.res.status(204).end();
-  bridges.delete(String(userId));
+  bridges.delete(String(deviceId));
 }
 
 /** Registers a running agent turn so Esc×2 / takeover on the desktop can stop it. Returns an unregister fn. */

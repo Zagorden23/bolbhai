@@ -10,6 +10,8 @@ import { Schedule, ScheduleRun } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { AuditEvent } from '../models/AuditEvent.js';
 import { Activity } from '../models/Activity.js';
+import { CloudSession } from '../models/Cloud.js';
+import { Device } from '../models/Device.js';
 import { requireAuth } from '../middleware/auth.js';
 import { setSession } from './auth.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
@@ -17,6 +19,9 @@ import { hashPassword, verifyPassword } from '../utils/crypto.js';
 import { modelChoice, MODEL_CATALOG } from '../services/providers.js';
 import { EFFORTS } from '../services/effort.js';
 import { VOICES } from '../services/voice.js';
+import { cloudAvailable, eraseCloud } from '../services/cloudComputer.js';
+import { COMPUTER_MODES } from '../services/computers.js';
+import { log } from '../utils/logger.js';
 import { isProd, SESSION_COOKIE } from '../config.js';
 
 export const accountRouter = Router();
@@ -81,6 +86,11 @@ accountRouter.patch(
       if (!VOICES.includes(b.voice)) throw new HttpError(400, 'Unknown voice.');
       prefs.voice = b.voice;
     }
+    if (b.computerMode !== undefined) {
+      if (!COMPUTER_MODES.includes(b.computerMode)) throw new HttpError(400, 'Unknown computer mode.');
+      if (b.computerMode === 'cloud' && !cloudAvailable()) throw new HttpError(503, 'Cloud computers are not set up on this server.');
+      prefs.computerMode = b.computerMode;
+    }
     for (const key of ['voiceOutput', 'memoryEnabled', 'autoScreenContext', 'guardMode']) {
       if (b[key] !== undefined) prefs[key] = Boolean(b[key]);
     }
@@ -113,7 +123,7 @@ accountRouter.get(
   '/export',
   asyncHandler(async (req, res) => {
     const uid = req.user._id;
-    const [conversations, messages, artifacts, memories, schedules, scheduleRuns, routines, auditEvents, activity] = await Promise.all([
+    const [conversations, messages, artifacts, memories, schedules, scheduleRuns, routines, auditEvents, activity, devices] = await Promise.all([
       Conversation.find({ userId: uid }).lean(),
       Message.find({ userId: uid }).lean(),
       Artifact.find({ userId: uid }).lean(),
@@ -123,6 +133,7 @@ accountRouter.get(
       Routine.find({ userId: uid }).lean(),
       AuditEvent.find({ userId: uid }).sort({ createdAt: -1 }).limit(300).lean(),
       Activity.find({ userId: uid }).sort({ slot: 1 }).lean(),
+      Device.find({ userId: uid }).lean(),
     ]);
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -136,6 +147,7 @@ accountRouter.get(
       routines,
       auditEvents,
       activity,
+      devices,
       models: MODEL_CATALOG,
     };
     res.setHeader('Content-Disposition', `attachment; filename="bolbhai-export-${new Date().toISOString().slice(0, 10)}.json"`);
@@ -154,7 +166,11 @@ accountRouter.delete(
       throw new HttpError(400, 'Type DELETE to confirm erasing your account.');
     }
     const uid = req.user._id;
+    // If Azure cannot be reached right now, its own rules still pause and then erase that computer.
+    await eraseCloud(req.user).catch((err) => log.warn(`Cloud computer not erased with its account: ${err?.message}`));
     await Promise.all([
+      CloudSession.deleteMany({ userId: uid }),
+      Device.deleteMany({ userId: uid }),
       Message.deleteMany({ userId: uid }),
       Conversation.deleteMany({ userId: uid }),
       Asset.deleteMany({ userId: uid }),

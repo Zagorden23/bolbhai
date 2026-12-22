@@ -794,6 +794,7 @@ export default function Workspace() {
         case 'meta': {
           assistantIdRef.current = ev.assistantId;
           convoIdRef.current = ev.conversationId;
+          if (ev.note) notify(ev.note, 'info');
           setConversation((prev) => ({
             ...(prev && prev.id === ev.conversationId ? prev : { id: ev.conversationId }),
             id: ev.conversationId,

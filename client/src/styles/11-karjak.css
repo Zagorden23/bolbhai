@@ -444,6 +444,122 @@
   margin-top: 4px;
 }
 
+.sd-stage-empty .sd-stage-small {
+  max-width: 520px;
+  font-size: 12px;
+}
+
+/* My Computer: the cloud computer, or one of the user's own */
+.sd-computer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sd-computer-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-2);
+  background: rgba(12, 15, 23, 0.85);
+}
+.sd-computer-bar:empty {
+  display: none;
+}
+.sd-computer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.sd-computer-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.sd-computer-body .sd-stage-empty {
+  justify-content: safe center;
+  overflow-y: auto;
+}
+.sd-screen {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  container-type: size;
+  background: #05070c;
+}
+/* Exactly as big as the picture inside, so cursors and marks land where they should. */
+.sd-screen-fit {
+  --ratio: calc(16 / 9);
+  position: relative;
+  width: min(100cqw, 100cqh * var(--ratio));
+  aspect-ratio: var(--ratio);
+}
+.sd-cloud-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.sd-cloud-canvas.is-controlled {
+  touch-action: none;
+  user-select: none;
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+/* Takes the keyboard for the cloud computer; 16px keeps phones from zooming in on it. */
+.sd-cloud-pad {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  font-size: 16px;
+  pointer-events: none;
+}
+.sd-screen-note {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  background: rgba(10, 13, 21, 0.92);
+}
+.sd-screen-keyboard,
+.sd-screen-keyboard:hover:not(:disabled) {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  background: rgba(10, 13, 21, 0.92);
+}
+.sd-device-list {
+  width: min(520px, 100%);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+.sd-device-name {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.sd-device-name .sd-desktop-dot {
+  display: inline-block;
+  margin-right: 4px;
+}
+.sd-routine-item.is-active {
+  border-color: rgba(94, 242, 182, 0.28);
+}
+
 .sd-blindfold {
   position: absolute;
   inset: 0;
@@ -1046,6 +1162,19 @@
   }
   .sd-stage-frame {
     min-height: 300px;
+  }
+  /* The page scrolls here, so the panel grows with its text and the live screen gets the full width. */
+  .sd-computer,
+  .sd-computer-body .sd-stage-empty {
+    position: relative;
+  }
+  .sd-computer .orrery-stage {
+    width: min(170px, 45%);
+  }
+  .sd-screen {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    max-height: 75vh;
   }
   .sd-landing-canvas {
     grid-template-columns: 1fr;

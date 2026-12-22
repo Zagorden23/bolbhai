@@ -45,6 +45,18 @@ export const BREVO_API_KEY = process.env.BREVO_API_KEY || '';
 export const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || '';
 export const BREVO_SENDER_NAME = process.env.BREVO_SENDER_NAME || 'BolBhai';
 
+// --- Cloud computers (Azure Container Apps Sandboxes) ---
+// None of these is a secret: BolBhai signs in with its own key (services/cloudIdentity.js).
+export const AZURE = {
+  endpoint: (process.env.AZURE_SANDBOX_ENDPOINT || '').replace(/\/$/, ''),
+  group: process.env.AZURE_SANDBOX_GROUP || '', // /subscriptions/…/resourceGroups/…/sandboxGroups/…
+  tenantId: process.env.AZURE_TENANT_ID || '',
+  clientId: process.env.AZURE_CLIENT_ID || '',
+  subject: 'bolbhai-server',
+  imageId: process.env.CLOUD_IMAGE_ID || '',
+  useCli: process.env.AZURE_USE_CLI === '1',
+};
+
 // Optional: disable OTP dev echo even outside production
 export const EXPOSE_DEV_OTP = !isProd && process.env.EXPOSE_DEV_OTP !== 'false';
 export const MAIL_CONFIGURED = Boolean(BREVO_API_KEY);

@@ -38,7 +38,7 @@ function fakeBridge(userId, onCommand, info = { version: '1.1.0', agents: true, 
 }
 
 test('a run on the PC streams text and tools, and a permission waits for the user', async () => {
-  const user = { _id: 'pc1' };
+  const user = { _id: 'u1', prefs: { deviceId: 'pc1' } };
   const seen = [];
   const answers = [];
   let run;
@@ -71,7 +71,7 @@ test('a run on the PC streams text and tools, and a permission waits for the use
     userText: 'hi',
     emit: (ev) => {
       seen.push(ev.type);
-      if (ev.type === 'approval_required') setImmediate(() => resolveApproval(ev.token, 'pc1', true));
+      if (ev.type === 'approval_required') setImmediate(() => resolveApproval(ev.token, 'u1', true));
     },
   });
   stop();
@@ -85,12 +85,13 @@ test('a run on the PC streams text and tools, and a permission waits for the use
 });
 
 test('no computer, an old bridge and a stopped run each end clearly', async () => {
-  const off = await runPcAgent({ user: { _id: 'pc-none' }, model: MODEL, userText: 'hi' });
+  const owner = (deviceId) => ({ _id: 'u2', prefs: { deviceId } });
+  const off = await runPcAgent({ user: { _id: 'u2' }, model: MODEL, userText: 'hi' });
   assert.equal(off.status, 'error');
   assert.match(off.error, /not connected/);
 
   const stopOld = fakeBridge('pc-old', () => {}, { version: '1.0.0', agents: false });
-  assert.match((await runPcAgent({ user: { _id: 'pc-old' }, model: MODEL, userText: 'hi' })).error, /older version/);
+  assert.match((await runPcAgent({ user: owner('pc-old'), model: MODEL, userText: 'hi' })).error, /older version/);
   stopOld();
 
   const ac = new AbortController();
@@ -100,7 +101,7 @@ test('no computer, an old bridge and a stopped run each end clearly', async () =
     if (cmd.action === 'agent_cancel') cancelled.push(cmd.target);
     if (cmd.action !== 'agent') deliverDesktopResult('pc2', { id: cmd.id, ok: true });
   });
-  const out = await runPcAgent({ user: { _id: 'pc2' }, model: MODEL, userText: 'hi', signal: ac.signal });
+  const out = await runPcAgent({ user: owner('pc2'), model: MODEL, userText: 'hi', signal: ac.signal });
   await tick();
   stop();
   assert.equal(out.status, 'stopped');

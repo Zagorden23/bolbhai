@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { assetParts, recordAudit } from './agent.js';
 import { requestApproval } from './safetyGate.js';
+import { activeDevice } from './computers.js';
 import { bridgeStatus, sendDesktopCommand } from './desktopBridge.js';
 import { autoEffort, cleanEffort } from './effort.js';
 import { cleanString, truncate } from '../utils/validate.js';
@@ -22,8 +23,11 @@ const MODE_HINT = {
 
 const engineOf = (model) => model.slice(0, model.indexOf(':'));
 
-export function pcModelName(userId, model) {
-  const known = bridgeStatus(userId).engines?.flatMap((e) => e.models).find((m) => m.id === model);
+/** False when the selected computer is off or its bridge is too old to run AI programs. */
+export const pcReady = (user) => Boolean(bridgeStatus(activeDevice(user)).info?.agents);
+
+export function pcModelName(user, model) {
+  const known = bridgeStatus(activeDevice(user)).engines?.flatMap((e) => e.models).find((m) => m.id === model);
   return known?.name || model.slice(model.indexOf(':') + 1).replace(/^opencode\//, '');
 }
 
@@ -55,6 +59,7 @@ export async function runPcAgent({
   const startedAt = Date.now();
   const engine = engineOf(model);
   const engineName = ENGINE_NAMES[engine];
+  const device = activeDevice(user); // the whole run stays on this computer, even if the user selects another one
   const effort =
     cleanEffort(askedEffort) === 'auto' ? autoEffort({ mode, text: userText, attachments: assets.length }) : askedEffort;
   const blocks = [];
@@ -131,7 +136,7 @@ export async function runPcAgent({
       detail: truncate(detail, 300),
       status: decision.approved ? 'approved' : 'rejected',
     });
-    await sendDesktopCommand(user._id, {
+    await sendDesktopCommand(device, {
       action: 'agent_permission',
       target: commandId,
       requestId: ev.requestId,
@@ -141,7 +146,7 @@ export async function runPcAgent({
 
   const commandId = crypto.randomUUID();
   try {
-    const bridge = bridgeStatus(user._id);
+    const bridge = bridgeStatus(device);
     if (!bridge.online) {
       throw new Error(
         `Your computer is not connected, so ${engineName} cannot run. Open Karjak Live → My Computer, run the bridge command, and send this again. Or switch the model to Auto.`,
@@ -153,11 +158,11 @@ export async function runPcAgent({
     const attached = assetParts(assets);
     emit({ type: 'status', message: `Asking ${engineName} on your computer…` });
     const result = await sendDesktopCommand(
-      user._id,
+      device,
       {
         id: commandId,
         action: 'agent',
-        label: `${engineName} · ${pcModelName(user._id, model)}`,
+        label: `${engineName} · ${pcModelName(user, model)}`,
         engine,
         model: model.slice(engine.length + 1),
         effort,
@@ -188,8 +193,8 @@ export async function runPcAgent({
       status = 'error';
       error = err.message;
     }
-    if (bridgeStatus(user._id).info?.agents) {
-      sendDesktopCommand(user._id, { action: 'agent_cancel', target: commandId }).catch(() => {});
+    if (bridgeStatus(device).info?.agents) {
+      sendDesktopCommand(device, { action: 'agent_cancel', target: commandId }).catch(() => {});
     }
   }
 

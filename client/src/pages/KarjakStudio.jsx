@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   AppWindow,
   BookmarkPlus,
-  Copy,
   Download,
   Eraser,
   Eye,
@@ -25,13 +24,13 @@ import {
   Sparkles,
   Square,
   Trash2,
-  Unplug,
   Volume2,
   VolumeX,
   Zap,
 } from 'lucide-react';
 import KarjakOverlay from '../components/KarjakOverlay.jsx';
 import CompanionCursor from '../components/CompanionCursor.jsx';
+import ComputerStage from '../components/ComputerStage.jsx';
 import Message from '../components/Message.jsx';
 import ArtifactModal from '../components/ArtifactModal.jsx';
 import ApprovalCard from '../components/ApprovalCard.jsx';
@@ -263,10 +262,9 @@ export default function KarjakStudio() {
   const [timelineFilter, setTimelineFilter] = useState('all');
   const [routines, setRoutines] = useState([]);
   const [routineForm, setRoutineForm] = useState({ name: '', prompt: '', description: '' });
-  // Real desktop control through the paired bridge (bridge/bolbhai-bridge.mjs)
-  const [desktop, setDesktop] = useState({ online: false, info: null });
-  const [pairCommand, setPairCommand] = useState('');
-  const [pairing, setPairing] = useState(false);
+  // The computer the AI may use: a cloud one, or the user's own through the bridge (bridge/bolbhai-bridge.mjs)
+  const [desktop, setDesktop] = useState({ online: false, info: null, mode: '', devices: [], cloud: null });
+  const cloudUsedRef = useRef(false); // the user worked on the cloud computer since the last status check
   const [desktopFrame, setDesktopFrame] = useState(null);
 
   const videoRef = useRef(null);
@@ -326,58 +324,24 @@ export default function KarjakStudio() {
     if (dockTab === 'routines') refreshRoutines();
   }, [dockTab, timelineFilter, refreshTimeline, refreshRoutines]);
 
-  useEffect(() => {
-    let alive = true;
-    const check = () =>
-      api
-        .get('/bridge/status')
-        .then((s) => {
-          if (!alive) return;
-          setDesktop(s);
-          if (s.online) setPairCommand('');
-        })
-        .catch(() => {});
-    check();
-    const timer = setInterval(check, 5000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
+  const refreshDesktop = useCallback(async () => {
+    const used = cloudUsedRef.current;
+    cloudUsedRef.current = false;
+    try {
+      setDesktop(await api.get(`/bridge/status${used ? '?active=1' : ''}`));
+    } catch {
+      /* the next check may work */
+    }
   }, []);
 
-  const pairDesktop = async () => {
-    setPairing(true);
-    try {
-      const { token } = await api.post('/bridge/pair', {});
-      const origin = window.location.origin;
-      setPairCommand(
-        `irm "${origin}/api/bridge/script" -OutFile bolbhai-bridge.mjs; node bolbhai-bridge.mjs --server ${origin} --token ${token}`,
-      );
-    } catch (err) {
-      notify(err.message || 'Could not create a pairing token.', 'error');
-    } finally {
-      setPairing(false);
-    }
-  };
+  useEffect(() => {
+    refreshDesktop();
+    const timer = setInterval(refreshDesktop, 5000);
+    return () => clearInterval(timer);
+  }, [refreshDesktop]);
 
-  const unpairDesktop = async () => {
-    try {
-      await api.delete('/bridge/pair');
-      setDesktop({ online: false, info: null });
-      setPairCommand('');
-      setDesktopFrame(null);
-    } catch (err) {
-      notify(err.message || 'Could not disconnect.', 'error');
-    }
-  };
-
-  const copyPairCommand = () => {
-    navigator.clipboard
-      ?.writeText(pairCommand)
-      .then(() => notify('Command copied. Paste it into PowerShell on this computer.', 'success'))
-      .catch(() => notify('Copy failed — select the command and copy it manually.', 'error'));
-  };
-
+  const onCloud = desktop.mode === 'cloud';
+  const desktopReady = onCloud ? desktop.cloud?.state === 'running' : desktop.online;
   /* Listen for live DOM snapshots from the sandbox iframe */
   useEffect(() => {
     const onMsg = (ev) => {
@@ -623,15 +587,17 @@ export default function KarjakStudio() {
     const screenContext = {
       source:
         stageSource === 'desktop'
-          ? desktop.online
-            ? 'paired-desktop (use the desktop tool)'
-            : 'desktop-not-connected'
+          ? onCloud
+            ? 'cloud-computer (use the desktop tool)'
+            : desktop.online
+              ? 'paired-desktop (use the desktop tool)'
+              : 'desktop-not-connected'
           : stageSource === 'screen'
             ? screenActive
               ? 'live-screen-stream'
               : 'screen-idle'
             : 'interactive-sandbox',
-      label: stageSource === 'desktop' ? 'User computer via desktop bridge' : stageSource === 'screen' ? 'User Shared Screen' : sandboxTitle,
+      label: stageSource === 'desktop' ? (onCloud ? 'Cloud computer' : 'User computer via desktop bridge') : stageSource === 'screen' ? 'User Shared Screen' : sandboxTitle,
       resolution: stageSource === 'screen' ? screenStats.resolution : 'interactive-iframe',
       visionHeld,
       interactiveElements: stageSource === 'sandbox' ? domElements : [],
@@ -702,6 +668,10 @@ export default function KarjakStudio() {
               });
             } else if (ev.type === 'tool_start') {
               setStatusNote(`${ev.label || ev.name}…`);
+              if (ev.name === 'desktop') {
+                setStageSource('desktop');
+                refreshDesktop();
+              }
               updateAssistant((m) => ({
                 ...m,
                 blocks: [
@@ -735,8 +705,8 @@ export default function KarjakStudio() {
                 iframeRef.current.contentWindow.postMessage({ type: 'bb:cursor-action', cursorAction: ca }, '*');
               }
               setTimeout(() => setCursor((c) => ({ ...c, clicking: false })), 650);
-            } else if (ev.type === 'desktop_frame' && ev.image) {
-              setDesktopFrame(ev);
+            } else if (ev.type === 'desktop_frame') {
+              if (ev.image) setDesktopFrame(ev); // the cloud computer has a live picture instead
               setStageSource('desktop');
               const pointed = Number.isFinite(ev.x) && Number.isFinite(ev.y);
               setCursor({
@@ -812,7 +782,7 @@ export default function KarjakStudio() {
     window.addEventListener('bb:karjak-command', onCap);
     return () => window.removeEventListener('bb:karjak-command', onCap);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId, stageSource, screenActive, visionHeld, domElements, mode, effort, guardMode, desktop.online]);
+  }, [conversationId, stageSource, screenActive, visionHeld, domElements, mode, effort, guardMode, desktop.online, desktop.mode]);
 
   useEffect(() => {
     if (location.state?.launchPrompt && !launchHandledRef.current) {
@@ -847,6 +817,13 @@ export default function KarjakStudio() {
       notify(err?.message || 'Could not delete routine.', 'error');
     }
   };
+
+  const overlays = (
+    <>
+      <KarjakOverlay annotations={annotations} onDismiss={(id) => setAnnotations((prev) => prev.filter((a) => a.id !== id))} />
+      <CompanionCursor cursor={cursor} />
+    </>
+  );
 
   return (
     <div className="sd-page">
@@ -937,9 +914,9 @@ export default function KarjakStudio() {
               >
                 <Laptop size={14} /> My Computer
                 <span
-                  className={cn('sd-desktop-dot', desktop.online && 'is-on')}
+                  className={cn('sd-desktop-dot', desktopReady && 'is-on')}
                   role="img"
-                  aria-label={desktop.online ? 'connected' : 'not connected'}
+                  aria-label={desktopReady ? 'connected' : 'not connected'}
                 />
               </button>
 
@@ -976,8 +953,12 @@ export default function KarjakStudio() {
                   {screenStats.resolution || 'Live'} · Δ {screenStats.deltaPct}%
                 </span>
               ) : stageSource === 'desktop' ? (
-                <span className={cn('sd-hud-chip', desktop.online && 'is-zero')}>
-                  {desktop.online ? `Real desktop · ${desktop.info?.screen || ''}` : 'Desktop not connected'}
+                <span className={cn('sd-hud-chip', desktopReady && 'is-zero')}>
+                  {onCloud
+                    ? `Cloud computer · ${desktop.cloud?.minutesLeft ?? 0} min left today`
+                    : desktop.online
+                      ? `Real desktop · ${desktop.info?.screen || ''}`
+                      : 'Desktop not connected'}
                 </span>
               ) : (
                 <span className="sd-hud-chip">{domElements.length} live UI targets</span>
@@ -987,61 +968,16 @@ export default function KarjakStudio() {
 
           <div className="sd-stage-frame">
             {stageSource === 'desktop' ? (
-              desktopFrame && desktop.online ? (
-                <img className="sd-video" src={desktopFrame.image} alt="Latest screenshot of your computer, taken by BolBhai" />
-              ) : (
-                <div className="sd-stage-empty">
-                  <Orrery shape="computer" className="orrery-stage" mood={desktop.online ? 'listening' : 'idle'} />
-                  {desktop.online ? (
-                    <>
-                      <h2>Your computer is connected</h2>
-                      <p>
-                        Ask in <strong>Act</strong> mode, e.g. “open Notepad and write a shopping list”. <BrandName /> takes a screenshot, then
-                        clicks and types for real, checking a fresh screenshot after every step. Press <code>Esc</code> twice or move your mouse
-                        to stop it.
-                      </p>
-                      <div className="sd-stage-empty-actions">
-                        <span className="sd-hud-chip">
-                          {desktop.info?.platform || 'desktop'} · {desktop.info?.screen || ''}
-                        </span>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={unpairDesktop}>
-                          <Unplug size={14} /> Disconnect
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <h2>
-                        Let <BrandName /> use this computer
-                      </h2>
-                      <p>
-                        Run a small bridge on your Windows PC (needs Node.js 18+). It connects out to <BrandName />, so no ports are opened. It sends
-                        screenshots only while a task runs, and nothing is stored.
-                      </p>
-                      {pairCommand ? (
-                        <>
-                          <code className="sd-pair-command">{pairCommand}</code>
-                          <div className="sd-stage-empty-actions">
-                            <button type="button" className="btn btn-primary btn-sm" onClick={copyPairCommand}>
-                              <Copy size={14} /> Copy command
-                            </button>
-                            <span className="sd-hud-chip">
-                              <Loader2 size={12} className="spin" /> Waiting for the bridge…
-                            </span>
-                          </div>
-                          <p>Paste it into PowerShell and keep that window open. It also lets Chat use the OpenCode and Antigravity models on this PC. The token works for this account only; pairing again revokes it.</p>
-                        </>
-                      ) : (
-                        <div className="sd-stage-empty-actions">
-                          <button type="button" className="btn btn-primary" onClick={pairDesktop} disabled={pairing}>
-                            {pairing ? <Loader2 size={15} className="spin" /> : <Laptop size={15} />} Connect this computer
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              )
+              <ComputerStage
+                computer={desktop}
+                reload={refreshDesktop}
+                frame={desktopFrame}
+                onInput={() => {
+                  cloudUsedRef.current = true;
+                }}
+              >
+                {overlays}
+              </ComputerStage>
             ) : stageSource === 'screen' ? (
               screenActive ? (
                 <video ref={videoRef} className="sd-video" autoPlay muted playsInline />
@@ -1073,12 +1009,7 @@ export default function KarjakStudio() {
               />
             )}
 
-            <KarjakOverlay
-              annotations={annotations}
-              onDismiss={(id) => setAnnotations((prev) => prev.filter((a) => a.id !== id))}
-            />
-
-            <CompanionCursor cursor={cursor} />
+            {stageSource === 'desktop' ? null : overlays}
 
             {visionHeld ? (
               <div className="sd-blindfold">
@@ -1347,18 +1278,26 @@ export default function KarjakStudio() {
                 </div>
 
                 <div className="sd-guard-card">
-                  <strong>Desktop bridge</strong>
+                  <strong>
+                    <Laptop size={14} style={{ verticalAlign: -2 }} /> {onCloud ? 'Cloud computer' : 'My own computer'}
+                  </strong>
                   <span className="sd-event-detail">
-                    Status:{' '}
-                    <strong>
-                      {desktop.online
-                        ? `Connected (${desktop.info?.platform || 'desktop'} ${desktop.info?.screen || ''})`
-                        : withBrand('Not connected: BolBhai can only act inside the browser stage')}
-                    </strong>
-                    . On the computer, <code>Esc × 2</code> or moving your mouse stops a run instantly.
+                    {onCloud ? (
+                      <>
+                        A private computer that only your account can open. While you have control, <BrandName /> cannot touch it. Passwords and codes
+                        are for you to type: take control, sign in, give control back.
+                      </>
+                    ) : (
+                      <>
+                        {desktop.online
+                          ? `Connected (${desktop.info?.platform || 'desktop'} ${desktop.info?.screen || ''}).`
+                          : withBrand('Not connected: BolBhai can only act inside the browser stage.')}{' '}
+                        On the computer, <code>Esc × 2</code> or moving your mouse stops a run instantly.
+                      </>
+                    )}
                   </span>
                   <button type="button" className="btn btn-outline btn-sm" onClick={() => setStageSource('desktop')}>
-                    <Laptop size={14} /> {desktop.online ? 'Open My Computer' : 'Connect this computer'}
+                    <Laptop size={14} /> Open My Computer
                   </button>
                 </div>
               </>

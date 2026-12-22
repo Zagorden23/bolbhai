@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   AudioLines,
@@ -15,6 +15,7 @@ import {
   HardDrive,
   Info,
   KeyRound,
+  Laptop,
   Layers,
   Loader2,
   Mail,
@@ -409,6 +410,8 @@ export default function Settings() {
   const [prefsBusy, setPrefsBusy] = useState(false);
   const [prefsError, setPrefsError] = useState('');
   const [prefsSaved, setPrefsSaved] = useState(false);
+  const [chosenMode, setChosenMode] = useState(''); // shown until the next status check confirms it
+  const computerMode = chosenMode || bridge?.mode;
 
   // Password
   const [pw, setPw] = useState({ current: '', next: '', confirm: '' });
@@ -488,6 +491,17 @@ export default function Settings() {
   const providers = meta?.providers || [];
 
   /* ---------------------------- handlers ---------------------------- */
+
+  const chooseComputer = async (mode) => {
+    if (mode === computerMode) return;
+    setChosenMode(mode);
+    try {
+      await api.patch('/account/prefs', { computerMode: mode });
+    } catch (err) {
+      setChosenMode('');
+      notify(err?.message || 'Could not change the computer.', 'error');
+    }
+  };
 
   const saveProfile = async (e) => {
     e.preventDefault();
@@ -856,6 +870,44 @@ export default function Settings() {
                       </span>
                     </div>
                   </div>
+
+                  {bridge?.cloud?.available ? (
+                    <div className="pref-block">
+                      <div className="pref-block-head">
+                        <strong>Computer for {withBrand('BolBhai')}</strong>
+                        <span>Applies at once, on all your devices.</span>
+                      </div>
+                      <div className="pref-toggle-row">
+                        <span className="pref-toggle-icon tint-cyan">
+                          <Laptop size={17} />
+                        </span>
+                        <div className="pref-toggle-copy">
+                          <strong>{computerMode === 'cloud' ? 'Cloud computer' : 'My own computers'}</strong>
+                          <span>
+                            {computerMode === 'cloud'
+                              ? 'A private computer in the cloud. Nothing to install, and every device you sign in on sees the same one.'
+                              : `Your own PCs, connected with the bridge: ${bridge.devices.length || 'none'} so far. Only the one marked "In use" is operated.`}{' '}
+                            <Link to="/karjak" state={{ stage: 'desktop' }}>
+                              Open My Computer
+                            </Link>
+                          </span>
+                        </div>
+                        <div className="segmented" role="group" aria-label="Computer for the assistant">
+                          {['cloud', 'physical'].map((mode) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              className={cn('segmented-btn', computerMode === mode && 'is-active')}
+                              aria-pressed={computerMode === mode}
+                              onClick={() => chooseComputer(mode)}
+                            >
+                              {mode === 'cloud' ? 'Cloud' : 'My own'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
 
                   <div className="pref-block">
                     <div className="pref-block-head">

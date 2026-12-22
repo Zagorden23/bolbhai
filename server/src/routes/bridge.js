@@ -1,17 +1,17 @@
 import path from 'node:path';
+import mongoose from 'mongoose';
 import { Router } from 'express';
 import { ROOT_DIR } from '../config.js';
-import { User } from '../models/User.js';
+import { Device } from '../models/Device.js';
 import { requireAuth } from '../middleware/auth.js';
-import { asyncHandler, cleanString } from '../utils/validate.js';
+import { HttpError, asyncHandler, cleanString } from '../utils/validate.js';
 import { cancelApprovalsForUser } from '../services/safetyGate.js';
+import { cloudStatus } from '../services/cloudComputer.js';
+import { activeDevice, addDevice, computerMode, deviceByToken, listDevices, removeDevice, selectDevice } from '../services/computers.js';
 import {
   bridgeStatus,
   deliverDesktopEvents,
   deliverDesktopResult,
-  forgetBridge,
-  hashBridgeToken,
-  newBridgeToken,
   pollForCommand,
   refreshEngines,
   stopRuns,
@@ -21,36 +21,74 @@ export const bridgeRouter = Router();
 
 /* Browser side (signed-in user) ------------------------------------- */
 
+/** The selected own computer, plus the whole list, the mode and the cloud computer. */
+async function computersOf(user, active) {
+  const [devices, cloud] = await Promise.all([listDevices(user), cloudStatus(user, { active })]);
+  return { ...bridgeStatus(activeDevice(user)), mode: computerMode(user), devices, cloud };
+}
+
+const ownDevice = asyncHandler(async (req, res, next) => {
+  const found = mongoose.isValidObjectId(req.params.id) && (await Device.exists({ _id: req.params.id, userId: req.user._id }));
+  if (!found) throw new HttpError(404, 'That computer is not in your list any more.');
+  next();
+});
+
 bridgeRouter.post(
   '/pair',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const { token, hash } = newBridgeToken();
-    // One pairing per account: a new token revokes the previous one.
-    await User.updateOne({ _id: req.user._id }, { $set: { bridgeTokenHash: hash } });
-    forgetBridge(req.user._id);
-    res.json({ token });
+    const added = await addDevice(req.user, req.body?.name);
+    if (!added) throw new HttpError(400, 'You have 10 computers connected already. Remove one first.');
+    res.json(added);
   }),
 );
 
-bridgeRouter.delete(
-  '/pair',
+bridgeRouter.patch(
+  '/devices/:id',
   requireAuth,
+  ownDevice,
   asyncHandler(async (req, res) => {
-    await User.updateOne({ _id: req.user._id }, { $unset: { bridgeTokenHash: 1 } });
-    forgetBridge(req.user._id);
+    const name = cleanString(req.body?.name, 40);
+    if (!name) throw new HttpError(400, 'Give the computer a name.');
+    await Device.updateOne({ _id: req.params.id }, { $set: { name } });
     res.json({ ok: true });
   }),
 );
 
-bridgeRouter.get('/status', requireAuth, (req, res) => res.json(bridgeStatus(req.user._id)));
+bridgeRouter.post(
+  '/devices/:id/select',
+  requireAuth,
+  ownDevice,
+  asyncHandler(async (req, res) => {
+    await selectDevice(req.user, req.params.id);
+    res.json({ ok: true });
+  }),
+);
+
+bridgeRouter.delete(
+  '/devices/:id',
+  requireAuth,
+  ownDevice,
+  asyncHandler(async (req, res) => {
+    await removeDevice(req.user, req.params.id);
+    res.json({ ok: true });
+  }),
+);
+
+bridgeRouter.get(
+  '/status',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    res.json(await computersOf(req.user, req.query.active === '1'));
+  }),
+);
 
 bridgeRouter.post(
   '/refresh-models',
   requireAuth,
   asyncHandler(async (req, res) => {
-    await refreshEngines(req.user._id);
-    res.json(bridgeStatus(req.user._id));
+    await refreshEngines(activeDevice(req.user));
+    res.json(await computersOf(req.user));
   }),
 );
 
@@ -64,9 +102,10 @@ async function requireBridge(req, res, next) {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bridge ') ? header.slice(7).trim() : '';
     if (!token || token.length > 200) return res.status(401).json({ error: 'Pairing token required.' });
-    const user = await User.findOne({ bridgeTokenHash: hashBridgeToken(token) }).select('_id').lean();
-    if (!user) return res.status(401).json({ error: 'Pairing token is not valid. Pair again from BolBhai.' });
-    req.bridgeUserId = String(user._id);
+    const device = await deviceByToken(token);
+    if (!device) return res.status(401).json({ error: 'Pairing token is not valid. Pair again from BolBhai.' });
+    req.deviceId = String(device._id);
+    req.bridgeUserId = String(device.userId);
     return next();
   } catch (err) {
     return next(err);
@@ -74,25 +113,25 @@ async function requireBridge(req, res, next) {
 }
 
 bridgeRouter.get('/poll', requireBridge, (req, res) => {
-  pollForCommand(
-    req.bridgeUserId,
-    {
-      screen: cleanString(req.query.screen, 20),
-      platform: cleanString(req.query.platform, 20),
-      version: cleanString(req.query.version, 20),
-      boot: cleanString(req.query.boot, 40),
-      agents: req.query.agents === '1', // bridge 1.1+: can run OpenCode and Antigravity
-    },
-    res,
-  );
+  const info = {
+    screen: cleanString(req.query.screen, 20),
+    platform: cleanString(req.query.platform, 20),
+    version: cleanString(req.query.version, 20),
+    boot: cleanString(req.query.boot, 40),
+    agents: req.query.agents === '1', // bridge 1.1+: can run OpenCode and Antigravity
+  };
+  if (bridgeStatus(req.deviceId).info?.boot !== info.boot) {
+    Device.updateOne({ _id: req.deviceId }, { $set: { platform: info.platform, lastSeenAt: new Date() } }).catch(() => {}); // only for the list
+  }
+  pollForCommand(req.deviceId, info, res);
 });
 
 bridgeRouter.post('/result', requireBridge, (req, res) => {
-  res.json({ ok: deliverDesktopResult(req.bridgeUserId, req.body) });
+  res.json({ ok: deliverDesktopResult(req.deviceId, req.body) });
 });
 
 bridgeRouter.post('/event', requireBridge, (req, res) => {
-  res.json({ ok: deliverDesktopEvents(req.bridgeUserId, req.body) });
+  res.json({ ok: deliverDesktopEvents(req.deviceId, req.body) });
 });
 
 bridgeRouter.post('/stop', requireBridge, (req, res) => {

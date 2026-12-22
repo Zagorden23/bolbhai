@@ -16,10 +16,13 @@ import { accountRouter } from './routes/account.js';
 import { metaRouter } from './routes/meta.js';
 import { karjakRouter } from './routes/karjak.js';
 import { bridgeRouter } from './routes/bridge.js';
+import { cloudRouter } from './routes/cloud.js';
 import { insightsRouter } from './routes/insights.js';
 import { voiceRouter } from './routes/voice.js';
+import { openIdConfiguration, publicKeys } from './services/cloudIdentity.js';
 import { isDbReady } from './db.js';
 import { log } from './utils/logger.js';
+import { asyncHandler } from './utils/validate.js';
 
 export function createApp() {
   const app = express();
@@ -80,6 +83,10 @@ export function createApp() {
     });
   });
 
+  // Azure reads these to check that a request to start a cloud computer really comes from this server.
+  app.get('/.well-known/openid-configuration', (req, res) => res.json(openIdConfiguration()));
+  app.get('/.well-known/jwks.json', asyncHandler(async (req, res) => res.json(await publicKeys())));
+
   const apiLimiter = rateLimit({
     windowMs: 5 * 60 * 1000,
     limit: 900,
@@ -105,6 +112,7 @@ export function createApp() {
   app.use('/api/meta', metaRouter);
   app.use('/api/karjak', karjakRouter);
   app.use('/api/bridge', bridgeRouter);
+  app.use('/api/cloud', cloudRouter);
   app.use('/api/insights', insightsRouter);
   app.use('/api/voice', voiceRouter);
 
