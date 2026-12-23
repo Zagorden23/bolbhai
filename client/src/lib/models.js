@@ -3,12 +3,15 @@ import { api } from './api.js';
 
 export const EFFORTS = [
   { id: 'auto', label: 'Auto', text: 'BolBhai picks the level for each message.' },
-  { id: 'low', label: 'Low', text: 'Quick answers for simple things.' },
+  { id: 'low', label: 'Low', text: 'Quick answers for simple things, from a light model.' },
   { id: 'medium', label: 'Medium', text: 'A balance of speed and thinking.' },
-  { id: 'high', label: 'High', text: 'Thinks longer and starts with the strongest model.' },
+  { id: 'high', label: 'High', text: 'Thinks longer and starts with the smartest model.' },
   { id: 'very_high', label: 'Very high', text: 'Deep thinking, with half again as many steps.' },
   { id: 'max', label: 'Max', text: 'Deepest thinking, twice the steps and a final self-check.' },
 ];
+
+/** How smart a model is next to the best of today, by the level the server gives it (services/modelRatings.js). */
+export const LEVELS = ['', 'Basic', 'Smart', 'Very smart', 'Brilliant'];
 
 /** Models that run in OpenCode or Antigravity on the user's own computer. */
 export const isPcModel = (id) => /^(agy|opencode):/.test(String(id || ''));
@@ -24,7 +27,7 @@ export function modelName(id, meta, bridge) {
   if (!id) return 'Auto';
   const pcModels = (bridge?.engines || []).flatMap((e) => e.models);
   const known = [...(meta?.models || []), ...pcModels].find((m) => m.id === id);
-  return known?.name || String(id).split(/[:/]/).pop();
+  return known?.name || String(id).replace(/:free$/, '').split(/[:/]/).pop();
 }
 
 /** The paired computer's status and models, kept fresh while `active`. null = not loaded yet. */

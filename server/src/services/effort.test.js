@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoEffort, stepLimit, thinkingLevel } from './effort.js';
+import { autoEffort, checksItself, stepLimit, thinkingLevel, workStyle } from './effort.js';
 
 test('autoEffort: quick chat stays light, hard or build work gets more thinking', () => {
   assert.equal(autoEffort({ mode: 'chat', text: 'What is the capital of Japan?' }), 'low');
@@ -28,4 +28,15 @@ test('thinkingLevel: never above the ask, and the lowest level when the ask is b
 
 test('stepLimit: only very high and max get extra steps', () => {
   assert.deepEqual(['low', 'medium', 'high', 'very_high', 'max'].map((e) => stepLimit(10, e)), [10, 10, 10, 15, 20]);
+});
+
+test('a brilliant model gets more room, a weaker one smaller steps and a second look at hard work', () => {
+  assert.deepEqual([1, 2, 3, 4, undefined].map((level) => stepLimit(10, 'medium', level)), [10, 10, 10, 15, 10]);
+  assert.equal(stepLimit(10, 'max', 4), 20, 'the two do not add up');
+  assert.deepEqual([1, 2, 3, 4, undefined].map((level) => checksItself('high', level)), [true, true, false, false, false]);
+  assert.equal(checksItself('medium', 1), false);
+  assert.equal(checksItself('max', 4), true);
+  assert.match(workStyle(1), /one tool at a time/);
+  assert.match(workStyle(4), /Plan the whole job/);
+  assert.equal(workStyle(3) + workStyle(undefined), '');
 });

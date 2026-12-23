@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { bridgeStatus, deliverDesktopResult, pollForCommand, refreshEngines, sendDesktopCommand, stopRuns, trackRun } from './desktopBridge.js';
+import { bridgeStatus, cleanEngines, deliverDesktopResult, pollForCommand, refreshEngines, sendDesktopCommand, stopRuns, trackRun } from './desktopBridge.js';
+import { readRatings } from './modelRatings.js';
 
 // Minimal stand-in for an Express response.
 function fakeRes() {
@@ -101,4 +102,11 @@ test('refreshEngines re-probes PC models and updates bridgeStatus', async () => 
   assert.equal(engines.length, 1);
   assert.deepEqual(bridgeStatus('u6').engines[0].models[0], { id: 'agy:gemini-4-neon', name: 'Gemini Neon', free: false });
   closePoll(next);
+});
+
+test('free OpenCode models older than three months are left out; paid ones and ones nobody knows stay', () => {
+  const day = (n) => Date.now() / 1000 - n * 86_400;
+  readRatings([{ id: 'x/old', created: day(120) }, { id: 'x/new', created: day(20) }, { id: 'x/paid', created: day(400) }]);
+  const models = [['old-free', true], ['new-free', true], ['paid', false], ['mystery', true]].map(([id, free]) => ({ id: `opencode/${id}`, name: id, free }));
+  assert.deepEqual(cleanEngines([{ id: 'opencode', models }])[0].models.map((m) => m.name), ['new-free', 'paid', 'mystery']);
 });

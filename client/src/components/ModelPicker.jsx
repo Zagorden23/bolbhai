@@ -5,7 +5,7 @@ import { AlertTriangle, Check, ChevronDown, Laptop, Loader2, RefreshCw, Sparkles
 import { api } from '../lib/api.js';
 import { cn } from '../lib/utils.js';
 import { useApp } from '../context/AppContext.jsx';
-import { connectOpenRouter, EFFORTS, isPcModel, modelName, useBridge } from '../lib/models.js';
+import { connectOpenRouter, EFFORTS, isPcModel, LEVELS, modelName, useBridge } from '../lib/models.js';
 
 /**
  * Button + dropdown shared by the model and the effort picker.
@@ -124,12 +124,29 @@ function PickerMenu({ label, sub, glyph, title, head, headNote, foot, disabled, 
   );
 }
 
-function Option({ active, name, tag, text, onPick }) {
+/** Four rising bars and a word: how smart a model is. */
+function Smartness({ level }) {
+  return (
+    <span className="model-level">
+      <span className="effort-bars" aria-hidden="true">
+        {LEVELS.slice(1).map((name, i) => (
+          <i key={name} className={cn(i < level && 'is-on')} />
+        ))}
+      </span>
+      {LEVELS[level]}
+    </span>
+  );
+}
+
+const releasedIn = (day) => (day ? `Released ${new Date(day).toLocaleDateString('en', { month: 'short', year: 'numeric', timeZone: 'UTC' })}.` : '');
+
+function Option({ active, name, tag, level, text, onPick }) {
   return (
     <button type="button" role="option" aria-selected={active} className={cn('model-option', active && 'is-active')} onClick={onPick}>
       <span className="model-option-main">
         <strong>{name}</strong>
         {tag ? <span className="model-tag">{tag}</span> : null}
+        {level ? <Smartness level={level} /> : null}
       </span>
       {text ? <span className="model-option-desc">{text}</span> : null}
       {active ? <Check size={15} className="model-option-check" /> : null}
@@ -137,17 +154,26 @@ function Option({ active, name, tag, text, onPick }) {
   );
 }
 
+const tagOf = (m) => {
+  if (m.provider) return ''; // the group's name says whose it is
+  return m.free ? 'Free' : 'Your plan';
+};
 const isFreeOpenCode = (m) => m.free && m.id.startsWith('opencode:');
 
-/** One provider's models under its name. */
-function ModelGroup({ name, models, value, pick }) {
+/** One provider's models under its name. limit = show only that many, for companies that offer hundreds. */
+function ModelGroup({ name, models, value, pick, limit = models.length }) {
   if (!models.length) return null;
   return (
     <div role="group" aria-label={name}>
       <div className="model-menu-engine">{name}</div>
-      {models.map((m) => (
-        <Option key={m.id} active={value === m.id} name={m.name} tag={m.tag || (m.free ? 'Free' : 'Your plan')} text={m.description} onPick={() => pick(m.id)} />
+      {models.slice(0, limit).map((m) => (
+        <Option key={m.id} active={value === m.id} name={m.name} tag={tagOf(m)} level={m.level} text={[m.description, releasedIn(m.released)].filter(Boolean).join(' ')} onPick={() => pick(m.id)} />
       ))}
+      {models.length > limit ? (
+        <div className="model-menu-note">
+          <span>{models.length - limit} more. Type a name above to find them.</span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -156,9 +182,9 @@ function ConnectOpenRouter() {
   const { notify } = useApp();
   return (
     <div role="group" aria-label="OpenRouter">
-      <div className="model-menu-engine">OpenRouter · free</div>
+      <div className="model-menu-engine">More free answers</div>
       <div className="model-menu-note">
-        <span>GLM 5.3, INTELLECT-4, Particle-1 and more, with your own free requests every day. Connect a free account once.</span>
+        <span>Optional: a free OpenRouter account gives you 50 more free requests a day that you share with nobody.</span>
         <button type="button" onClick={() => connectOpenRouter().catch((err) => notify(err.message, 'error'))}>
           Connect OpenRouter
         </button>
@@ -218,16 +244,23 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
   const { user } = useApp();
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [find, setFind] = useState('');
   const [overrideBridge, setOverrideBridge] = useState(null);
   const polledBridge = useBridge(open || isPcModel(value));
   const bridge = overrideBridge?.lastSeen && (!polledBridge?.lastSeen || overrideBridge.lastSeen >= polledBridge.lastSeen) ? overrideBridge : polledBridge;
-  const models = meta?.models || [];
+  const all = meta?.models || [];
+  const wanted = find.trim().toLowerCase();
+  const matching = (list) => (wanted ? list.filter((m) => `${m.name} ${m.id}`.toLowerCase().includes(wanted)) : list);
+  const models = matching(all);
+  const own = models.filter((m) => m.provider === 'own');
+  const ownAccounts = [...new Set(own.map((m) => m.id.split('/')[0]))];
   const openRouter = user?.openRouter || meta?.openRouterShared;
-  const freeOnPc = (bridge?.engines || []).flatMap((e) => e.models).filter(isFreeOpenCode);
+  const freeOnPc = matching((bridge?.engines || []).flatMap((e) => e.models).filter(isFreeOpenCode));
   const onPc = isPcModel(value);
   const pick = (id) => {
     onChange(id);
     setOpen(false);
+    setFind('');
   };
   const refreshPcModels = async () => {
     if (refreshing) return;
@@ -244,7 +277,11 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
 
   let sub = 'Best model for the job';
   if (onPc) sub = bridge && !bridge.online ? 'PC offline · Auto answers' : 'On your PC';
-  else if (value) sub = models.find((m) => m.id === value)?.tag || 'Selected';
+  else if (value) {
+    const chosen = all.find((m) => m.id === value);
+    sub = [LEVELS[chosen?.level], chosen?.provider === 'own' ? 'your key' : 'free'].filter(Boolean).join(' · ');
+    if (!chosen) sub = 'Auto answers';
+  }
 
   return (
     <PickerMenu
@@ -253,35 +290,57 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
       glyph={onPc ? <Laptop size={15} /> : <Sparkles size={15} />}
       title="Choose the model for this chat"
       head="Model"
-      headNote="Cloud · free"
-      foot="Models on your PC use your own OpenCode and Google accounts. They work in your BolBhai folder, without BolBhai's tools, memory or Library."
+      headNote="Free for everyone"
+      foot="Free models may keep what you send, to make them better: never send passwords or private papers. Models on your PC use your own OpenCode and Google accounts. They work in your BolBhai folder, without BolBhai's tools, memory or Library."
       disabled={disabled}
       open={open}
       setOpen={setOpen}
     >
-      {models.length ? (
+      {all.length > 12 ? (
+        <input className="input model-find" type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a model…" aria-label="Find a model" />
+      ) : null}
+      {all.length ? (
         <>
-          <Option
-            active={!value}
-            name="Auto"
-            tag="Recommended"
-            text="Free OpenRouter models first, then free OpenCode models on your PC, then Gemini. It switches by itself when one reaches its limit."
-            onPick={() => pick('')}
-          />
+          {wanted ? null : (
+            <Option
+              active={!value}
+              name="Auto"
+              tag="Recommended"
+              text="A quick model for easy questions, the smartest one for hard work. It switches by itself when one is busy or at its limit."
+              onPick={() => pick('')}
+            />
+          )}
+          <ModelGroup name="Ready to use · no account needed" models={models.filter((m) => !['openrouter', 'own'].includes(m.provider))} value={value} pick={pick} />
+          <ModelGroup name="OpenCode on your PC · free" models={freeOnPc} value={value} pick={pick} />
           {openRouter ? (
-            <ModelGroup name="OpenRouter · free" models={models.filter((m) => m.provider === 'openrouter')} value={value} pick={pick} />
+            <ModelGroup name="With your OpenRouter account · free" models={models.filter((m) => m.provider === 'openrouter')} value={value} pick={pick} />
           ) : (
             <ConnectOpenRouter />
           )}
-          <ModelGroup name="OpenCode on your PC · free" models={freeOnPc} value={value} pick={pick} />
-          <ModelGroup name="Google Gemini · free" models={models.filter((m) => m.provider !== 'openrouter')} value={value} pick={pick} />
+          {wanted && !models.length && !freeOnPc.length ? (
+            <div className="model-menu-note">
+              <span>No model has “{find.trim()}” in its name.</span>
+            </div>
+          ) : null}
         </>
       ) : (
         <div className="model-menu-empty">
           <AlertTriangle size={15} />
-          <span>{metaError || 'No AI model is configured on the server. Add GEMINI_API_KEY and restart.'}</span>
+          <span>{metaError || 'The list of models could not be loaded. Please reload the page.'}</span>
         </div>
       )}
+      <div className="model-menu-head model-menu-head-pc">
+        <span>Your own keys (BYOK)</span>
+        {ownAccounts.length ? <em>Only for you</em> : null}
+      </div>
+      {ownAccounts.map((account) => {
+        const list = own.filter((m) => m.id.startsWith(`${account}/`));
+        return <ModelGroup key={account} name={list[0].providerName} models={list} limit={wanted ? 100 : 20} value={value} pick={pick} />;
+      })}
+      <div className="model-menu-note">
+        {ownAccounts.length ? null : <span>Have a key from OpenAI, Anthropic, Google or any other AI company? BolBhai can think with its models too.</span>}
+        <Link to="/settings#own-ai">{ownAccounts.length ? 'Manage your keys' : 'Add your own key'}</Link>
+      </div>
       <div className="model-menu-head model-menu-head-pc">
         <span>Your computer</span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

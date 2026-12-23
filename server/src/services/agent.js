@@ -1,13 +1,14 @@
 import { DateTime } from 'luxon';
 import { trace, context, propagation, SpanStatusCode } from '@opentelemetry/api';
-import { streamChat, resolveModel, ProviderError } from './providers.js';
+import { NO_MODEL, streamChat, resolveModel, ProviderError } from './providers.js';
 import { executeTool, toolsForMode, isToolAllowed, TOOL_LABELS } from './tools.js';
 import { needsApproval, requestApproval } from './safetyGate.js';
 import { cloudAvailable } from './cloudComputer.js';
 import { computerMode, listDevices } from './computers.js';
 import { fileQuestion } from './pcFiles.js';
 import { openRouterKey } from './openRouter.js';
-import { autoEffort, cleanEffort, stepLimit } from './effort.js';
+import { ownModels } from './ownAi.js';
+import { autoEffort, checksItself, cleanEffort, stepLimit } from './effort.js';
 import { describeHabits, habitsOf } from './habits.js';
 import { describeMood, lastMood } from './voice.js';
 import { Memory } from '../models/Memory.js';
@@ -383,14 +384,16 @@ async function runAgentLoop({
       ? autoEffort({ mode, text: userText, attachments: assets.length })
       : askedEffort;
   const key = openRouterKey(user);
-  const selected = resolveModel(model, effort, { key });
+  // Nobody is watching an Autopilot run, so Auto does not spend the user's own money there.
+  const own = (await ownModels(user._id)).map((m) => (unattended ? { ...m, auto: false } : m));
+  const selected = resolveModel(model, effort, { key, own });
   if (!selected) {
     return {
       blocks: [],
       usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimated: false },
       model: '',
       status: 'error',
-      error: 'No AI provider is configured. Add GEMINI_API_KEY to the server environment.',
+      error: NO_MODEL,
       steps: 0,
       durationMs: 0,
     };
@@ -455,7 +458,8 @@ async function runAgentLoop({
     return true;
   };
   const tools = toolsForMode(mode).filter((t) => usable(t.function.name));
-  const maxSteps = stepLimit(MAX_STEPS[mode] || MAX_STEPS.agent, effort);
+  let level = selected.level; // how smart the model at work is
+  let maxSteps = stepLimit(MAX_STEPS[mode] || MAX_STEPS.agent, effort, level);
 
   const blocks = [];
   const totalUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimated: false };
@@ -468,7 +472,9 @@ async function runAgentLoop({
   // Runaway loop detector (same tool + identical args 3x in a row).
   let lastToolSig = '';
   let repeatCount = 0;
-  let checking = false; // max effort: the one self-check pass is running
+  let checking = false; // the one self-check pass is running
+  let push = effort; // how strong a model Auto asks for; goes up when a lighter one gets stuck
+  let failures = 0; // tool steps that failed one after another
   let lastFrameIndex = -1; // providerMessages index of the newest desktop screenshot
 
   const ctx = {
@@ -483,6 +489,13 @@ async function runAgentLoop({
     model, // the user's choice ('' = Auto), so schedules the agent creates are not pinned to today's model
     signal,
     emit,
+  };
+
+  // Auto began with a light model because the job looked easy. It is not, so the smartest one goes on from here.
+  const askSmarter = () => {
+    if (model || !['low', 'medium'].includes(push)) return;
+    push = 'high';
+    emit({ type: 'status', message: 'This is harder than it looked. A smarter model takes over…' });
   };
 
   outer: for (let step = 0; step < maxSteps; step += 1) {
@@ -511,11 +524,12 @@ async function runAgentLoop({
     try {
       for await (const ev of streamChat({
         model,
-        effort,
+        effort: push,
         messages: providerMessages,
         tools,
         signal,
         key,
+        own,
         older: history.length,
       })) {
         if (ev.type === 'status') {
@@ -534,6 +548,8 @@ async function runAgentLoop({
           toolCalls = ev.toolCalls || [];
           stepUsage = ev.usage;
           if (ev.model) modelUsed = ev.model;
+          level = ev.level;
+          maxSteps = Math.max(maxSteps, stepLimit(MAX_STEPS[mode] || MAX_STEPS.agent, effort, level));
         }
       }
     } catch (err) {
@@ -578,7 +594,7 @@ async function runAgentLoop({
         blocks.push({ type: 'text', text: correction });
         emit({ type: 'delta', text: `\n\n${correction}` });
       }
-      if (effort !== 'max' || checking || !stepText.trim() || step === maxSteps - 1) break;
+      if (!checksItself(effort, level) || checking || !stepText.trim() || step === maxSteps - 1) break;
       checking = true;
       emit({ type: 'status', message: 'Checking the answer…' });
       providerMessages.push({ role: 'assistant', content: stepText }, { role: 'user', content: SELF_CHECK });
@@ -616,6 +632,7 @@ async function runAgentLoop({
       if (sig === lastToolSig) {
         repeatCount += 1;
         if (repeatCount >= 3) {
+          askSmarter();
           recordAudit(user._id, {
             conversationId,
             runId,
@@ -767,6 +784,8 @@ async function runAgentLoop({
 
       block.durationMs = Date.now() - toolStarted;
       block.status = result.isError ? 'error' : 'done';
+      failures = result.isError ? failures + 1 : 0;
+      if (failures >= 3) askSmarter();
       block.display = result.display || {};
       block.preview = summarizePreview(name, args, result);
       if (result.isError) block.error = block.display?.error || 'Tool failed';

@@ -36,6 +36,7 @@ const TOKEN = String(flag('token') || process.env.BOLBHAI_BRIDGE_TOKEN || '');
 
 const CSHARP = String.raw`
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -76,23 +77,64 @@ public static class BB {
 
   static string Pos() { POINT p; GetCursorPos(out p); return p.X + " " + p.Y; }
 
-  static string Shot(int maxW) {
+  static Bitmap Grab(int maxW) {
+    int ow = Math.Min(maxW, W), oh = (int)Math.Round(H * (ow / (double)W));
+    var small = new Bitmap(ow, oh, PixelFormat.Format24bppRgb);
     using (var full = new Bitmap(W, H, PixelFormat.Format24bppRgb)) {
       using (var g = Graphics.FromImage(full)) g.CopyFromScreen(0, 0, 0, 0, new Size(W, H));
-      int ow = Math.Min(maxW, W), oh = (int)Math.Round(H * (ow / (double)W));
-      using (var small = new Bitmap(ow, oh, PixelFormat.Format24bppRgb)) {
-        using (var g = Graphics.FromImage(small)) {
-          g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-          g.DrawImage(full, 0, 0, ow, oh);
+      using (var g = Graphics.FromImage(small)) {
+        g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+        g.DrawImage(full, 0, 0, ow, oh);
+      }
+    }
+    return small;
+  }
+
+  static string Jpeg(Bitmap b, long quality) {
+    var codec = ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
+    var prm = new EncoderParameters(1);
+    prm.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
+    using (var ms = new MemoryStream()) { b.Save(ms, codec, prm); return Convert.ToBase64String(ms.ToArray()); }
+  }
+
+  static string Shot(int maxW) {
+    using (var b = Grab(maxW)) return b.Width + " " + b.Height + " " + Jpeg(b, 70L);
+  }
+
+  static byte[] viewed; // the pixels of the last View
+
+  // "w h full <jpeg>", or with changes: "w h parts x,y,<jpeg> ..." for what differs from the last View.
+  // The boxes are found as in changedBoxes() below.
+  static string View(int maxW, bool changes) {
+    using (var b = Grab(maxW)) {
+      int w = b.Width, h = b.Height;
+      var data = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+      int stride = data.Stride;
+      var now = new byte[stride * h];
+      Marshal.Copy(data.Scan0, now, 0, now.Length);
+      b.UnlockBits(data);
+      var before = viewed;
+      viewed = now;
+      string size = w + " " + h;
+      if (changes && before != null && before.Length == now.Length) {
+        var boxes = new List<Rectangle>();
+        for (int y = 0; y < h; y++) {
+          int a = y * stride, from = a, to = a + w * 3 - 1;
+          while (from <= to && before[from] == now[from]) from++;
+          if (from > to) continue;
+          while (before[to] == now[to]) to--;
+          var line = Rectangle.FromLTRB((from - a) / 3, y, (to - a) / 3 + 1, y + 1);
+          int last = boxes.Count - 1;
+          if (last >= 0 && y - boxes[last].Bottom < 32) boxes[last] = Rectangle.Union(boxes[last], line);
+          else boxes.Add(line);
         }
-        var codec = ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
-        var prm = new EncoderParameters(1);
-        prm.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 70L);
-        using (var ms = new MemoryStream()) {
-          small.Save(ms, codec, prm);
-          return ow + " " + oh + " " + Convert.ToBase64String(ms.ToArray());
+        if (boxes.Sum(r => r.Width * r.Height) < w * h / 2) {
+          var res = new StringBuilder(size + " parts");
+          foreach (var r in boxes) using (var part = b.Clone(r, b.PixelFormat)) res.Append(" " + r.X + "," + r.Y + "," + Jpeg(part, 60L));
+          return res.ToString();
         }
       }
+      return size + " full " + Jpeg(b, 60L);
     }
   }
 
@@ -156,6 +198,7 @@ public static class BB {
         switch (p[0]) {
           case "pos": res = Pos(); break;
           case "shot": res = Shot(int.Parse(p[1])); break;
+          case "view": res = View(int.Parse(p[1]), p[2] == "1"); break;
           case "move": SetCursorPos(int.Parse(p[1]), int.Parse(p[2])); res = Pos(); break;
           case "click": Click(int.Parse(p[1]), int.Parse(p[2]), p[3], int.Parse(p[4])); res = Pos(); break;
           case "scroll": Scroll(int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3])); res = Pos(); break;
@@ -265,7 +308,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * Carries out BolBhai's actions on one device. A backend has screen {width, height}, screenshot(), cursor() (null
  * without a mouse pointer), move, click, scroll, type, key, open, openPath and stop. A phone has watch() and
- * touched() instead of a pointer to notice that its user took over.
+ * touched() instead of a pointer to notice that its user took over. view(have) is the picture for the user's own remote
+ * control: only what changed since the one called `have`. Without it they get whole screenshots.
  */
 export function createRunner(backend, onTakeover) {
   // Where the agent last left (or first saw) the cursor in the current run. Any move away from it
@@ -277,8 +321,8 @@ export function createRunner(backend, onTakeover) {
   let heldAt = -USER_HOLD_MS; // when the user last acted on this device from BolBhai
   const px = (n, size) => Math.max(0, Math.min(size - 1, Math.round((Number(n) / 1000) * size)));
 
-  async function screenshot() {
-    const shot = await backend.screenshot();
+  async function screenshot(cmd) {
+    const shot = cmd.remote && backend.view ? await backend.view(cmd.have) : await backend.screenshot();
     const at = await backend.cursor();
     if (at && !baseline) baseline = at;
     const { width, height } = backend.screen;
@@ -350,7 +394,7 @@ export function createRunner(backend, onTakeover) {
     }
     if (acting && !cmd.remote) baseline = (await backend.cursor()) || baseline;
     if (settle) await sleep(settle);
-    return { ok: true, ...(await screenshot()) };
+    return { ok: true, ...(await screenshot(cmd)) };
   };
 }
 
@@ -358,10 +402,59 @@ export function createRunner(backend, onTakeover) {
 /* One backend per system                                              */
 /* ------------------------------------------------------------------ */
 
+/**
+ * A backend's view(have). `look(changes)` takes the picture: { image, width, height }, or with `changes` also
+ * { parts: [{ image, x, y }], width, height }, against the picture it took before.
+ */
+export function createView(look) {
+  let tag = ''; // names the picture that the viewer has after the last answer
+  return async (have) => {
+    const seen = await look(Boolean(tag) && have === tag);
+    if (seen.image || seen.parts.length) tag = crypto.randomUUID();
+    return { ...seen, tag };
+  };
+}
+
+/**
+ * Where a picture (RGB bytes) differs from the one before: a box around each group of changed rows. Rows 32 or more apart
+ * are separate groups, so a clock below and a text cursor above do not make the whole screen one box.
+ */
+export function changedBoxes(before, now, width) {
+  const boxes = [];
+  const row = width * 3;
+  for (let y = 0; y * row < now.length; y += 1) {
+    const a = y * row;
+    if (!before.compare(now, a, a + row, a, a + row)) continue;
+    let from = a;
+    let to = a + row - 1;
+    while (before[from] === now[from]) from += 1;
+    while (before[to] === now[to]) to -= 1;
+    const left = Math.floor((from - a) / 3);
+    const right = Math.floor((to - a) / 3) + 1;
+    const last = boxes.at(-1);
+    if (last && y - last.bottom < 32) Object.assign(last, { left: Math.min(last.left, left), right: Math.max(last.right, right), bottom: y + 1 });
+    else boxes.push({ left, right, top: y, bottom: y + 1 });
+  }
+  return boxes;
+}
+
+/** The changed parts of a picture as PNGs. Null when there is no picture of the same size to compare with. */
+function pngParts(before, { rgb, width, height }) {
+  if (before?.width !== width || before.height !== height) return null;
+  return changedBoxes(before.rgb, rgb, width).map((box) => ({ image: dataUrl('png', png(rgb, width, box)), x: box.left, y: box.top }));
+}
+
 export function windowsBackend(native, screen) {
   return {
     platform: 'win32',
     screen,
+    view: createView(async (changes) => {
+      const [w, h, kind, ...data] = (await native.call(`view ${MAX_SHOT_WIDTH} ${changes ? 1 : 0}`)).split(' ');
+      const size = { width: Number(w), height: Number(h) };
+      if (kind === 'full') return { image: `data:image/jpeg;base64,${data[0]}`, ...size };
+      const parts = data.map((part) => part.split(','));
+      return { parts: parts.map(([x, y, jpeg]) => ({ image: `data:image/jpeg;base64,${jpeg}`, x: Number(x), y: Number(y) })), ...size };
+    }),
     async screenshot() {
       const [w, h, data] = (await native.call(`shot ${MAX_SHOT_WIDTH}`)).split(' ');
       return { image: `data:image/jpeg;base64,${data}`, width: Number(w), height: Number(h) };
@@ -378,15 +471,20 @@ export function windowsBackend(native, screen) {
   };
 }
 
-const onPath = (name) => spawnSync(WINDOWS ? 'where.exe' : 'which', [name], { windowsHide: true }).status === 0;
+/** Whether a program is installed. Not every Linux system has `which` to ask. */
+const onPath = (name) =>
+  WINDOWS
+    ? spawnSync('where.exe', [name], { windowsHide: true }).status === 0
+    : String(process.env.PATH).split(':').some((dir) => dir && existsSync(path.join(dir, name)));
 
-/** Runs a program without a shell and returns what it printed. */
-const exec = (file, args, options = {}) =>
+/** Runs a program without a shell, gives it `input`, and returns what it printed. */
+const exec = (file, args, { input, ...options } = {}) =>
   new Promise((resolve, reject) => {
-    execFile(file, args, { maxBuffer: 64 * 1024 * 1024, timeout: 30_000, windowsHide: true, ...options }, (err, stdout, stderr) => {
+    const child = execFile(file, args, { maxBuffer: 64 * 1024 * 1024, timeout: 30_000, windowsHide: true, ...options }, (err, stdout, stderr) => {
       if (err) reject(new Error(String(stderr || err.message).trim().split('\n')[0].slice(0, 300)));
       else resolve(stdout);
     });
+    if (input) child.stdin.on('error', () => {}).end(input); // a program that stopped early is reported above
   });
 
 /** Starts a program that goes on by itself, e.g. a browser. */
@@ -400,7 +498,8 @@ const launch = (file, args) =>
     });
   });
 
-const shot = (type, data, width, height) => ({ image: `data:image/${type};base64,${data.toString('base64')}`, width, height });
+const dataUrl = (type, data) => `data:image/${type};base64,${data.toString('base64')}`;
+const shot = (type, data, width, height) => ({ image: dataUrl(type, data), width, height });
 
 /* macOS: what ships with it (screencapture, sips, osascript). ------- */
 
@@ -546,7 +645,7 @@ async function desktopEntry(name) {
 
 export async function linuxBackend(run = exec) {
   if (process.env.XDG_SESSION_TYPE === 'wayland') {
-    throw new Error('This is a Wayland session, which does not let programs control the screen. Log out, and on the sign-in screen pick the "Xorg" or "X11" session.');
+    throw new Error('This is a Wayland session, which does not let programs control the screen. Log out, and on the sign-in screen pick an "Xorg" or "X11" session. If there is none, BolBhai cannot control this computer yet.');
   }
   if (!onPath('xdotool') || !onPath('import')) throw new Error('Install two tools first:  sudo apt install xdotool imagemagick   (Fedora: sudo dnf install xdotool ImageMagick)');
   const xdo = (...args) => run('xdotool', args.map(String));
@@ -555,9 +654,21 @@ export async function linuxBackend(run = exec) {
     return { width, height };
   };
   const screen = await size();
+  let viewed = null;
   return {
     platform: 'linux',
     screen,
+    view: createView(async (changes) => {
+      Object.assign(screen, await size());
+      const width = Math.min(MAX_SHOT_WIDTH, screen.width);
+      const rgb = await run('import', ['-window', 'root', '-resize', `${width}x`, '-depth', '8', 'rgb:-'], { encoding: 'buffer' });
+      const before = viewed;
+      viewed = { rgb, width, height: rgb.length / (width * 3) };
+      const { height } = viewed;
+      const parts = changes && pngParts(before, viewed);
+      if (parts && parts.reduce((sum, part) => sum + part.image.length, 0) < 60_000) return { parts, width, height }; // more than that, and one JPEG is smaller
+      return shot('jpeg', await run('convert', ['-size', `${width}x${height}`, '-depth', '8', 'rgb:-', '-quality', '60', 'jpg:-'], { encoding: 'buffer', input: rgb }), width, height);
+    }),
     async screenshot() {
       Object.assign(screen, await size()); // a monitor may have been plugged in or turned
       const w = Math.min(MAX_SHOT_WIDTH, screen.width);
@@ -640,8 +751,8 @@ function crc32(data) {
   return ~c >>> 0;
 }
 
-/** The screen as `screencap` sends it (size, format, pixels), shrunk by a whole number and packed as a PNG. */
-export function pngFromRaw(raw, max = MAX_SHOT_WIDTH) {
+/** The screen as `screencap` sends it (size, format, pixels), shrunk by a whole number, as RGB bytes. */
+export function shrinkRaw(raw, max = MAX_SHOT_WIDTH) {
   const width = raw.readUInt32LE(0);
   const height = raw.readUInt32LE(4);
   const head = raw.length - width * height * 4;
@@ -649,9 +760,9 @@ export function pngFromRaw(raw, max = MAX_SHOT_WIDTH) {
   const step = Math.max(1, Math.ceil(Math.max(width, height) / max));
   const w = Math.floor(width / step);
   const h = Math.floor(height / step);
-  const rows = Buffer.alloc(h * (1 + w * 3)); // each row starts with its filter byte, 0 = none
+  const rgb = Buffer.alloc(h * w * 3);
+  let out = 0;
   for (let y = 0; y < h; y += 1) {
-    let out = y * (1 + w * 3) + 1;
     for (let x = 0; x < w; x += 1) {
       let r = 0;
       let g = 0;
@@ -664,11 +775,23 @@ export function pngFromRaw(raw, max = MAX_SHOT_WIDTH) {
         }
       }
       const n = step * step;
-      rows[out] = r / n;
-      rows[out + 1] = g / n;
-      rows[out + 2] = b / n;
+      rgb[out] = r / n;
+      rgb[out + 1] = g / n;
+      rgb[out + 2] = b / n;
       out += 3;
     }
+  }
+  return { rgb, width: w, height: h, screen: { width, height } };
+}
+
+/** The part of a picture (RGB bytes) inside `box`, as a PNG. */
+export function png(rgb, width, { left, right, top, bottom }) {
+  const w = right - left;
+  const h = bottom - top;
+  const rows = Buffer.alloc(h * (1 + w * 3)); // each row starts with its filter byte, 0 = none
+  for (let y = 0; y < h; y += 1) {
+    const from = ((top + y) * width + left) * 3;
+    rgb.copy(rows, y * (1 + w * 3) + 1, from, from + w * 3);
   }
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type), data]);
@@ -682,13 +805,12 @@ export function pngFromRaw(raw, max = MAX_SHOT_WIDTH) {
   header.writeUInt32BE(w, 0);
   header.writeUInt32BE(h, 4);
   header.set([8, 2], 8); // 8 bits per channel, red green blue
-  const png = Buffer.concat([
+  return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk('IHDR', header),
     chunk('IDAT', zlib.deflateSync(rows)),
     chunk('IEND', Buffer.alloc(0)),
   ]);
-  return { png, width: w, height: h, screen: { width, height } };
 }
 
 function findAdb() {
@@ -735,15 +857,25 @@ export async function androidBackend(serial, run = exec) {
     watcher.on('error', () => {});
   };
 
+  const capture = async () => {
+    const out = shrinkRaw(await on(['exec-out', 'screencap'], { encoding: 'buffer' }));
+    Object.assign(screen, out.screen); // turned sideways, width and height swap
+    return out;
+  };
+  const whole = ({ rgb, width, height }) => shot('png', png(rgb, width, { left: 0, right: width, top: 0, bottom: height }), width, height);
+  let viewed = null;
+
   const backend = {
     platform: 'android',
     model,
     screen,
-    async screenshot() {
-      const out = pngFromRaw(await on(['exec-out', 'screencap'], { encoding: 'buffer' }));
-      Object.assign(screen, out.screen); // turned sideways, width and height swap
-      return shot('png', out.png, out.width, out.height);
-    },
+    screenshot: async () => whole(await capture()),
+    view: createView(async (changes) => {
+      const before = viewed;
+      viewed = await capture();
+      const parts = changes && pngParts(before, viewed);
+      return parts ? { parts, width: viewed.width, height: viewed.height } : whole(viewed);
+    }),
     cursor: async () => null,
     watch,
     touched: () => touched,

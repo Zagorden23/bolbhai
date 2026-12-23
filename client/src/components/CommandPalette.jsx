@@ -14,6 +14,7 @@ import {
   Settings,
   Sparkles,
   SquarePen,
+  X,
   Zap,
 } from 'lucide-react';
 import Modal from './Modal.jsx';
@@ -131,6 +132,9 @@ export default function CommandPalette({ open, onClose }) {
             aria-label="Command palette search"
           />
           <kbd>ESC</kbd>
+          <button type="button" className="icon-btn palette-close" onClick={onClose} aria-label="Close dialog">
+            <X size={18} />
+          </button>
         </div>
         <WordSuggest texts={words.chats} value={query} onChange={setQuery} inputRef={inputRef} />
         <div className="palette-list" role="listbox">

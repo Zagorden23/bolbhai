@@ -321,7 +321,7 @@ export default function AppShell() {
         </div>
 
         <div className="side-user">
-          <div className="avatar" style={{ background: user?.avatarColor || '#ffb347' }}>
+          <div className="avatar" style={{ background: user?.avatarColor || '#f6b76b' }}>
             {initials(user?.name)}
           </div>
           <div className="side-user-text">

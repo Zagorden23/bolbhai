@@ -19,6 +19,8 @@ test('a blocked microphone is explained for the device in use', () => {
   assert.match(micProblem(blocked, CHROME_IPHONE), /Settings → Apps → Chrome/);
   assert.match(micProblem(blocked, SAFARI_IPHONE), /Settings → Apps → Safari/);
   assert.doesNotMatch(micProblem(blocked, CHROME_PC), /iPhone/);
+  assert.match(micProblem(blocked, SAFARI_IPHONE, 'camera'), /^The camera is blocked\. .*Settings → Apps → Safari and turn on Camera\./);
+  assert.match(micProblem(blocked, CHROME_PC, 'camera'), /^The camera is blocked\. Allow it/);
   assert.equal(micProblem(new Error('Something else')), 'Something else');
 });
 

@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 process.env.GEMINI_API_KEY = 'test-key';
 process.env.OPENAI_API_KEY = '';
 const { transcribe } = await import('./voice.js');
+const { MODEL_CATALOG } = await import('./providers.js');
+for (const m of MODEL_CATALOG) m.released = '2099-01-01'; // these tests are not about the age of a model
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -40,7 +42,7 @@ test('when the transcribe model fails, a chat model writes it down instead', asy
     return answer('  Hello, what is up?\n');
   };
   assert.equal(await transcribe(WAV), 'Hello, what is up?');
-  assert.match(sent.model, /flash-lite/, 'the few strong answers a day are not spent on this');
+  assert.match(sent.model, /^gemini-/, 'only a model that can hear');
   assert.deepEqual(sent.messages[0].content[1], { type: 'input_audio', input_audio: { data: WAV, format: 'wav' } });
 });
 

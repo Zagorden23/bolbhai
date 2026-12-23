@@ -19,7 +19,7 @@ export function autoEffort({ mode = 'agent', text = '', attachments = 0 } = {}) 
   return hard ? 'high' : 'medium'; // agent, act
 }
 
-const LADDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const LADDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const WANTED = { low: 'low', medium: 'medium', high: 'high', very_high: 'xhigh', max: 'max' };
 
 /** The model's own thinking level for an effort: the highest it supports that is not above the ask, else its lowest. */
@@ -30,5 +30,23 @@ export function thinkingLevel(levels, effort) {
   return sorted.filter((l) => LADDER.indexOf(l) <= wanted).at(-1) || sorted[0];
 }
 
-/** Very high and max also get more tool steps than the mode's normal limit. */
-export const stepLimit = (base, effort) => Math.round(base * (effort === 'max' ? 2 : effort === 'very_high' ? 1.5 : 1));
+/**
+ * Very high and max also get more tool steps than the mode's normal limit. So does a brilliant model (level 4, see
+ * modelRatings.js): it keeps long jobs on track, while a weaker one only gets lost in them.
+ */
+export const stepLimit = (base, effort, level) =>
+  Math.round(base * Math.max(level === 4 ? 1.5 : 1, effort === 'max' ? 2 : effort === 'very_high' ? 1.5 : 1));
+
+/** Who looks at the finished answer once more: everybody at max, and the weaker models on any hard work. */
+export const checksItself = (effort, level) => effort === 'max' || (level <= 2 && ['high', 'very_high'].includes(effort));
+
+/** What a model is told about how to work, from how smart it is. '' = nothing special. */
+export function workStyle(level) {
+  if (level === 4) {
+    return 'You are one of the strongest AI models there are, so use it. Plan the whole job before you start, call tools that do not depend on each other together in one step, think of the cases the user forgot, and find out yourself whatever you can instead of asking.';
+  }
+  if (level <= 2) {
+    return 'Work in small, safe steps. Call one tool at a time, read its result, and only then decide what comes next. Fill in tool parameters exactly as they are described. Look facts up instead of recalling them, and say plainly when you are not sure. Keep the answer simple and to the point.';
+  }
+  return '';
+}

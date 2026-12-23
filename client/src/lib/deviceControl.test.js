@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addCommand, connectOptions, defaultTarget, heldDevice, hostPlatform, platformName, pressAction, remotePoint } from './deviceControl.js';
+import { addCommand, connectOptions, defaultTarget, heldDevice, hostPlatform, pictureWait, platformName, pressAction, remotePoint, screenSharing } from './deviceControl.js';
 
 test('a tap on the picture lands on the same spot of the device screen (0-1000)', () => {
   const rect = { left: 100, top: 50, width: 200, height: 100 };
@@ -49,6 +49,23 @@ test('what the user holds: an iPad says it is a Mac, and only its touch screen g
   assert.deepEqual(heldDevice({ userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel Tablet) Safari', platform: 'Linux armv8l' }), { kind: 'tablet', os: 'android' });
 });
 
+test('an Android tablet that asks for desktop sites says it is Linux, and only touch as its main input gives it away', () => {
+  const linux = { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36', platform: 'Linux x86_64' };
+  assert.deepEqual(heldDevice(linux, true), { kind: 'tablet', os: 'android' });
+  assert.deepEqual(heldDevice(linux, false), { kind: 'computer', os: 'linux' }, 'a laptop, with a touch screen or without');
+  const chromebook = { userAgent: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/147.0.0.0', platform: 'Linux x86_64' };
+  assert.equal(hostPlatform(chromebook, true), 'chromeos', 'folded into a tablet it is still a Chromebook');
+});
+
+test('screen sharing: a browser on Android can have the function, but it always refuses', () => {
+  const mediaDevices = { getDisplayMedia() {} };
+  assert.equal(screenSharing({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'Win32', mediaDevices }, false), true);
+  assert.equal(screenSharing({ userAgent: 'Mozilla/5.0 (Linux; Android 10; K) Mobile Safari/537.36', platform: 'Linux armv81', mediaDevices }, true), false);
+  assert.equal(screenSharing({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64', mediaDevices }, true), false, 'a tablet that asks for desktop sites');
+  assert.equal(screenSharing({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone', mediaDevices: {} }, true), false);
+  assert.equal(screenSharing({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'Win32' }, false), false, 'without https there is none');
+});
+
 test('platform names read like words', () => {
   assert.equal(platformName('win32'), 'Windows');
   assert.equal(platformName('darwin'), 'macOS');
@@ -64,6 +81,9 @@ test('the connect tab starts on what the user is holding, but an iPhone connects
   assert.equal(defaultTarget(hostPlatform({ userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9)', platform: 'Linux armv8l' })), 'android');
   assert.equal(hostPlatform({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone' }), 'ios');
   assert.equal(defaultTarget('ios'), 'windows');
+  const chromebook = hostPlatform({ userAgent: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/140.0', platform: 'Linux x86_64' });
+  assert.equal(chromebook, 'chromeos', 'its Linux cannot reach the screen of the Chromebook');
+  assert.equal(defaultTarget(chromebook), 'windows');
 });
 
 test('every OS gets a command that downloads the bridge and pairs this device', () => {
@@ -76,11 +96,34 @@ test('every OS gets a command that downloads the bridge and pairs this device', 
   assert.equal(byId.linux.command, byId.mac.command);
   assert.match(byId.android.command, /--token tok123 --android$/);
   assert.match(byId.android.command, /^irm /); // Windows PowerShell downloads the file for the phone's bridge
-  assert.match(byId.android.note, /USB debugging/);
-  assert.match(byId.android.note, /Termux/);
 
   const mac = Object.fromEntries(connectOptions({ origin, token: 'tok123', host: 'mac' }).map((o) => [o.id, o]));
   assert.match(mac.android.command, /^curl -fsSL /);
   assert.match(mac.android.command, /--android$/);
   assert.equal(mac.android.where, 'Terminal');
+});
+
+test('the steps fit the system to connect and the device they are read on', () => {
+  const steps = (host, id) => connectOptions({ origin: 'https://bolbhai.example', token: 'tok123', host }).find((o) => o.id === id).steps;
+  for (const id of ['windows', 'mac', 'linux', 'android']) {
+    for (const host of ['windows', 'mac', 'linux', 'android', 'ios', 'chromeos']) assert.match(steps(host, id), /^1\. .*\n2\. /s, `${id} read on ${host}`);
+  }
+  assert.match(steps('mac', 'mac'), /Screen Recording.*Accessibility/s);
+  assert.match(steps('linux', 'linux'), /apt install.*xdotool imagemagick.*X11/s);
+
+  // From a computer the phone is connected with a cable. On the phone itself there is only Termux.
+  assert.match(steps('windows', 'android'), /winget install .*Google\.PlatformTools.*USB debugging/s);
+  assert.doesNotMatch(steps('mac', 'android'), /winget/);
+  assert.match(steps('mac', 'android'), /USB debugging/);
+  assert.match(steps('android', 'android'), /Termux.*pkg install -y nodejs android-tools.*adb pair localhost:.*adb connect localhost:/s);
+  assert.doesNotMatch(steps('android', 'android'), /USB/);
+
+  // Nobody can paste from a phone into a computer: the same page opened there has the command ready to copy.
+  assert.match(steps('ios', 'windows'), /^1\. .*open BolBhai on that PC/i);
+  assert.match(steps('android', 'mac'), /^1\. .*open BolBhai on that Mac/i);
+  assert.doesNotMatch(steps('windows', 'windows'), /open BolBhai/i);
+});
+
+test('a screen in motion and a screen left alone get fewer pictures', () => {
+  assert.deepEqual([pictureWait(false, 0), pictureWait(true, 0), pictureWait(false, 61_000), pictureWait(true, 61_000)], [2500, 5000, 5000, 10_000]);
 });

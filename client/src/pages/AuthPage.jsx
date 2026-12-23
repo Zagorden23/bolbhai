@@ -30,7 +30,7 @@ const POINTS = [
   { icon: Clock, title: 'Runs on autopilot', text: 'Schedule briefs, monitors and reports — delivered on time.' },
 ];
 
-const AVATAR_TINTS = ['#ffb347', '#7cf5c4', '#7cc4ff', '#c9a3ff'];
+const AVATAR_TINTS = ['#f6b76b', '#9de8b8', '#aac9f0', '#d8bdf5'];
 
 function passwordProblem(pw) {
   const value = String(pw || '');
@@ -130,11 +130,7 @@ export default function AuthPage({ mode = 'signin' }) {
   }, [mode]);
 
   useEffect(() => {
-    if (view === 'verify' || (view === 'reset' && reset.step === 2)) {
-      const t = setTimeout(() => codeRef.current?.focus(), 60);
-      return () => clearTimeout(t);
-    }
-    return undefined;
+    if (view === 'verify' || (view === 'reset' && reset.step === 2)) codeRef.current?.focus();
   }, [view, reset.step]);
 
   useEffect(() => {
@@ -564,6 +560,7 @@ export default function AuthPage({ mode = 'signin' }) {
               {busy === 'signup' ? <Loader2 size={17} className="spin" /> : <ArrowRight size={17} />}
               {busy === 'signup' ? 'Creating workspace…' : 'Create free account'}
             </button>
+            <p className="field-hint">The free AI models may keep what you write to make them better, and their makers ask for users of 18 or older.</p>
           </form>
           <div className="auth-switch">
             Already have an account?{' '}

@@ -304,8 +304,8 @@ export function modeIconName(mode) {
 }
 
 export const MODE_ACCENT = {
-  chat: '#7cc4ff',
-  agent: '#ffb347',
-  research: '#7cf5c4',
-  create: '#c9a3ff',
+  chat: '#aac9f0',
+  agent: '#f6b76b',
+  research: '#9de8b8',
+  create: '#d8bdf5',
 };

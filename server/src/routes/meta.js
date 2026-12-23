@@ -7,7 +7,8 @@ import { Routine } from '../models/Routine.js';
 import { AuditEvent } from '../models/AuditEvent.js';
 import { allCatalogModels, availableModels, providerStatus, resolveModel } from '../services/providers.js';
 import { EFFORTS } from '../services/effort.js';
-import { requireAuth } from '../middleware/auth.js';
+import { ownModelList } from '../services/ownAi.js';
+import { maybeUser, requireAuth } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/validate.js';
 import { isDbReady } from '../db.js';
 import { APP_VERSION, OPENROUTER_API_KEY, publicConfig } from '../config.js';
@@ -60,9 +61,12 @@ export const MODES = [
   },
 ];
 
-metaRouter.get('/models', (req, res) => {
+metaRouter.get('/models', asyncHandler(async (req, res) => {
+  const user = await maybeUser(req);
+  res.setHeader('Cache-Control', 'private, no-cache'); // the user's own models are in it
   res.json({
-    models: allCatalogModels(), // the OpenRouter ones need the user's own account, unless the server shares one
+    // Everybody can use the free ones, except that OpenRouter's need the user's own account there or a shared one.
+    models: [...allCatalogModels(), ...(user ? await ownModelList(user._id) : [])],
     openRouterShared: Boolean(OPENROUTER_API_KEY),
     defaultModel: resolveModel('', 'high', { key: OPENROUTER_API_KEY })?.id || '',
     efforts: EFFORTS,
@@ -71,14 +75,14 @@ metaRouter.get('/models', (req, res) => {
     toolsByMode: Object.fromEntries(MODES.map((m) => [m.id, toolsForMode(m.id).map((t) => t.function?.name)])),
     version: APP_VERSION,
   });
-});
+}));
 
 metaRouter.get('/status', (req, res) => {
-  const { providerConfigured, mailConfigured } = publicConfig();
+  const { mailConfigured } = publicConfig();
   res.json({
     ok: true,
     db: isDbReady(),
-    providerConfigured,
+    providerConfigured: availableModels(OPENROUTER_API_KEY).length > 0,
     modelCount: availableModels(OPENROUTER_API_KEY).length,
     topModel: resolveModel('', 'high', { key: OPENROUTER_API_KEY })?.name || '',
     mailConfigured,

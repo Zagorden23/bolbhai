@@ -42,10 +42,10 @@ export default function OpenRouterAccount() {
     notify('OpenRouter is disconnected. You can also delete the BolBhai key at openrouter.ai/keys.', 'success');
   };
 
-  let text = 'GLM 5.3, INTELLECT-4, Particle-1 and more, free. You sign in on their site once; no card and no key to copy.';
+  let text = 'Optional. It gives you 50 more free requests a day that you share with nobody. You sign in on their site once; no card and no key to copy.';
   if (status?.problem) text = status.problem;
   else if (status?.limit) text = `Connected. ${status.left} of ${status.limit} free requests left today. One answer can use several.`;
-  else if (connected) text = 'Connected. Auto starts with its free models.';
+  else if (connected) text = 'Connected. Auto uses its free models too.';
 
   return (
     <div className="provider-row">
@@ -53,7 +53,6 @@ export default function OpenRouterAccount() {
       <div className="provider-row-copy">
         <strong>Your free OpenRouter account</strong>
         <span>{text}</span>
-        <span>Free models may keep what you send, so never send passwords or private papers.</span>
       </div>
       {connected && !status?.problem ? (
         <button type="button" className="btn btn-ghost btn-sm" onClick={run(disconnect)} disabled={busy}>

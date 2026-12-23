@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Loader2, Play, RefreshCw } from 'lucide-react';
+import { BrandName } from './Logo.jsx';
 import Modal from './Modal.jsx';
 import { api } from '../lib/api.js';
-import { addCommand, platformName, pressAction, remotePoint } from '../lib/deviceControl.js';
+import { addCommand, pictureWait, pressAction, remotePoint } from '../lib/deviceControl.js';
 import { cn } from '../lib/utils.js';
 
-const PICTURE_MS = 2500; // a new picture this often while nobody touches the controls
-const SOON_MS = 900; // and this soon after an action, to show what came of it
+const SOON_MS = 900; // the next picture comes this soon after an action, to show what came of it
 const DOUBLE_MS = 250; // a tap waits this long: it may be the first half of a double tap
 const IDLE_MS = 5 * 60_000; // then the pictures stop, because the free host allows 5 GB a month
 
@@ -36,6 +36,21 @@ const ANDROID_KEYS = [
   ['→', 'right', 'Arrow right'],
 ];
 
+/** Draws an answer on the canvas: a whole new picture, or the parts that changed since the last one. */
+async function paint(canvas, { image, parts = [], width, height }) {
+  const pieces = await Promise.all(
+    (image ? [{ image, x: 0, y: 0 }] : parts).map(async ({ image: src, x, y }) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      return { img, x, y };
+    }),
+  );
+  if (image) Object.assign(canvas, { width, height });
+  const ctx = canvas.getContext('2d');
+  for (const { img, x, y } of pieces) ctx.drawImage(img, x, y);
+}
+
 /** Control one of the user's own devices from here: live pictures, tap, scroll, type and keys. */
 export default function DeviceControl({ device, onClose }) {
   const android = device.platform === 'android';
@@ -43,7 +58,7 @@ export default function DeviceControl({ device, onClose }) {
   const mod = mac ? 'cmd' : 'ctrl';
   const online = device.online !== false;
 
-  const [shot, setShot] = useState({ image: '', width: 0, height: 0 });
+  const [seen, setSeen] = useState(false); // a picture is on show
   const [asked, setAsked] = useState(false); // the first answer came back
   const [error, setError] = useState(null); // { text, action }: action is what the user did, '' for a picture
   const [busy, setBusy] = useState(''); // the action that is on its way
@@ -55,7 +70,8 @@ export default function DeviceControl({ device, onClose }) {
 
   const line = useRef([]); // commands that wait for their turn
   const wake = useRef(() => {});
-  const tag = useRef(''); // names the picture on show, so that the server does not send it again
+  const tag = useRef(''); // names the picture on show, so that only what changed since then is sent
+  const canvas = useRef(null);
   const used = useRef(Date.now());
   const press = useRef(null);
   const screen = useRef(null);
@@ -94,6 +110,7 @@ export default function DeviceControl({ device, onClose }) {
           if (stop) return;
         }
         const job = line.current.shift();
+        let whole = false;
         if (job) {
           setBusy(job.action);
           setError(null);
@@ -101,8 +118,12 @@ export default function DeviceControl({ device, onClose }) {
         try {
           const res = await api.post(`/bridge/devices/${device.id}/control`, { ...(job || { action: 'screenshot' }), have: tag.current });
           if (stop) return;
+          tag.current = ''; // until it is painted, so that after a failure a whole picture comes
+          await paint(canvas.current, res);
+          if (stop) return;
           tag.current = res.tag || '';
-          if (res.image) setShot(res);
+          whole = Boolean(res.image);
+          if (whole) setSeen(true);
           setError((now) => (now?.action ? now : null)); // what the user did wrong stays readable
         } catch (err) {
           if (stop) return;
@@ -116,7 +137,7 @@ export default function DeviceControl({ device, onClose }) {
         setAsked(true);
         setBusy('');
         if (!line.current.length) setMark(null);
-        due = Date.now() + (job ? SOON_MS : PICTURE_MS);
+        due = Date.now() + (job ? SOON_MS : pictureWait(whole, Date.now() - used.current));
       }
     };
     run();
@@ -126,7 +147,9 @@ export default function DeviceControl({ device, onClose }) {
     };
   }, [device.id, online, paused]);
 
+  const disabled = !online || paused;
   const send = (command) => {
+    if (disabled) return false;
     used.current = Date.now();
     const added = addCommand(line.current, command);
     wake.current();
@@ -156,8 +179,8 @@ export default function DeviceControl({ device, onClose }) {
     const el = screen.current;
     let turned = 0;
     const wheel = (e) => {
-      const picture = el.querySelector('img');
-      if (!picture || e.ctrlKey) return; // with Ctrl it zooms this page
+      const picture = canvas.current;
+      if (picture.hidden || e.ctrlKey) return; // with Ctrl it zooms this page
       e.preventDefault();
       turned += e.deltaMode ? e.deltaY * 33 : e.deltaY; // Firefox can count lines, three to a notch
       const notches = Math.trunc(turned / 100);
@@ -174,7 +197,7 @@ export default function DeviceControl({ device, onClose }) {
 
   const typeText = (e) => {
     e.preventDefault();
-    if (text && !disabled && send({ action: 'type', text })) setText('');
+    if (text && send({ action: 'type', text })) setText('');
   };
 
   const resume = () => {
@@ -182,7 +205,6 @@ export default function DeviceControl({ device, onClose }) {
     setPaused(false);
   };
 
-  const disabled = !online || paused;
   const taps = android
     ? [
         ['click', 'Tap'],
@@ -202,38 +224,35 @@ export default function DeviceControl({ device, onClose }) {
         ['Copy', `${mod}+c`],
         ['Paste', `${mod}+v`],
       ];
-  const describe = platformName(device.platform);
 
   return (
     <Modal
       open
       onClose={onClose}
       title={`Control ${device.name}`}
-      subtitle={`${describe ? `${describe} · ` : ''}Use it from here. BolBhai waits while you do, and pictures are never stored.`}
       size="xl"
       className="device-control"
     >
       {!online ? (
         <p className="dc-note" role="status">
-          That device is not connected. Start the bridge on it again, then reopen Control.
+          That device is not connected. Start the bridge on it again, and the picture comes back by itself.
         </p>
       ) : null}
       <div className="dc-screen" ref={screen}>
-        {shot.image ? (
-          <img
-            className="dc-screen-img"
-            src={shot.image}
-            alt={`Screen of ${device.name}`}
-            draggable={false}
-            onDragStart={(e) => e.preventDefault()}
-            onPointerDown={pressPicture}
-            onPointerUp={releasePicture}
-            onPointerCancel={() => {
-              press.current = null;
-            }}
-            onContextMenu={(e) => e.preventDefault()}
-          />
-        ) : (
+        <canvas
+          ref={canvas}
+          hidden={!seen}
+          className="dc-screen-img"
+          role="img"
+          aria-label={`Screen of ${device.name}`}
+          onPointerDown={pressPicture}
+          onPointerUp={releasePicture}
+          onPointerCancel={() => {
+            press.current = null;
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+        {seen ? null : (
           <div className="dc-wait" role="status">
             {!online ? (
               'Offline'
@@ -264,33 +283,6 @@ export default function DeviceControl({ device, onClose }) {
         </p>
       ) : null}
       <div className="dc-controls">
-        <div className="dc-row">
-          <span className="dc-label">Tap does</span>
-          <div className="sd-seg" role="group" aria-label="What tapping the picture does">
-            {taps.map(([id, label]) => (
-              <button key={id} type="button" className={cn(tap === id && 'is-active')} aria-pressed={tap === id} onClick={() => setTap(id)}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <span className="dc-gap" />
-          <button type="button" className="btn btn-outline btn-sm" onClick={() => scroll('up')} disabled={disabled}>
-            <ArrowUp size={13} /> Scroll up
-          </button>
-          <button type="button" className="btn btn-outline btn-sm" onClick={() => scroll('down')} disabled={disabled}>
-            <ArrowDown size={13} /> Scroll down
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => send({ action: 'screenshot' })}
-            disabled={disabled}
-            aria-label="Refresh picture"
-            title="Refresh picture"
-          >
-            {busy === 'screenshot' ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
-          </button>
-        </div>
         <form className="dc-type" onSubmit={typeText}>
           <input
             className="input"
@@ -335,9 +327,37 @@ export default function DeviceControl({ device, onClose }) {
             </button>
           ))}
         </div>
+        <div className="dc-row">
+          <span className="dc-label">Tap does</span>
+          <div className="sd-seg" role="group" aria-label="What tapping the picture does">
+            {taps.map(([id, label]) => (
+              <button key={id} type="button" className={cn(tap === id && 'is-active')} aria-pressed={tap === id} onClick={() => setTap(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="dc-gap" />
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => scroll('up')} disabled={disabled}>
+            <ArrowUp size={13} /> Scroll up
+          </button>
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => scroll('down')} disabled={disabled}>
+            <ArrowDown size={13} /> Scroll down
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => send({ action: 'screenshot' })}
+            disabled={disabled}
+            aria-label="Refresh picture"
+            title="Refresh picture"
+          >
+            {busy === 'screenshot' ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
+          </button>
+        </div>
         <p className="dc-hint">
           On the picture: swipe up or down, or turn the mouse wheel, to scroll. Press and hold, or use the right mouse button, for a{' '}
-          {android ? 'long press' : 'right-click'}. Keys go to the app in front on that device.
+          {android ? 'long press' : 'right-click'}. To hit something small, zoom in with two fingers. <BrandName /> waits while you use the
+          device, and pictures are never stored.
         </p>
       </div>
     </Modal>

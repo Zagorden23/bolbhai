@@ -17,7 +17,7 @@
     width: min(364px, 92vw);
     height: 100%;
     border-left-color: var(--line-2);
-    box-shadow: -34px 0 80px -28px rgba(0, 0, 0, 0.92), -1px 0 0 rgba(255, 255, 255, 0.04);
+    box-shadow: -34px 0 80px -28px rgba(0, 0, 0, 0.92), -1px 0 0 rgba(255, 244, 230, 0.04);
   }
 
   .ws-panel-backdrop {
@@ -25,7 +25,7 @@
     position: absolute;
     inset: 0;
     z-index: 40;
-    background: rgba(3, 5, 9, 0.58);
+    background: rgba(8, 4, 2, 0.58);
     backdrop-filter: blur(2px);
     -webkit-backdrop-filter: blur(2px);
     animation: wsFadeIn 0.18s ease both;
@@ -223,7 +223,7 @@
     position: fixed;
     inset: 0;
     z-index: 75;
-    background: rgba(3, 5, 9, 0.62);
+    background: rgba(8, 4, 2, 0.62);
     backdrop-filter: blur(3px);
     -webkit-backdrop-filter: blur(3px);
     animation: fade-in 0.18s ease both;
@@ -238,7 +238,7 @@
     min-height: 54px;
     padding: 6px 10px;
     border-bottom: 1px solid var(--line);
-    background: rgba(8, 11, 17, 0.84);
+    background: rgba(20, 11, 6, 0.84);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
   }
@@ -518,7 +518,7 @@
   }
 
   .composer-right > .send-btn {
-    order: 3;
+    order: 1;
     margin-left: auto;
   }
 
@@ -563,22 +563,22 @@
   }
 
   .modal-panel {
-    max-height: calc(100dvh - 20px);
+    max-height: calc(var(--screen-h) - 20px);
     border-radius: 18px;
   }
 
   .modal-palette {
     margin-top: min(8vh, 58px);
-    max-height: calc(100dvh - 20px);
+    max-height: calc(var(--screen-h) - 20px);
   }
 
   .palette {
-    max-height: calc(100dvh - 24px);
+    max-height: calc(var(--screen-h) - 24px);
   }
 
   .modal-artifact {
     width: 100%;
-    max-height: calc(100dvh - 20px);
+    max-height: calc(var(--screen-h) - 20px);
   }
 
   .modal-panel.artifact-modal-expanded {
@@ -636,14 +636,6 @@
 
   .artifact-frame {
     min-height: 200px;
-  }
-
-  /* iOS: keep inputs at 16px so focusing does not auto-zoom ---------------- */
-  .input:not(.artifact-title-input),
-  .composer-input,
-  .search-field input,
-  .side-search input {
-    font-size: 16px;
   }
 
   /* Autopilot cards --------------------------------------------------------- */
@@ -1226,8 +1218,96 @@
    -------------------------------------------------------------------------- */
 
 @media (hover: none) and (pointer: coarse) {
+  /* An iPhone zooms in on a tapped field with smaller text than this, and stays zoomed in. */
+  :is(input:not(.otp-input), select, textarea) {
+    font-size: 16px !important;
+  }
   .convo-actions {
     opacity: 1;
     pointer-events: auto;
+  }
+  .new-chat-btn kbd,
+  .sd-capsule-fab kbd,
+  .palette-search kbd,
+  .palette-foot {
+    display: none; /* shortcuts of a keyboard that is not there */
+  }
+}
+
+@media not all and (hover: none) and (pointer: coarse) {
+  .palette-close {
+    display: none; /* Esc or a click beside the palette closes it */
+  }
+}
+
+/* --------------------------------------------------------------------------
+   iPhone: the page runs on under the notch and the home bar (viewport-fit=cover),
+   so what is read or pressed keeps clear of them. Elsewhere these are all 0.
+   -------------------------------------------------------------------------- */
+
+.shell {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.landing,
+.auth {
+  padding-right: env(safe-area-inset-right);
+  padding-left: env(safe-area-inset-left);
+}
+
+.modal-backdrop {
+  border: 0 solid transparent;
+  border-width: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.modal-panel.artifact-modal-expanded {
+  margin: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.toast-stack {
+  margin: env(safe-area-inset-top) env(safe-area-inset-right) 0 0;
+}
+
+@media (max-width: 900px) {
+  .sidebar {
+    width: calc(min(304px, 86vw) + env(safe-area-inset-left));
+    padding: calc(14px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  }
+}
+
+/* --------------------------------------------------------------------------
+   A phone held sideways: the bars shrink, so that the height goes to the chat
+   -------------------------------------------------------------------------- */
+
+@media (max-height: 500px) {
+  /* The menu scrolls as one, or the chats and "Sign out" would be out of reach. */
+  .sidebar {
+    overflow-y: auto;
+  }
+
+  .side-convos {
+    flex: none;
+  }
+
+  .convo-list {
+    overflow: visible;
+  }
+
+  .mobile-topbar {
+    min-height: 44px;
+    padding-block: 2px;
+  }
+
+  .ws-head {
+    padding-block: 4px;
+  }
+
+  .ws-subline,
+  .composer-hint {
+    display: none;
+  }
+
+  .composer-wrap {
+    padding-block: 4px 6px;
   }
 }

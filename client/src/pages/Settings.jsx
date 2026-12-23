@@ -36,13 +36,14 @@ import {
 import Modal from '../components/Modal.jsx';
 import { BrandName, withBrand } from '../components/Logo.jsx';
 import OpenRouterAccount from '../components/OpenRouterAccount.jsx';
+import OwnAi from '../components/OwnAi.jsx';
 import Orrery from '../components/Orrery.jsx';
-import { EFFORTS, isPcModel, modelName, useBridge } from '../lib/models.js';
+import { EFFORTS, isPcModel, LEVELS, modelName, useBridge } from '../lib/models.js';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { cn, downloadBlob, formatDateTime, initials } from '../lib/utils.js';
 
-const AVATAR_COLORS = ['#ffb347', '#ff8a5c', '#ffd166', '#7cf5c4', '#4fd1c5', '#7cc4ff', '#8b9cff', '#c9a3ff', '#ff8aa8', '#f472b6'];
+const AVATAR_COLORS = ['#f6b76b', '#ffae7a', '#ffe08a', '#9de8b8', '#c97f48', '#aac9f0', '#d8bdf5', '#e6a45c', '#ffaac6', '#ff8985'];
 
 const MODE_META = {
   guide: { icon: Eye, tint: 'blue', label: 'Guide (Show)', blurb: 'Live visual screen overlays' },
@@ -401,7 +402,7 @@ export default function Settings() {
   const mainRef = useRef(null);
 
   // Profile
-  const [profile, setProfile] = useState({ name: user?.name || '', avatarColor: user?.avatarColor || '#ffb347' });
+  const [profile, setProfile] = useState({ name: user?.name || '', avatarColor: user?.avatarColor || '#f6b76b' });
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState('');
   const [profileSaved, setProfileSaved] = useState(false);
@@ -431,13 +432,13 @@ export default function Settings() {
   const [eraseOpen, setEraseOpen] = useState(false);
 
   useEffect(() => {
-    setProfile({ name: user?.name || '', avatarColor: user?.avatarColor || '#ffb347' });
+    setProfile({ name: user?.name || '', avatarColor: user?.avatarColor || '#f6b76b' });
     setPrefs(prefsFromUser(user));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
   const savedPrefs = useMemo(() => prefsFromUser(user), [user]);
-  const profileDirty = profile.name.trim() !== (user?.name || '') || profile.avatarColor !== (user?.avatarColor || '#ffb347');
+  const profileDirty = profile.name.trim() !== (user?.name || '') || profile.avatarColor !== (user?.avatarColor || '#f6b76b');
   const prefsDirty = JSON.stringify(prefs) !== JSON.stringify(savedPrefs);
 
   const loadStatus = useCallback(async () => {
@@ -467,7 +468,7 @@ export default function Settings() {
   const openRouterResult = search.get('openrouter');
   useEffect(() => {
     if (!openRouterResult) return;
-    if (openRouterResult === 'connected') notify('OpenRouter is connected. Auto now starts with its free models.', 'success');
+    if (openRouterResult === 'connected') notify('OpenRouter is connected. Auto now uses its free models too.', 'success');
     else notify('OpenRouter could not be connected. Please try again.', 'error');
     setSearch({}, { replace: true });
     document.getElementById('preferences')?.scrollIntoView({ block: 'start' });
@@ -500,6 +501,7 @@ export default function Settings() {
 
   const modes = meta?.modes?.length ? [...meta.modes].sort((a, b) => MODE_ORDER.indexOf(a.id) - MODE_ORDER.indexOf(b.id)) : MODE_ORDER.map((id) => ({ id, ...MODE_META[id] }));
   const models = meta?.models || [];
+  const freeModels = models.filter((m) => m.provider !== 'own');
   const openRouter = user.openRouter || meta?.openRouterShared;
   const providers = (meta?.providers || []).map((p) =>
     p.id === 'openrouter' && user.openRouter ? { ...p, configured: true, detail: 'Your own free account is connected' } : p,
@@ -643,7 +645,7 @@ export default function Settings() {
           </div>
           <div className="page-head-actions">
             <span className="settings-head-user">
-              <span className="avatar avatar-sm" style={{ background: user.avatarColor || '#ffb347' }}>
+              <span className="avatar avatar-sm" style={{ background: user.avatarColor || '#f6b76b' }}>
                 {initials(user.name)}
               </span>
               <span>
@@ -725,7 +727,7 @@ export default function Settings() {
                         <label className="color-swatch color-swatch-custom" title="Custom colour">
                           <input
                             type="color"
-                            value={/^#[0-9a-fA-F]{6}$/.test(profile.avatarColor) ? profile.avatarColor : '#ffb347'}
+                            value={/^#[0-9a-fA-F]{6}$/.test(profile.avatarColor) ? profile.avatarColor : '#f6b76b'}
                             onChange={(e) => setProfile((p) => ({ ...p, avatarColor: e.target.value }))}
                             aria-label="Custom avatar colour"
                           />
@@ -765,7 +767,7 @@ export default function Settings() {
                         type="button"
                         className="btn btn-ghost"
                         onClick={() => {
-                          setProfile({ name: user.name, avatarColor: user.avatarColor || '#ffb347' });
+                          setProfile({ name: user.name, avatarColor: user.avatarColor || '#f6b76b' });
                           setProfileError('');
                         }}
                         disabled={profileBusy}
@@ -854,7 +856,7 @@ export default function Settings() {
                               .map((m) => (
                                 <option key={m.id} value={m.id} disabled={m.provider === 'openrouter' && !openRouter}>
                                   {m.name}
-                                  {m.tag ? ` · ${m.tag}` : ''}
+                                  {m.level ? ` · ${LEVELS[m.level]}` : ''}
                                 </option>
                               ))}
                           </optgroup>
@@ -887,11 +889,12 @@ export default function Settings() {
                       </select>
                       <span className="pref-model-note">
                         <Cpu size={13} />
-                        {models.length ? `${models.length} model${models.length === 1 ? '' : 's'} available on this workspace` : 'Models load from the workspace provider'}
+                        {new Set(freeModels.map((m) => m.name)).size} free models, all released in the last 3 months{models.length > freeModels.length ? `, and ${models.length - freeModels.length} of your own` : ''}
                       </span>
                     </div>
                     <OpenRouterAccount />
                   </div>
+                  <OwnAi />
 
                   {bridge?.cloud?.available ? (
                     <div className="pref-block">
@@ -908,7 +911,7 @@ export default function Settings() {
                           <span>
                             {computerMode === 'cloud'
                               ? 'A private computer in the cloud. Nothing to install, and every device you sign in on sees the same one.'
-                              : `Your own devices, connected with the bridge: ${bridge.devices.length || 'none'} so far. Only the one marked "In use" is operated.`}{' '}
+                              : `Your own devices, connected with the bridge: ${bridge.devices.length || 'none'} so far. The one marked "In use" is used, unless you name another one.`}{' '}
                             <Link to="/karjak" state={{ stage: 'desktop' }}>
                               Open My Computer
                             </Link>
@@ -1129,7 +1132,7 @@ export default function Settings() {
                     <div className="status-tile-copy">
                       <span className="status-tile-label">AI provider</span>
                       <strong>{status ? (aiOk ? 'Connected' : 'Not configured') : '—'}</strong>
-                      <em>{providers.find((p) => p.configured)?.detail || (aiOk ? 'Ready to run agents' : 'Add an API key on the server')}</em>
+                      <em>{providers.find((p) => p.configured)?.detail || (aiOk ? 'Ready to run agents' : 'No free model can be asked right now')}</em>
                     </div>
                     <span className="status-dot" />
                   </div>
@@ -1171,7 +1174,7 @@ export default function Settings() {
                 <div className="provider-list">
                   <div className="provider-list-head">
                     <strong>Providers & models</strong>
-                    <span>{providers.length} provider{providers.length === 1 ? '' : 's'} · {models.length} model{models.length === 1 ? '' : 's'}</span>
+                    <span>{providers.length} provider{providers.length === 1 ? '' : 's'} · {freeModels.length} free models</span>
                   </div>
                   {providers.length === 0 ? (
                     <p className="provider-empty">No provider metadata available yet. Try refreshing.</p>
@@ -1187,14 +1190,14 @@ export default function Settings() {
                       </div>
                     ))
                   )}
-                  {models.length ? (
+                  {freeModels.length ? (
                     <div className="model-chips">
-                      {models.map((m) => (
+                      {freeModels.map((m) => (
                         <span key={m.id} className="model-chip" title={m.description || m.id}>
                           <Cpu size={12} />
                           <span>
                             <strong>{m.name}</strong>
-                            <em>{m.tag || m.id}</em>
+                            <em>{LEVELS[m.level] || 'New'}</em>
                           </span>
                         </span>
                       ))}
@@ -1245,7 +1248,10 @@ export default function Settings() {
                 </div>
 
                 <p className="settings-fineprint">
-                  <Info size={13} /> Artifacts and memories created by <BrandName /> belong to you. Exporting before erasing is the only way to keep a copy.
+                  <Info size={13} />
+                  <span>
+                    Artifacts and memories created by <BrandName /> belong to you. Exporting before erasing is the only way to keep a copy.
+                  </span>
                 </p>
               </div>
             </section>

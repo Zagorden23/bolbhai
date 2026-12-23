@@ -13,7 +13,7 @@ export const MOODS = ['happy', 'excited', 'calm', 'tired', 'stressed', 'sad', 'a
 // first is at its free limit.
 const LIVE_MODELS = [
   { id: 'gemini-4-live', voices: { female: 'en-in-assistant-3', male: 'en-in-assistant-9' } },
-  { id: 'gemini-3.8-live', voices: { female: 'Aoede', male: 'Achird' } },
+  { id: 'gemini-live-1', voices: { female: 'Aoede', male: 'Achird' } },
 ];
 
 const TOOLS = [
@@ -187,7 +187,6 @@ export async function transcribe(audio) {
   let said = '';
   try {
     const steps = streamChat({
-      model: 'gemini-3.5-flash-lite', // quick, and the few strong answers a day stay free for questions
       effort: 'low',
       signal: AbortSignal.timeout(45_000),
       messages: [{ role: 'user', content: [{ type: 'text', text }, { type: 'input_audio', input_audio: { data: audio, format: 'wav' } }] }],

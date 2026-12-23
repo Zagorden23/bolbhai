@@ -12,11 +12,12 @@ import { AuditEvent } from '../models/AuditEvent.js';
 import { Activity } from '../models/Activity.js';
 import { CloudSession } from '../models/Cloud.js';
 import { Device } from '../models/Device.js';
+import { AiAccount } from '../models/AiAccount.js';
 import { requireAuth } from '../middleware/auth.js';
 import { setSession } from './auth.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
 import { hashPassword, verifyPassword } from '../utils/crypto.js';
-import { modelChoice, MODEL_CATALOG } from '../services/providers.js';
+import { allCatalogModels, modelChoice } from '../services/providers.js';
 import { EFFORTS } from '../services/effort.js';
 import { VOICES } from '../services/voice.js';
 import { cloudAvailable, eraseCloud } from '../services/cloudComputer.js';
@@ -123,7 +124,7 @@ accountRouter.get(
   '/export',
   asyncHandler(async (req, res) => {
     const uid = req.user._id;
-    const [conversations, messages, artifacts, memories, schedules, scheduleRuns, routines, auditEvents, activity, devices] = await Promise.all([
+    const [conversations, messages, artifacts, memories, schedules, scheduleRuns, routines, auditEvents, activity, devices, aiAccounts] = await Promise.all([
       Conversation.find({ userId: uid }).lean(),
       Message.find({ userId: uid }).lean(),
       Artifact.find({ userId: uid }).lean(),
@@ -134,6 +135,7 @@ accountRouter.get(
       AuditEvent.find({ userId: uid }).sort({ createdAt: -1 }).limit(300).lean(),
       Activity.find({ userId: uid }).sort({ slot: 1 }).lean(),
       Device.find({ userId: uid }).lean(),
+      AiAccount.find({ userId: uid }),
     ]);
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -148,7 +150,8 @@ accountRouter.get(
       auditEvents,
       activity,
       devices,
-      models: MODEL_CATALOG,
+      aiAccounts: aiAccounts.map((a) => a.toPublic()), // without the keys
+      models: allCatalogModels(),
     };
     res.setHeader('Content-Disposition', `attachment; filename="bolbhai-export-${new Date().toISOString().slice(0, 10)}.json"`);
     res.json(payload);
@@ -171,6 +174,7 @@ accountRouter.delete(
     await Promise.all([
       CloudSession.deleteMany({ userId: uid }),
       Device.deleteMany({ userId: uid }),
+      AiAccount.deleteMany({ userId: uid }),
       Message.deleteMany({ userId: uid }),
       Conversation.deleteMany({ userId: uid }),
       Asset.deleteMany({ userId: uid }),

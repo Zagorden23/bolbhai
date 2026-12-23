@@ -348,6 +348,7 @@ function AutomationModal({ editing, template, meta, mailConfigured, notify, onCl
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
+                    {m.provider === 'own' ? ` · ${m.providerName}` : ''}
                   </option>
                 ))}
               </select>

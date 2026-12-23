@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { ROOT_DIR } from '../config.js';
 import { Device } from '../models/Device.js';
 import { User } from '../models/User.js';
 import { cleanString } from '../utils/validate.js';
@@ -7,6 +10,7 @@ import { bridgeStatus, forgetBridge, hashBridgeToken, newBridgeToken } from './d
 // Which computer the AI may operate for a user: their cloud computer, or one of their own (the "physical" mode).
 export const COMPUTER_MODES = ['cloud', 'physical'];
 const MAX_DEVICES = 10;
+const BRIDGE_VERSION = /^const VERSION = '([^']+)'/m.exec(readFileSync(path.join(ROOT_DIR, 'bridge', 'bolbhai-bridge.mjs'), 'utf8'))?.[1];
 
 /** The user's own choice. Before they choose: the cloud one, because it needs nothing installed. */
 export const computerMode = (user) => (cloudAvailable() && user.prefs?.computerMode !== 'physical' ? 'cloud' : 'physical');
@@ -27,13 +31,14 @@ export async function listDevices(user) {
       platform: info?.platform || d.platform,
       screen: info?.screen || '',
       online,
+      outdated: online && info?.version !== BRIDGE_VERSION, // the connect command always downloads the newest one
       active: String(d._id) === activeDevice(user),
       lastSeenAt: d.lastSeenAt,
     };
   });
 }
 
-/** Adds a computer and selects it. The computers already connected stay connected. */
+/** Adds a device. Until it connects, BolBhai keeps using the one it uses now. */
 export async function addDevice(user, name) {
   // Commands that were made but never run, so they do not fill up the list.
   await Device.deleteMany({ userId: user._id, lastSeenAt: null, createdAt: { $lt: new Date(Date.now() - 3_600_000) } });
@@ -41,8 +46,13 @@ export async function addDevice(user, name) {
   if (count >= MAX_DEVICES) return null;
   const { token, hash } = newBridgeToken();
   const device = await Device.create({ userId: user._id, name: cleanString(name, 40) || `Computer ${count + 1}`, tokenHash: hash });
-  await setPrefs(user._id, { computerMode: 'physical', deviceId: String(device._id) });
   return { token, id: String(device._id) };
+}
+
+/** A device's bridge has started. The first time, BolBhai begins to use that device. */
+export async function deviceStarted(device, platform) {
+  await Device.updateOne({ _id: device._id }, { $set: { platform, lastSeenAt: new Date() } });
+  if (!device.lastSeenAt) await selectDevice({ _id: device.userId }, String(device._id));
 }
 
 /** The id of the user's computer or phone called `name`; without a name, the selected one. */

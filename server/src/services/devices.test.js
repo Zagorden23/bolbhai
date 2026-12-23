@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Device } from '../models/Device.js';
-import { deviceId, heldDevice } from './computers.js';
+import { User } from '../models/User.js';
+import { addDevice, deviceId, deviceStarted, heldDevice } from './computers.js';
 import { deliverDesktopResult, pollForCommand } from './desktopBridge.js';
 import { desktopCommand, executeTool, screenAnswer } from './tools.js';
 
@@ -14,6 +15,21 @@ test('a device is found by the name the user gave it; no name means the selected
   assert.equal(await deviceId(user, 'pixel PHONE'), 'ph');
   assert.equal(await deviceId(user, 'phone'), 'ph');
   await assert.rejects(deviceId(user, 'tv'), /no device called "tv".*My laptop, Pixel phone/s);
+});
+
+test('a device is used from the moment it first connects, not from the moment its command is made', async (t) => {
+  const chosen = [];
+  t.mock.method(Device, 'deleteMany', async () => {});
+  t.mock.method(Device, 'countDocuments', async () => 1);
+  t.mock.method(Device, 'create', async (d) => ({ _id: 'new', ...d }));
+  t.mock.method(Device, 'updateOne', async () => {});
+  t.mock.method(User, 'updateOne', async (who, { $set }) => chosen.push($set['prefs.deviceId']));
+  assert.equal((await addDevice(user)).id, 'new');
+  assert.deepEqual(chosen, [], 'the laptop in use stays in use');
+  await deviceStarted({ _id: 'new', userId: 'u1', lastSeenAt: null }, 'android');
+  assert.deepEqual(chosen, ['new']);
+  await deviceStarted({ _id: 'pc', userId: 'u1', lastSeenAt: new Date() }, 'win32');
+  assert.deepEqual(chosen, ['new'], 'a restart changes nothing');
 });
 
 test('a screen action is checked the same way whoever asks for it', () => {
@@ -29,10 +45,16 @@ test('a screen action is checked the same way whoever asks for it', () => {
 test('a picture the browser already has is not sent again, and only a real picture is passed on', () => {
   const shot = { ok: true, image: 'data:image/png;base64,AAAA', width: 540, height: 1200 };
   const first = screenAnswer(shot);
-  assert.deepEqual(first, { image: shot.image, tag: first.tag, width: 540, height: 1200 });
+  assert.deepEqual(first, { image: shot.image, parts: [], tag: first.tag, width: 540, height: 1200 });
   assert.equal(screenAnswer(shot, first.tag).image, '');
   assert.equal(screenAnswer({ ...shot, image: 'data:image/png;base64,BBBB' }, first.tag).image, 'data:image/png;base64,BBBB');
   assert.equal(screenAnswer({ ...shot, image: 'data:text/html;base64,AAAA' }).image, '');
+
+  const part = { image: 'data:image/jpeg;base64,BIT', x: 3, y: 7 };
+  const changed = { ok: true, tag: 'two', width: 540, height: 1200 };
+  assert.deepEqual(screenAnswer({ ...changed, parts: [part] }, 'one'), { image: '', parts: [part], tag: 'two', width: 540, height: 1200 });
+  const bad = screenAnswer({ ...changed, parts: [part, { image: 'https://example.com/x.png', x: 0, y: 0 }] }, 'one');
+  assert.deepEqual([bad.parts, bad.tag], [[], ''], 'a half picture is worse than none, so the browser asks again');
 });
 
 test('each picture of a screen says which device it shows', async () => {

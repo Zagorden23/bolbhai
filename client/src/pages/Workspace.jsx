@@ -45,6 +45,7 @@ import CompanionCursor from '../components/CompanionCursor.jsx';
 import KarjakOverlay from '../components/KarjakOverlay.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api, followRun, newRunId, streamChat } from '../lib/api.js';
+import { screenSharing } from '../lib/deviceControl.js';
 import { modelName } from '../lib/models.js';
 import { micProblem, mustRecord, startDictation } from '../lib/voice.js';
 import {
@@ -66,10 +67,10 @@ const MODE_ORDER = ['chat', 'agent', 'research', 'create'];
 const MAX_MESSAGE = 200_000; // the server refuses more (routes/chat.js)
 
 const MODE_META = {
-  chat: { label: 'Chat', icon: MessageSquare, blurb: 'Quick, focused answers', color: '#7cc4ff' },
-  agent: { label: 'Agent', icon: Zap, blurb: 'Full autonomous toolkit', color: '#ffb347' },
-  research: { label: 'Research', icon: Compass, blurb: 'Cited deep dives', color: '#7cf5c4' },
-  create: { label: 'Create', icon: Sparkles, blurb: 'Apps, dashboards & docs', color: '#c9a3ff' },
+  chat: { label: 'Chat', icon: MessageSquare, blurb: 'Quick, focused answers', color: '#aac9f0' },
+  agent: { label: 'Agent', icon: Zap, blurb: 'Full autonomous toolkit', color: '#f6b76b' },
+  research: { label: 'Research', icon: Compass, blurb: 'Cited deep dives', color: '#9de8b8' },
+  create: { label: 'Create', icon: Sparkles, blurb: 'Apps, dashboards & docs', color: '#d8bdf5' },
 };
 
 const PLACEHOLDERS = {
@@ -270,7 +271,7 @@ export default function Workspace() {
   const [frame, setFrame] = useState(null); // BolBhai's last step on a computer
   const [annotations, setAnnotations] = useState([]);
   const [capturing, setCapturing] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1180 : true));
+  const [panelOpen, setPanelOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 1180 : true));
   const [artifactModal, setArtifactModal] = useState(null);
   const [overview, setOverview] = useState(null);
   const [schedules, setSchedules] = useState([]);
@@ -292,6 +293,7 @@ export default function Workspace() {
   const cameraInputRef = useRef(null);
   const scrollRef = useRef(null);
   const stickRef = useRef(true);
+  const lastTopRef = useRef(0);
   const recRef = useRef(null);
   const noSpeechService = useRef(false); // this browser has one, but it does not work
 
@@ -665,7 +667,7 @@ export default function Workspace() {
   };
 
   // Phones and tablets have no screen sharing, so the same button takes a photo with the camera.
-  const canShareScreen = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
+  const canShareScreen = screenSharing();
 
   const capturePhoto = async (e) => {
     const file = e.target.files?.[0];
@@ -1200,6 +1202,9 @@ export default function Workspace() {
     const el = scrollRef.current;
     if (!el) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    const up = el.scrollTop < lastTopRef.current;
+    lastTopRef.current = el.scrollTop;
+    if (!near && !up) return; // not the user: the chat grew, e.g. by the computer's screen
     stickRef.current = near;
     setShowJump(!near);
   };

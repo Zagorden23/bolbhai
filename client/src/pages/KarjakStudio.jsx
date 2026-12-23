@@ -40,9 +40,11 @@ import { BrandName, withBrand } from '../components/Logo.jsx';
 import Orrery from '../components/Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api, followRun, newRunId, streamChat } from '../lib/api.js';
+import { screenSharing } from '../lib/deviceControl.js';
 import { useComputer } from '../lib/useComputer.js';
 import { EFFORTS } from '../lib/models.js';
 import { cn, formatDuration, localTimezone, speakText, timeAgo } from '../lib/utils.js';
+import { micProblem } from '../lib/voice.js';
 
 const BUILTIN_SANDBOX_HTML = `<!doctype html>
 <html lang="en">
@@ -51,17 +53,17 @@ const BUILTIN_SANDBOX_HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>BolBhai Live Interactive Stage</title>
 <style>
-  :root { --bg:#0d1018; --card:#141926; --text:#eef2ff; --muted:#93a0b8; --accent:#ffb347; --border:rgba(255,255,255,.1); }
-  body.light { --bg:#f5f7fb; --card:#ffffff; --text:#101524; --muted:#56627a; --accent:#d97706; --border:rgba(15,23,42,.12); }
+  :root { --bg:#140c08; --card:#26160d; --text:#fff4e6; --muted:#cdb094; --accent:#f6b76b; --border:rgba(255,240,222,.12); }
+  body.light { --bg:#fff6e8; --card:#fffaf2; --text:#2a1a0e; --muted:#7a5a44; --accent:#c97f48; --border:rgba(70,42,24,.16); }
   * { box-sizing:border-box; font-family:Century,'Century Schoolbook',Georgia,serif; }
   body { margin:0; padding:18px; background:var(--bg); color:var(--text); transition:background .2s,color .2s; }
   .top { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:16px; flex-wrap:wrap; }
   .brand { font-weight:800; font-size:16px; display:flex; align-items:center; gap:8px; }
-  .badge { font-size:11px; padding:3px 8px; border-radius:999px; background:rgba(255,179,71,.16); color:var(--accent); font-weight:700; }
+  .badge { font-size:11px; padding:3px 8px; border-radius:999px; background:rgba(246,183,107,.18); color:var(--accent); font-weight:700; }
   .controls { display:flex; gap:8px; flex-wrap:wrap; }
   button, input, select { font:inherit; border-radius:9px; border:1px solid var(--border); background:var(--card); color:var(--text); padding:7px 11px; }
   button { cursor:pointer; font-weight:600; }
-  button.primary { background:var(--accent); color:#120e07; border-color:transparent; }
+  button.primary { background:var(--accent); color:#2a1708; border-color:transparent; }
   .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-bottom:14px; }
   .stat { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; }
   .stat strong { display:block; font-size:20px; }
@@ -71,7 +73,7 @@ const BUILTIN_SANDBOX_HTML = `<!doctype html>
   .row.done span.title { text-decoration:line-through; opacity:.6; }
   .add-form { display:flex; gap:8px; margin-top:12px; }
   .add-form input { flex:1; }
-  .pill { font-size:11px; padding:2px 8px; border-radius:999px; background:rgba(92,225,255,.14); color:#5ce1ff; }
+  .pill { font-size:11px; padding:2px 8px; border-radius:999px; background:rgba(159,227,232,.16); color:#9fe3e8; }
 </style>
 </head>
 <body>
@@ -329,7 +331,7 @@ export default function KarjakStudio() {
 
   const onCloud = desktopFrame ? desktopFrame.cloud : desktop.mode === 'cloud'; // the one BolBhai used last
   const desktopReady = onCloud ? desktop.cloud?.state === 'running' : desktop.online;
-  const canShareScreen = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
+  const canShareScreen = screenSharing();
   /* Listen for live DOM snapshots from the sandbox iframe */
   useEffect(() => {
     const onMsg = (ev) => {
@@ -406,7 +408,8 @@ export default function KarjakStudio() {
   );
 
   useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // Without messages there is nothing to follow, and on a phone this would scroll the whole page down on opening.
+    if (messages.length) feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, streaming]);
 
   /* Live Screen Share or Camera start / stop. Phones have no screen sharing, so they use the camera. */
@@ -445,8 +448,9 @@ export default function KarjakStudio() {
       });
       notify(wantCamera ? 'Live camera vision connected — zero frame retention active.' : 'Live screen vision connected — zero frame retention active.', 'success');
     } catch (err) {
-      if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
-        notify(err?.message || (wantCamera ? 'Could not start the camera.' : 'Could not start live screen stream.'), 'error');
+      if (wantCamera) notify(micProblem(err, undefined, 'camera') || 'Could not start the camera.', 'error');
+      else if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
+        notify(err?.message || 'Could not start live screen stream.', 'error');
       }
     }
   };
@@ -1019,7 +1023,7 @@ export default function KarjakStudio() {
                   <Orrery shape="computer" className="orrery-stage" />
                   <h2>{canShareScreen ? 'Share any screen, window, or browser tab' : 'Point your camera at anything'}</h2>
                   <p>
-                    <BrandName /> streams transient live frames from your screen or camera straight to Gemini Vision (never stored), projects glowing
+                    <BrandName /> streams transient live frames from your screen or camera straight to an AI that can see (never stored), projects glowing
                     on-screen annotations in <strong>Guide</strong> mode, and operates with its companion cursor in <strong>Act</strong> mode.
                   </p>
                   <div className="sd-stage-empty-actions">
@@ -1051,7 +1055,7 @@ export default function KarjakStudio() {
 
             {visionHeld ? (
               <div className="sd-blindfold">
-                <EyeOff size={30} color="#ffb347" />
+                <EyeOff size={30} color="#f6b76b" />
                 <strong>Vision Blindfold Active</strong>
                 <p>Outbound screen frames are frozen and masked. Zero pixels leave your browser while Blindfold is on.</p>
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => setVisionHeld(false)}>
@@ -1303,7 +1307,7 @@ export default function KarjakStudio() {
                   </strong>
                   <span className="sd-event-detail">
                     Live frames from your screen or camera (<code>getDisplayMedia</code> / <code>getUserMedia</code>) are sent transiently in memory
-                    directly to Gemini Vision and never written to MongoDB or disk. Toggle Vision Blindfold anytime to freeze frames.
+                    directly to the AI that answers you (Gemini first, unless you chose another model) and never written to MongoDB or disk. Toggle Vision Blindfold anytime to freeze frames.
                   </span>
                 </div>
 

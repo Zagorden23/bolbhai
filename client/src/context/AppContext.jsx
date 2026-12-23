@@ -21,6 +21,7 @@ export function AppProvider({ children }) {
   const [signedOutWhy, setSignedOutWhy] = useState(''); // shown on the sign-in page until the next sign-in
   const [words, setWords] = useState({}); // the user's own texts, for the word suggestions
   const timers = useRef(new Map());
+  const metaFor = useRef(null); // whose model list is loaded: the user's own AI models are in it
 
   const dismissToast = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -70,6 +71,7 @@ export function AppProvider({ children }) {
       if (!alive) return;
       if (me?.user) setUser(me.user);
       if (metaData) setMeta(metaData);
+      metaFor.current = me?.user?.id || '';
       setBooting(false);
     })();
     return () => {
@@ -87,6 +89,11 @@ export function AppProvider({ children }) {
   }, []);
 
   const userId = user?.id;
+  useEffect(() => {
+    if (metaFor.current === null || metaFor.current === (userId || '')) return;
+    metaFor.current = userId || '';
+    loadMeta();
+  }, [userId, loadMeta]);
   const loadWords = useCallback(async () => {
     setWords(await api.get('/insights/words').catch(() => ({}))); // suggestions are a comfort, never an error
   }, []);

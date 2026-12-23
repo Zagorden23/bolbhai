@@ -1,11 +1,11 @@
 import { X } from 'lucide-react';
 
 const COLOR_MAP = {
-  amber: { stroke: '#ffb347', fill: 'rgba(255, 179, 71, 0.14)', text: '#ffd28a' },
-  cyan: { stroke: '#5ce1ff', fill: 'rgba(92, 225, 255, 0.14)', text: '#b8f2ff' },
-  mint: { stroke: '#5ef2b6', fill: 'rgba(94, 242, 182, 0.14)', text: '#b5fce0' },
-  violet: { stroke: '#b794ff', fill: 'rgba(183, 148, 255, 0.16)', text: '#dfd0ff' },
-  rose: { stroke: '#ff6b8b', fill: 'rgba(255, 107, 139, 0.16)', text: '#ffc2cf' },
+  amber: { stroke: '#f6b76b', fill: 'rgba(246, 183, 107, 0.14)', text: '#ffe0ad' },
+  cyan: { stroke: '#9fe3e8', fill: 'rgba(159, 227, 232, 0.14)', text: '#d6f7fa' },
+  mint: { stroke: '#9de8b8', fill: 'rgba(157, 232, 184, 0.14)', text: '#d0f7de' },
+  violet: { stroke: '#d8bdf5', fill: 'rgba(216, 189, 245, 0.16)', text: '#efe1fc' },
+  rose: { stroke: '#ffaac6', fill: 'rgba(255, 170, 198, 0.16)', text: '#ffd8e4' },
 };
 
 function pct(n) {

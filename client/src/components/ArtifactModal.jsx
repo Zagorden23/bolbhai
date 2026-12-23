@@ -26,13 +26,13 @@ import ConfirmDialog from './ConfirmDialog.jsx';
 import Markdown from './Markdown.jsx';
 
 export const KIND_META = {
-  html: { label: 'HTML App', icon: AppWindow, color: '#ffb347' },
-  markdown: { label: 'Document', icon: FileText, color: '#7cc4ff' },
-  code: { label: 'Code', icon: FileCode2, color: '#7cf5c4' },
-  svg: { label: 'SVG Graphic', icon: ImageIcon, color: '#ff9f7a' },
-  json: { label: 'JSON', icon: Braces, color: '#ffd166' },
-  csv: { label: 'Dataset', icon: Table2, color: '#c9a3ff' },
-  text: { label: 'Text', icon: ScrollText, color: '#a8b3c7' },
+  html: { label: 'HTML App', icon: AppWindow, color: '#f6b76b' },
+  markdown: { label: 'Document', icon: FileText, color: '#aac9f0' },
+  code: { label: 'Code', icon: FileCode2, color: '#9de8b8' },
+  svg: { label: 'SVG Graphic', icon: ImageIcon, color: '#ffae7a' },
+  json: { label: 'JSON', icon: Braces, color: '#ffe08a' },
+  csv: { label: 'Dataset', icon: Table2, color: '#d8bdf5' },
+  text: { label: 'Text', icon: ScrollText, color: '#cdb094' },
 };
 
 export function KindBadge({ kind }) {
@@ -107,7 +107,7 @@ export function ArtifactPreview({ artifact, height = 'min(64vh, 720px)' }) {
   }
 
   if (kind === 'svg') {
-    const doc = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#0d1118;display:grid;place-items:center;}svg{max-width:100%;max-height:100%;height:auto;}</style></head><body>${content}</body></html>`;
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:transparent;overflow:hidden;}body{display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;}svg{max-width:100%;max-height:100%;height:auto;}</style></head><body>${content}</body></html>`;
     return (
       <iframe
         className="artifact-frame artifact-frame-svg"

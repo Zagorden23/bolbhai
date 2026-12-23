@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import os from 'node:os';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
-import { androidKeys, adbText, createRunner, keysToVk, macBackend, macKey, pickApp, pngFromRaw, windowsBackend, xdoKeys, xdoTyping,
+import { androidKeys, adbText, changedBoxes, createRunner, createView, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, pickApp, windowsBackend, xdoKeys, xdoTyping,
   changeablePath, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
 
 test('keysToVk maps combos, function keys and punctuation', () => {
@@ -303,14 +303,68 @@ test('a phone screen is shrunk and packed as a PNG', () => {
   raw.writeUInt32LE(2, 4);
   raw.writeUInt32LE(1, 8);
   for (let y = 0; y < 2; y += 1) for (let x = 0; x < 4; x += 1) raw.set(x < 2 ? [255, 0, 0, 255] : [0, 0, 255, 255], 16 + (y * 4 + x) * 4);
-  const out = pngFromRaw(raw, 2);
+  const out = shrinkRaw(raw, 2);
   assert.deepEqual([out.screen, out.width, out.height], [{ width: 4, height: 2 }, 2, 1]);
-  assert.equal(out.png.subarray(1, 4).toString(), 'PNG');
-  assert.deepEqual([out.png.readUInt32BE(16), out.png.readUInt32BE(20)], [2, 1]);
-  assert.equal(out.png.readUInt32BE(out.png.length - 4), 0xae426082, 'the checksum that every PNG ends with');
-  const idat = out.png.indexOf('IDAT');
-  const data = inflateSync(out.png.subarray(idat + 4, idat + 4 + out.png.readUInt32BE(idat - 4)));
-  assert.deepEqual([...data], [0, 255, 0, 0, 0, 0, 255]); // filter byte, red, blue
+  const whole = png(out.rgb, 2, { left: 0, right: 2, top: 0, bottom: 1 });
+  assert.equal(whole.subarray(1, 4).toString(), 'PNG');
+  assert.deepEqual([whole.readUInt32BE(16), whole.readUInt32BE(20)], [2, 1]);
+  assert.equal(whole.readUInt32BE(whole.length - 4), 0xae426082, 'the checksum that every PNG ends with');
+  assert.deepEqual(pixels(whole), [0, 255, 0, 0, 0, 0, 255]); // filter byte, red, blue
+  assert.deepEqual(pixels(png(out.rgb, 2, { left: 1, right: 2, top: 0, bottom: 1 })), [0, 0, 0, 255], 'only the right half');
+});
+
+function pixels(file) {
+  const idat = file.indexOf('IDAT');
+  return [...inflateSync(file.subarray(idat + 4, idat + 4 + file.readUInt32BE(idat - 4)))];
+}
+
+test('changes far apart become separate boxes, and nothing outside them has changed', () => {
+  const before = Buffer.alloc(100 * 200 * 3);
+  const now = Buffer.from(before);
+  assert.deepEqual(changedBoxes(before, now, 100), []);
+  now[(5 * 100 + 10) * 3 + 2] = 1; // one colour of the pixel 10,5
+  now[(20 * 100 + 40) * 3] = 9; // 40,20: close by, so the same box
+  now[(199 * 100 + 99) * 3] = 9; // the last pixel
+  assert.deepEqual(changedBoxes(before, now, 100), [
+    { left: 10, right: 41, top: 5, bottom: 21 },
+    { left: 99, right: 100, top: 199, bottom: 200 },
+  ]);
+});
+
+test('the user\'s own remote control gets only changes, and a whole picture whenever its last one is not the newest', async () => {
+  const asked = [];
+  let next = { image: 'whole' };
+  const view = createView(async (changes) => {
+    asked.push(changes);
+    return { ...next, width: 4, height: 2 };
+  });
+  const first = await view('');
+  assert.deepEqual([first.image, first.width], ['whole', 4]);
+  next = { parts: [] };
+  const same = await view(first.tag);
+  assert.equal(same.tag, first.tag, 'nothing changed, so it is still the same picture');
+  next = { parts: [{ image: 'bit', x: 1, y: 0 }] };
+  const changed = await view(first.tag);
+  assert.notEqual(changed.tag, first.tag);
+  next = { image: 'whole' };
+  await view(first.tag); // another phone, or an answer that got lost
+  await view(undefined); // an older server does not say what the viewer has
+  assert.deepEqual(asked, [false, true, true, false, false]);
+});
+
+test('the AI always gets whole screenshots; only your own control gets parts', async () => {
+  const native = { async call(line) {
+    if (line === 'pos') return '1 1';
+    if (line === 'shot 1280') return '1280 800 WHOLE';
+    return line === 'view 1280 0' ? '1280 800 full FULL' : '1280 800 parts 3,7,BIT 0,90,BOB';
+  } };
+  const run = createRunner(windowsBackend(native, { width: 1280, height: 800 }), () => {});
+  assert.match((await run({ action: 'screenshot', runId: 'ai', have: 'x' })).image, /WHOLE$/);
+  const first = await run({ action: 'screenshot', remote: true });
+  assert.match(first.image, /FULL$/);
+  const next = await run({ action: 'screenshot', remote: true, have: first.tag });
+  assert.equal(next.image, undefined);
+  assert.deepEqual(next.parts, [{ image: 'data:image/jpeg;base64,BIT', x: 3, y: 7 }, { image: 'data:image/jpeg;base64,BOB', x: 0, y: 90 }]);
 });
 
 test('files on Mac and Linux: the system and your main folders are refused', posix, () => {
@@ -318,6 +372,23 @@ test('files on Mac and Linux: the system and your main folders are refused', pos
   for (const target of ['/', '/etc', '/usr/bin', '/bin/../etc/passwd', home, path.dirname(home), path.join(home, 'Desktop'), 'notes.txt', '', undefined]) {
     assert.throws(() => changeablePath(target), /protected|full path|not there/, String(target));
   }
+});
+
+test('Linux: installed tools are found without the program "which", which not every system has', posix, async (t) => {
+  const { PATH, XDG_SESSION_TYPE } = process.env;
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'bolbhai-path-'));
+  t.after(() => {
+    process.env.PATH = PATH;
+    if (XDG_SESSION_TYPE) process.env.XDG_SESSION_TYPE = XDG_SESSION_TYPE;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  delete process.env.XDG_SESSION_TYPE;
+  process.env.PATH = dir;
+  const start = () => linuxBackend(async () => '1920 1080\n');
+  writeFileSync(path.join(dir, 'xdotool'), '', { mode: 0o755 });
+  await assert.rejects(start, /Install two tools first/, 'one of the two is still missing');
+  writeFileSync(path.join(dir, 'import'), '', { mode: 0o755 });
+  assert.deepEqual((await start()).screen, { width: 1920, height: 1080 });
 });
 
 test('while the user controls a device from BolBhai, the AI waits; looking changes nothing', async () => {

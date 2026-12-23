@@ -64,7 +64,7 @@ const KIND_EXAMPLES = {
   html: '<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <title>My page</title>\n</head>\n<body>\n  <h1>Hello</h1>\n</body>\n</html>',
   markdown: '# Title\n\nWrite your document here.',
   code: 'export function hello(name) {\n  return `Hello, ${name}!`;\n}',
-  svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120">\n  <rect width="240" height="120" rx="16" fill="#10141d" />\n  <text x="120" y="66" text-anchor="middle" fill="#ffb347" font-family="sans-serif" font-size="20">Hello</text>\n</svg>',
+  svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120">\n  <rect width="240" height="120" rx="16" fill="#1d100a" />\n  <text x="120" y="66" text-anchor="middle" fill="#f6b76b" font-family="sans-serif" font-size="20">Hello</text>\n</svg>',
   json: '{\n  "name": "example",\n  "items": []\n}',
   csv: 'name,value\nalpha,1\nbeta,2',
   text: 'Write anything here.',

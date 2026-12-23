@@ -16,9 +16,9 @@ export default function CompanionCursor({ cursor }) {
       <svg className="sd-cursor-svg" width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
         <defs>
           <linearGradient id="bbCursorGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#ffb347" />
-            <stop offset="55%" stopColor="#ff7b54" />
-            <stop offset="100%" stopColor="#8b7cff" />
+            <stop offset="0%" stopColor="#fff1d6" />
+            <stop offset="55%" stopColor="#f6b76b" />
+            <stop offset="100%" stopColor="#d98d4c" />
           </linearGradient>
         </defs>
         <path

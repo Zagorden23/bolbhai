@@ -7,7 +7,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { HttpError, asyncHandler, cleanString } from '../utils/validate.js';
 import { cancelApprovalsForUser } from '../services/safetyGate.js';
 import { cloudStatus } from '../services/cloudComputer.js';
-import { activeDevice, addDevice, computerMode, deviceByToken, listDevices, removeDevice, selectDevice } from '../services/computers.js';
+import { activeDevice, addDevice, computerMode, deviceByToken, deviceStarted, listDevices, removeDevice, selectDevice } from '../services/computers.js';
 import {
   bridgeStatus,
   deliverDesktopEvents,
@@ -18,6 +18,7 @@ import {
   stopRuns,
 } from '../services/desktopBridge.js';
 import { desktopCommand, screenAnswer } from '../services/tools.js';
+import { NO_PICTURES, picturesAllowed } from '../services/traffic.js';
 
 export const bridgeRouter = Router();
 
@@ -90,16 +91,18 @@ bridgeRouter.post(
       throw new HttpError(400, err.message);
     }
     if (!bridgeStatus(req.params.id).online) throw new HttpError(409, 'That device is not connected. Start the bridge on it again.');
+    if (!picturesAllowed()) throw new HttpError(429, NO_PICTURES);
+    const have = cleanString(req.body.have, 60); // the picture that this browser shows now
     let result;
     try {
       // remote: the user's own action. fresh: bridges older than 2.0 do not know "remote".
-      result = await sendDesktopCommand(req.params.id, { ...command, remote: true, fresh: true, runId: 'you' }, { timeoutMs: 30_000 });
+      result = await sendDesktopCommand(req.params.id, { ...command, have, remote: true, fresh: true, runId: 'you' }, { timeoutMs: 30_000 });
     } catch (err) {
       throw new HttpError(504, err.message);
     }
     if (!result?.ok) throw new HttpError(409, cleanString(result?.error || 'The device could not do that.', 300));
     res.setHeader('Cache-Control', 'no-store');
-    res.json(screenAnswer(result, req.body.have));
+    res.json(screenAnswer(result, have));
   }),
 );
 
@@ -132,6 +135,7 @@ async function requireBridge(req, res, next) {
     if (!token || token.length > 200) return res.status(401).json({ error: 'Pairing token required.' });
     const device = await deviceByToken(token);
     if (!device) return res.status(401).json({ error: 'Pairing token is not valid. Pair again from BolBhai.' });
+    req.device = device;
     req.deviceId = String(device._id);
     req.bridgeUserId = String(device.userId);
     return next();
@@ -150,7 +154,7 @@ bridgeRouter.get('/poll', requireBridge, (req, res) => {
     files: req.query.files === '1', // bridge 1.2+: can find, open, move and delete files
   };
   if (bridgeStatus(req.deviceId).info?.boot !== info.boot) {
-    Device.updateOne({ _id: req.deviceId }, { $set: { platform: info.platform, lastSeenAt: new Date() } }).catch(() => {}); // only for the list
+    deviceStarted(req.device, info.platform).catch(() => {}); // the user can still pick it by hand
   }
   pollForCommand(req.deviceId, info, res);
 });

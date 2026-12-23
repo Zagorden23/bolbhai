@@ -15,6 +15,7 @@ import { cloudCommand } from './cloudComputer.js';
 import { computerMode, deviceId } from './computers.js';
 import { implFiles } from './pcFiles.js';
 import { sendDesktopCommand } from './desktopBridge.js';
+import { NO_PICTURES, picturesAllowed } from './traffic.js';
 import { computeNextRun, normalizeTimezone, parseTime, describeSchedule } from '../utils/scheduleUtils.js';
 import { truncate, clampInt, cleanString, escapeRegex } from '../utils/validate.js';
 
@@ -422,7 +423,7 @@ function isPrivateIp(ip) {
   return true;
 }
 
-async function assertPublicUrl(urlObj) {
+export async function assertPublicUrl(urlObj) {
   if (!['http:', 'https:'].includes(urlObj.protocol)) throw new Error('Only http and https URLs are supported.');
   if (urlObj.username || urlObj.password) throw new Error('URLs with embedded credentials are not allowed.');
   const host = urlObj.hostname.toLowerCase().replace(/\.$/, '');
@@ -1264,15 +1265,26 @@ export function desktopCommand(args = {}) {
   return cmd;
 }
 
-/** What the user's remote control gets back. A picture it already has (`tag`) is left out: the host allows 5 GB a month. */
+/**
+ * What the user's remote control gets back: a whole picture, or the `parts` that changed since the one it has (`have`),
+ * because the host allows 5 GB a month. Bridges that cannot name their pictures (older ones, and Macs) always send a
+ * whole one, which is left out when the browser has it already.
+ */
 export function screenAnswer(result, have) {
+  const size = { width: Number(result.width) || 0, height: Number(result.height) || 0 };
+  if (Array.isArray(result.parts)) {
+    const parts = result.parts.slice(0, 100).map((p) => ({ image: String(p?.image), x: clampInt(p?.x, 0, 10000, 0), y: clampInt(p?.y, 0, 10000, 0) }));
+    // Without a tag the browser asks for a whole picture next time.
+    return parts.every((p) => SCREEN_IMAGE.test(p.image)) ? { image: '', parts, tag: cleanString(result.tag, 60), ...size } : { image: '', parts: [], tag: '', ...size };
+  }
   const image = SCREEN_IMAGE.test(result.image) ? result.image : '';
-  const tag = crypto.createHash('sha1').update(image).digest('base64url');
-  return { image: tag === have ? '' : image, tag, width: Number(result.width) || 0, height: Number(result.height) || 0 };
+  const tag = cleanString(result.tag, 60) || crypto.createHash('sha1').update(image).digest('base64url');
+  return { image: tag === have ? '' : image, parts: [], tag, ...size };
 }
 
 async function implDesktop(args, ctx) {
   if (ctx.unattended) throw new Error('Desktop control is off in unattended Autopilot runs: nobody is there to watch or stop it.');
+  if (!picturesAllowed()) throw new Error(NO_PICTURES);
   // runId + fresh let the bridge tell "the user took over" apart from "a new run started" or "the user just approved".
   const cmd = { ...desktopCommand(args), runId: String(ctx.runId || ''), fresh: Boolean(ctx.userApproved) };
   ctx.userApproved = false;

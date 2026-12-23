@@ -3,6 +3,8 @@ import { connectDB, disconnectDB } from './db.js';
 import { PORT, MONGODB_URI, isProd } from './config.js';
 import { startScheduler, stopScheduler } from './services/scheduler.js';
 import { startCloudSweeper, stopCloudSweeper } from './services/cloudComputer.js';
+import { startTraffic, stopTraffic } from './services/traffic.js';
+import { keepFreeModelsFresh } from './services/providers.js';
 import { log } from './utils/logger.js';
 
 async function connectWithRetry(attempts = 5) {
@@ -32,6 +34,8 @@ async function main() {
   });
   startScheduler();
   startCloudSweeper();
+  await startTraffic(server);
+  keepFreeModelsFresh();
 
   let closing = false;
   const shutdown = async (signal) => {
@@ -40,11 +44,12 @@ async function main() {
     log.info(`Received ${signal}. Shutting down gracefully…`);
     stopScheduler();
     stopCloudSweeper();
+    setTimeout(() => process.exit(0), 8000).unref();
+    await stopTraffic();
     server.close(async () => {
       await disconnectDB().catch(() => {});
       process.exit(0);
     });
-    setTimeout(() => process.exit(0), 8000).unref();
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));

@@ -6,9 +6,11 @@ import { Message } from '../models/Message.js';
 import { Asset } from '../models/Asset.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
-import { findModel, isPcModel, modelChoice, resolveModel } from '../services/providers.js';
+import { findModel, isPcModel, modelChoice, NO_MODEL, resolveModel } from '../services/providers.js';
 import { openRouterKey } from '../services/openRouter.js';
-import { cleanEffort } from '../services/effort.js';
+import { ownModels } from '../services/ownAi.js';
+import { autoEffort, cleanEffort } from '../services/effort.js';
+import { ratingOf } from '../services/modelRatings.js';
 import { runAgent, extractFinalText, deriveTitle } from '../services/agent.js';
 import { freePcModel, runPcAgent, pcModelName, pcReady, pcResting } from '../services/pcAgent.js';
 import { resolveApproval, cancelApprovalsForUser } from '../services/safetyGate.js';
@@ -113,16 +115,18 @@ async function answer(req, res, run) {
   // That computer is off, or the model there is at its limit: BolBhai's own AI answers this one, and the choice stays.
   const pcOff = isPcModel(choice) && (!pcReady(req.user) || pcResting(req.user, choice));
   const eyes = Boolean(inlineFrame) || assets.some((a) => /^image\//.test(a.mime));
-  const best = resolveModel(pcOff ? '' : choice, effort, { key: openRouterKey(req.user), eyes });
-  // Auto: free OpenRouter models, then free OpenCode models on the user's computer, then Gemini. OpenCode cannot use
-  // BolBhai's own tools, so outside Chat and Research it only steps in when nothing else is left.
+  const work = effort === 'auto' ? autoEffort({ mode, text: message, attachments: assets.length }) : effort;
+  const best = resolveModel(pcOff ? '' : choice, work, { key: openRouterKey(req.user), eyes, own: await ownModels(req.user._id) });
+  // Auto also knows the free OpenCode models on the user's computer. OpenCode cannot use BolBhai's own tools and needs
+  // some seconds to start, so it only answers in Chat and Research, when it is smarter than BolBhai's own choice for
+  // work that is not easy. Otherwise it steps in when nothing else is left.
   const spare = !isPcModel(choice) && mode !== 'guide' && mode !== 'act' ? freePcModel(req.user) : '';
-  const autoPc = !choice && spare && !eyes && ['chat', 'research'].includes(mode) && best?.provider !== 'openrouter';
+  const autoPc =
+    !choice && spare && !eyes && work !== 'low' && ['chat', 'research'].includes(mode) && (ratingOf(spare).score || 0) > (best?.score || 0);
   const pcModel = autoPc ? spare : isPcModel(choice) && !pcOff ? choice : '';
   const selected = pcModel ? { id: pcModel, name: pcModelName(req.user, pcModel) } : best;
   if (!selected) {
-    const err = new HttpError(503, 'No AI provider is configured on this server yet. Add GEMINI_API_KEY and restart.', 'no_provider');
-    throw err;
+    throw new HttpError(503, NO_MODEL, 'no_provider');
   }
 
   // Load prior history before writing the new user message.

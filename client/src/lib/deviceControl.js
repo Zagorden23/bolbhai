@@ -46,6 +46,14 @@ export function addCommand(line, command) {
   return true;
 }
 
+const PICTURE_MS = 2500;
+
+/**
+ * How long until the next picture while nobody touches the controls. The free host allows 5 GB a month, so a screen that
+ * is all in motion (`whole`: a whole picture had to come) gets fewer, and so does one that was left alone for a minute.
+ */
+export const pictureWait = (whole, untouchedMs) => PICTURE_MS * (whole ? 2 : 1) * (untouchedMs > 60_000 ? 2 : 1);
+
 const PLATFORMS = {
   win32: 'Windows',
   windows: 'Windows',
@@ -65,40 +73,62 @@ export function platformName(platform) {
   return PLATFORMS[raw.toLowerCase()] || raw;
 }
 
-/** The OS this browser is running on, as one of the connect tabs' ids. */
-export function hostPlatform(nav = typeof navigator === 'undefined' ? null : navigator) {
+/** Touch is the main way to point here. On a laptop with a touch screen that is still its touchpad. */
+const touchFirst = () => Boolean(globalThis.matchMedia?.('(pointer: coarse)').matches);
+
+/** The OS this browser is running on: one of the connect tabs' ids, or 'ios' or 'chromeos', which can only be the remote. */
+export function hostPlatform(nav = typeof navigator === 'undefined' ? null : navigator, touch = touchFirst()) {
   const ua = String(nav?.userAgent || '');
   const platform = String(nav?.platform || '');
   if (/iPhone|iPad|iPod/i.test(ua) || (platform === 'MacIntel' && (nav?.maxTouchPoints || 0) > 1)) return 'ios';
   if (/Android/i.test(ua)) return 'android';
+  if (/CrOS/.test(ua)) return 'chromeos';
   if (/Win/i.test(platform) || /Windows/i.test(ua)) return 'windows';
   if (/Mac/i.test(platform) || /Mac OS X/i.test(ua)) return 'mac';
-  if (/Linux|X11/i.test(platform) || /Linux|X11/i.test(ua)) return 'linux';
+  // Chrome on a big Android tablet asks for desktop sites, and then it says what a Linux computer says.
+  if (/Linux|X11/i.test(platform) || /Linux|X11/i.test(ua)) return touch ? 'android' : 'linux';
   return 'windows';
 }
 
 /** What the user is holding, for the AI: { kind: 'phone' | 'tablet' | 'computer', os }. */
-export function heldDevice(nav = typeof navigator === 'undefined' ? null : navigator) {
-  const os = hostPlatform(nav);
+export function heldDevice(nav = typeof navigator === 'undefined' ? null : navigator, touch = touchFirst()) {
+  const os = hostPlatform(nav, touch);
   const ua = String(nav?.userAgent || '');
   const phone = os === 'ios' ? /iPhone|iPod/.test(ua) : /Mobile/.test(ua);
   return { kind: os !== 'ios' && os !== 'android' ? 'computer' : phone ? 'phone' : 'tablet', os };
 }
 
-/** Which connect tab to open first: what the user is on, unless that is an iPhone or iPad (cannot be controlled). */
-export function defaultTarget(host) {
-  return host === 'ios' || !host ? 'windows' : host;
+/** Whether this browser can share its screen. On Android it can have the function, but that always refuses. */
+export function screenSharing(nav = typeof navigator === 'undefined' ? null : navigator, touch = touchFirst()) {
+  return Boolean(nav?.mediaDevices?.getDisplayMedia) && hostPlatform(nav, touch) !== 'android';
 }
 
+/** Which connect tab to open first: what the user is on, unless that can only be the remote. */
+export function defaultTarget(host) {
+  return ['windows', 'mac', 'linux', 'android'].includes(host) ? host : 'windows';
+}
+
+const NODE = '[Node.js](https://nodejs.org/en/download) 18 or newer';
+const DEVELOPER = 'open **Settings → About phone** (or **About tablet**) and tap **Build number** seven times. Then turn on';
+const paste = (where) => `Open **${where}**, paste the command below and press Enter. Keep that window open.`;
+const shell = (line) => `\n   \`\`\`sh\n   ${line}\n   \`\`\``;
+const list = (steps) => steps.map((step, i) => `${i + 1}. ${step}`).join('\n');
+
 /**
- * The connect command for each OS. One bridge file, downloaded from this server; `host` picks how Android's
- * command downloads it (PowerShell on Windows, curl everywhere else).
+ * How to connect each system: the command that downloads the one bridge file from this server and starts it, and the
+ * steps around it, in Markdown. `host` is the system they are read on. An Android phone is connected to the computer
+ * they are read on, or runs the bridge itself in Termux when they are read on a phone.
  */
 export function connectOptions({ origin, token, host = 'windows' }) {
   const script = `${origin}/api/bridge/script`;
-  const windows = `irm "${script}" -OutFile bolbhai-bridge.mjs; node bolbhai-bridge.mjs --server ${origin} --token ${token}`;
-  const unix = `curl -fsSL "${script}" -o bolbhai-bridge.mjs && node bolbhai-bridge.mjs --server ${origin} --token ${token}`;
-  const android = host === 'windows' ? `${windows} --android` : `${unix} --android`;
+  const start = `node bolbhai-bridge.mjs --server ${origin} --token ${token}`;
+  const windows = `irm "${script}" -OutFile bolbhai-bridge.mjs; ${start}`;
+  const unix = `curl -fsSL "${script}" -o bolbhai-bridge.mjs && ${start}`;
+  const inTermux = host === 'android' || host === 'ios';
+  const shellHere = host === 'windows' ? 'PowerShell' : 'Terminal';
+  // The command has to be pasted on the device itself, so the steps start there when they are read somewhere else.
+  const on = (id, target, steps) =>
+    list(id === host ? steps : [`Open BolBhai on that ${target}, sign in and press **Connect a device** there, so that you can copy the command.`, ...steps]);
   return [
     {
       id: 'windows',
@@ -106,7 +136,7 @@ export function connectOptions({ origin, token, host = 'windows' }) {
       where: 'PowerShell',
       target: 'PC',
       command: windows,
-      note: 'Needs Node.js 18 or newer. Keep the PowerShell window open.',
+      steps: on('windows', 'PC', [`Install ${NODE} on the PC, if it is not there yet.`, paste('PowerShell')]),
     },
     {
       id: 'mac',
@@ -114,7 +144,11 @@ export function connectOptions({ origin, token, host = 'windows' }) {
       where: 'Terminal',
       target: 'Mac',
       command: unix,
-      note: 'Needs Node.js 18 or newer. If macOS asks, allow Terminal under System Settings → Privacy & Security → Screen Recording and Accessibility, then run the command again.',
+      steps: on('mac', 'Mac', [
+        `Install ${NODE} on the Mac, if it is not there yet.`,
+        paste('Terminal'),
+        'When macOS asks, allow Terminal under **System Settings → Privacy & Security**, in both **Screen Recording** and **Accessibility**. Then run the command again.',
+      ]),
     },
     {
       id: 'linux',
@@ -122,15 +156,34 @@ export function connectOptions({ origin, token, host = 'windows' }) {
       where: 'Terminal',
       target: 'computer',
       command: unix,
-      note: 'Needs Node.js 18 or newer, xdotool and ImageMagick. Works on X11; Wayland cannot be controlled.',
+      steps: on('linux', 'computer', [
+        'Install what it needs: `sudo apt install nodejs xdotool imagemagick` (Fedora: `sudo dnf install nodejs xdotool ImageMagick`). `node -v` has to show 18 or newer.',
+        'Use an X11 (“Xorg”) session, which you pick on the sign-in screen. If yours only offers Wayland, BolBhai cannot control it yet.',
+        paste('Terminal'),
+      ]),
     },
     {
       id: 'android',
       label: 'Android',
-      where: host === 'windows' ? 'PowerShell' : 'Terminal',
+      where: inTermux ? 'Termux' : shellHere,
       target: 'phone',
-      command: android,
-      note: 'Turn on Developer options → USB debugging (or Wireless debugging with adb pair and adb connect), connect the phone to this computer with adb, then run the command. On the phone itself in Termux: pkg install -y nodejs android-tools, connect Wireless debugging, then run the same command there.',
+      command: `${host === 'windows' ? windows : unix} --android`,
+      steps: inTermux
+        ? on('android', 'phone', [
+            `Install [Termux](https://f-droid.org/packages/com.termux/) on the phone, open it and run:${shell('pkg install -y nodejs android-tools && termux-wake-lock')}`,
+            `On the phone, ${DEVELOPER} **Wireless debugging** under **Developer options** and tap **Pair device with pairing code**.`,
+            `Put Termux next to Settings (split screen), because the code goes away when you leave Settings. In Termux, use the port and the code you see there:${shell('adb pair localhost:PORT CODE')}`,
+            `Then use the other port, the one under **IP address & Port** on the Wireless debugging page:${shell('adb connect localhost:PORT')}`,
+            'Paste the command below into Termux and press Enter. Keep Termux open.',
+          ])
+        : `${list([
+            host === 'windows'
+              ? 'In PowerShell, run `winget install OpenJS.NodeJS.LTS Google.PlatformTools`. Then close that window.'
+              : `On this computer, install ${NODE} and [adb](https://developer.android.com/tools/releases/platform-tools).`,
+            `On the phone, ${DEVELOPER} **USB debugging** under **Developer options**.`,
+            'Connect the phone to this computer with a USB cable and tap **Allow** on the phone.',
+            paste(shellHere),
+          ])}\n\nTo do without a computer, open BolBhai on the phone itself and press **Connect a device** there.`,
     },
   ];
 }

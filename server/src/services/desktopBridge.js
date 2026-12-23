@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { cleanString } from '../utils/validate.js';
+import { isRecent, ratingOf } from './modelRatings.js';
 import { isPcModel } from './providers.js';
 
 // Relay between agent runs and the desktop bridge (bridge/bolbhai-bridge.mjs) on each connected computer.
@@ -116,7 +117,7 @@ export function cleanEngines(engines) {
       models: (Array.isArray(e.models) ? e.models : [])
         .slice(0, 80)
         .map((m) => ({ id: `${e.id}:${cleanString(m?.id, 100)}`, name: cleanString(m?.name, 80), free: Boolean(m?.free) }))
-        .filter((m) => isPcModel(m.id)),
+        .filter((m) => isPcModel(m.id) && !(m.free && ratingOf(m.id).released && !isRecent(ratingOf(m.id).released))),
     }));
 }
 

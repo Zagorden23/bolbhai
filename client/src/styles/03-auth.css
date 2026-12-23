@@ -25,7 +25,7 @@
   border-right: 1px solid var(--line);
   background:
     radial-gradient(120% 90% at 12% 8%, rgba(var(--amber-rgb), 0.1), transparent 58%),
-    linear-gradient(160deg, rgba(12, 16, 25, 0.62), rgba(8, 11, 17, 0.4) 55%, rgba(7, 9, 13, 0.3));
+    linear-gradient(160deg, rgba(30, 18, 11, 0.62), rgba(20, 11, 6, 0.4) 55%, rgba(16, 9, 5, 0.3));
 }
 
 .auth-art-bg {
@@ -39,8 +39,8 @@
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    linear-gradient(rgba(255, 244, 230, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 244, 230, 0.035) 1px, transparent 1px);
   background-size: 54px 54px;
   mask-image: radial-gradient(90% 80% at 30% 30%, #000 10%, transparent 78%);
   -webkit-mask-image: radial-gradient(90% 80% at 30% 30%, #000 10%, transparent 78%);
@@ -143,14 +143,14 @@
   padding: 12px 14px;
   border-radius: var(--r-md);
   border: 1px solid var(--line);
-  background: linear-gradient(120deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.015));
+  background: linear-gradient(120deg, rgba(255, 244, 230, 0.045), rgba(255, 244, 230, 0.015));
   backdrop-filter: blur(10px);
   transition: border-color 0.2s var(--ease), transform 0.2s var(--ease), background 0.2s var(--ease);
 }
 
 .auth-points li:hover {
   border-color: var(--line-2);
-  background: linear-gradient(120deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.02));
+  background: linear-gradient(120deg, rgba(255, 244, 230, 0.065), rgba(255, 244, 230, 0.02));
   transform: translateX(3px);
 }
 
@@ -162,7 +162,7 @@
   height: 34px;
   margin-top: 1px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.055);
+  background: rgba(255, 244, 230, 0.055);
   border: 1px solid var(--line);
 }
 
@@ -239,7 +239,7 @@
   border-radius: var(--r-xl);
   border: 1px solid var(--line);
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.008)),
+    linear-gradient(180deg, rgba(255, 244, 230, 0.035), rgba(255, 244, 230, 0.008)),
     var(--panel);
   box-shadow: var(--shadow-2);
   animation: authCardIn 0.45s var(--ease) both;
@@ -293,7 +293,7 @@
   color: var(--amber);
   background: rgba(var(--amber-rgb), 0.1);
   border: 1px solid rgba(var(--amber-rgb), 0.26);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 244, 230, 0.08);
 }
 
 .auth-head {

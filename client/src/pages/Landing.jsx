@@ -31,7 +31,7 @@ const CAPABILITIES = [
     icon: Eye,
     tint: 'cyan',
     title: 'Live Screen Vision & Interactive Overlays (Guide)',
-    text: 'Streams live screen frames transiently (zero storage) to Gemini Vision and projects glowing boxes, arrows, numbered step badges, and callouts directly over your UI.',
+    text: 'Streams live screen frames transiently (zero storage) to an AI that can see and projects glowing boxes, arrows, numbered step badges, and callouts directly over your UI.',
     wide: true,
   },
   {
@@ -68,12 +68,12 @@ const CAPABILITIES = [
 ];
 
 const MODES = [
-  { id: 'guide', icon: Eye, name: 'Guide (Show)', line: 'Visual boxes, arrows & step badges without touching controls.', color: '#5ce1ff' },
-  { id: 'act', icon: MousePointerClick, name: 'Act (Do)', line: 'Dedicated AI cursor + live execution with Human-in-the-Loop Guard.', color: '#ffb347' },
-  { id: 'agent', icon: Zap, name: 'Agent', line: 'All 23 live tools chained autonomously end to end.', color: '#7cf5c4' },
-  { id: 'research', icon: Compass, name: 'Research', line: 'Multi-source web verification with inline citations.', color: '#7cc4ff' },
-  { id: 'create', icon: Sparkles, name: 'Create', line: 'Complete interactive HTML apps, charts, SVGs & docs.', color: '#c9a3ff' },
-  { id: 'chat', icon: MessageSquare, name: 'Chat', line: 'Fast direct answers with search and code sandbox.', color: '#ff8aa8' },
+  { id: 'guide', icon: Eye, name: 'Guide (Show)', line: 'Visual boxes, arrows & step badges without touching controls.', color: '#9fe3e8' },
+  { id: 'act', icon: MousePointerClick, name: 'Act (Do)', line: 'Dedicated AI cursor + live execution with Human-in-the-Loop Guard.', color: '#f6b76b' },
+  { id: 'agent', icon: Zap, name: 'Agent', line: 'All 23 live tools chained autonomously end to end.', color: '#9de8b8' },
+  { id: 'research', icon: Compass, name: 'Research', line: 'Multi-source web verification with inline citations.', color: '#aac9f0' },
+  { id: 'create', icon: Sparkles, name: 'Create', line: 'Complete interactive HTML apps, charts, SVGs & docs.', color: '#d8bdf5' },
+  { id: 'chat', icon: MessageSquare, name: 'Chat', line: 'Fast direct answers with search and code sandbox.', color: '#ffaac6' },
 ];
 
 // Positions are per mille of the demo app panel, whose rows keep their proportions at every width.
@@ -189,16 +189,16 @@ export default function Landing() {
             </div>
             <div className="hero-proof">
               <div className="proof-avatars" aria-hidden="true">
-                <span style={{ background: '#ffb347' }}>G</span>
-                <span style={{ background: '#5ce1ff' }}>A</span>
-                <span style={{ background: '#7cf5c4' }}>S</span>
+                <span style={{ background: '#f6b76b' }}>G</span>
+                <span style={{ background: '#9de8b8' }}>A</span>
+                <span style={{ background: '#d8bdf5' }}>S</span>
               </div>
               <p>
                 <strong>Live backend status:</strong>{' '}
                 {liveStatus ? (
                   <>
                     MongoDB {liveStatus.db ? 'connected' : 'offline'} ·{' '}
-                    {liveStatus.providerConfigured ? `${liveStatus.modelCount || 5} live AI models ready` : 'Configure GEMINI_API_KEY'} · v{liveStatus.version}
+                    {liveStatus.providerConfigured ? `${liveStatus.modelCount || 5} live AI models ready` : 'Bring any free AI account'} · v{liveStatus.version}
                   </>
                 ) : (
                   <>
@@ -239,15 +239,15 @@ export default function Landing() {
 
               <div
                 className="sd-landing-canvas"
-                style={previewLight ? { background: '#eef3fb', color: '#0e1526' } : undefined}
+                style={previewLight ? { background: '#fff6e8', color: '#2a1a0e' } : undefined}
               >
-                <div className="sd-landing-app" style={previewLight ? { background: '#ffffff', borderColor: 'rgba(15,23,42,.12)' } : undefined}>
+                <div className="sd-landing-app" style={previewLight ? { background: '#fffaf2', borderColor: 'rgba(70,42,24,.16)' } : undefined}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                     <strong>Demo app</strong>
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
-                      style={previewLight ? { color: 'inherit', borderColor: 'rgba(15,23,42,.25)' } : undefined}
+                      style={previewLight ? { color: 'inherit', borderColor: 'rgba(70,42,24,.3)' } : undefined}
                       onClick={() => setPreviewLight((v) => !v)}
                     >
                       {previewLight ? 'Light Mode' : 'Dark Mode'}
@@ -269,14 +269,14 @@ export default function Landing() {
                   <CompanionCursor cursor={preset.cursor} />
                 </div>
 
-                <div className="sd-landing-log" style={{ color: '#e9eefc' }}>
-                  <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#ffb347', fontWeight: 700 }}>
+                <div className="sd-landing-log" style={{ color: '#fff4e6' }}>
+                  <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#f6b76b', fontWeight: 700 }}>
                     Interactive Preview · {preset.label}
                   </div>
                   <div>
                     <strong>Prompt:</strong> {preset.prompt}
                   </div>
-                  <div style={{ color: '#9aa7c2' }}>{preset.status}</div>
+                  <div style={{ color: '#cdb094' }}>{preset.status}</div>
                   <Link to={user ? '/karjak' : '/signup'} className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start', marginTop: 'auto' }}>
                     Run for real in Karjak Live <ArrowRight size={13} />
                   </Link>

@@ -4,16 +4,20 @@ import assert from 'node:assert/strict';
 process.env.GEMINI_API_KEY = 'test-key';
 process.env.OPENAI_API_KEY = '';
 process.env.OPENROUTER_API_KEY = '';
+process.env.KILO_API_KEY = '';
 const {
+  allCatalogModels,
   chainWaitMs,
   cooldownMs,
   firstContentMs,
   fitHistory,
   isPcModel,
+  kiloRest,
+  MODEL_CATALOG,
   modelChain,
   modelChoice,
   openRouterRest,
-  OPENROUTER_MODELS,
+  refreshFreeModels,
   streamChat,
   toolCallsFor,
   totalCallMs,
@@ -23,45 +27,95 @@ const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
 });
+
+// A small world of its own, so that these tests do not depend on today's models or on today. Smartest first:
+// gemini-helium 55, gemini-4-hydrogen 50, bright 40, smart 30, light 20, basic 10. Bright can see.
+for (const m of MODEL_CATALOG) m.released = '2099-01-01';
+const NEW = Date.parse('2099-01-01') / 1000;
+const row = (name, score, more) => ({
+  id: `lab/${name}:free`,
+  name: `Lab: ${name} (free)`,
+  created: NEW,
+  isFree: true,
+  pricing: { prompt: '0', completion: '0' },
+  supported_parameters: ['tools'],
+  context_length: 1_000_000,
+  architecture: { input_modalities: name === 'bright' ? ['text', 'image'] : ['text'] },
+  benchmarks: { artificial_analysis: { intelligence_index: score } },
+  ...more,
+});
+const LAB = [row('bright', 40), row('smart', 30), row('light', 20), row('basic', 10), row('untested', null), row('ancient', 60, { created: Date.parse('2026-01-01') / 1000 })];
+const offer = async (openrouter, kilo) => {
+  globalThis.fetch = async (url) => Response.json({ data: String(url).includes('kilo') ? kilo : [...openrouter, row('champion', 65, { id: 'lab/champion' })] });
+  await refreshFreeModels();
+  globalThis.fetch = realFetch;
+};
+await offer(LAB, LAB);
+const KILO = (name) => `kilo:lab/${name}:free`;
+const ids = (...args) => modelChain(...args).map((m) => m.id);
+
 const sse = (text) =>
   new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, {
     headers: { 'content-type': 'text/event-stream' },
   });
+// Each test that needs it starts two days later than the one before, at noon in California, so nothing that rested there
+// matters and a daily limit is far from over. (The models came out on that day, so none of them grows too old.)
+let today = Date.parse('2099-01-01T20:00:00Z');
+const later = (t) => {
+  today += 2 * 24 * 3600_000;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: today });
+};
 const collect = async (options) => {
   const events = [];
   for await (const ev of streamChat({ messages: [{ role: 'user', content: 'hi' }], ...options })) events.push(ev);
   return events;
 };
 
-test('the strong models come first at every effort; the light ones are never first', () => {
-  for (const effort of ['low', 'medium', 'high', 'very_high', 'max']) assert.notEqual(modelChain('', effort)[0].tier, 'light', effort);
-  assert.equal(modelChain('', 'high')[0].id, 'gemini-helium');
-  assert.equal(modelChain('', 'high').at(-1).tier, 'light');
-  assert.equal(modelChain('gemini-3.5-flash-lite', 'high')[0].id, 'gemini-3.5-flash-lite', 'a model the user picked goes first');
+test('Auto gives each job a model that is smart enough, and keeps the few Google answers for hard work', () => {
+  const [bright, smart, light, basic, untested] = ['bright', 'smart', 'light', 'basic', 'untested'].map(KILO);
+  const hard = ['gemini-helium', 'gemini-4-hydrogen', bright, smart, light, basic, untested];
+  assert.deepEqual(ids('', 'low'), [light, smart, bright, 'gemini-helium', 'gemini-4-hydrogen', basic, untested]);
+  assert.deepEqual(ids('', 'medium'), [smart, bright, 'gemini-helium', 'gemini-4-hydrogen', light, basic, untested]);
+  for (const effort of ['high', 'very_high', 'max']) assert.deepEqual(ids('', effort), hard, effort);
+  assert.deepEqual(ids('', 'low', { eyes: true }), ['gemini-helium', 'gemini-4-hydrogen', bright], 'pictures: only models that see');
+  assert.deepEqual(ids('', 'high', { ears: true }), ['gemini-helium', 'gemini-4-hydrogen'], 'recordings: only models that hear');
+  assert.equal(ids(basic, 'high')[0], basic, "the user's pick goes first");
 });
 
-test('modelChoice: Auto is empty, unknown ids are refused, models on the PC are kept', () => {
+test('free models older than three months are not offered, wherever they come from', () => {
+  assert.ok(!allCatalogModels().some((m) => m.name === 'ancient'));
+  MODEL_CATALOG[0].released = '2026-01-01';
+  assert.ok(!ids('', 'high').includes('gemini-helium'));
+  MODEL_CATALOG[0].released = '2099-01-01';
+});
+
+test('modelChoice: Auto is empty, unknown ids are refused, models on the PC and ended free ones are kept', () => {
   assert.equal(modelChoice('auto'), '');
   assert.equal(modelChoice(undefined), '');
-  assert.equal(modelChoice('gemini-helium'), 'gemini-helium');
-  assert.equal(modelChoice('opencode:opencode/deepseek-v4.1-flash-free'), 'opencode:opencode/deepseek-v4.1-flash-free');
-  assert.equal(modelChoice('gemini-2.5-flash-lite'), null);
+  for (const id of ['gemini-helium', 'gemini-3.8-flash', 'z-ai/glm-5.3:free', 'kilo:lab/gone-free', 'opencode:opencode/deepseek-v4.1-flash-free']) assert.equal(modelChoice(id), id);
+  for (const id of ['gpt-9', 'kilo:x', 'kilo:a/b c', 'lab/champion', 'gemini-<b>']) assert.equal(modelChoice(id), null, id);
   assert.equal(isPcModel('agy:gemini-4-neon & calc'), false);
 });
 
-test('with an OpenRouter account the free models there come before Gemini; pictures start with Gemini', () => {
-  assert.ok(OPENROUTER_MODELS.every((m) => m.id.endsWith(':free')), 'nothing that could cost money');
-  for (const effort of ['low', 'medium', 'high', 'max']) {
-    const chain = modelChain('', effort, { key: 'k' }).map((m) => m.provider);
-    assert.equal(chain.lastIndexOf('openrouter') + 1, chain.indexOf('google'), effort);
-  }
-  assert.equal(modelChain('', 'high', { key: 'k' })[0].id, 'z-ai/glm-5.3:free');
-  assert.equal(modelChain('', 'low', { key: 'k' })[0].id, 'particle-ai/particle-1:free');
-  assert.equal(modelChain('gemini-helium', 'low', { key: 'k' })[0].id, 'gemini-helium', "the user's pick goes first");
-  assert.ok(modelChain('z-ai/glm-5.3:free', 'high').every((m) => m.provider === 'google'), 'no account, no OpenRouter');
-  const eyes = modelChain('z-ai/glm-5.3:free', 'high', { key: 'k', eyes: true });
-  assert.equal(eyes[0].provider, 'google');
-  assert.ok(eyes.every((m) => m.vision) && eyes.some((m) => m.provider === 'openrouter'));
+test('OpenRouter models need an account; then they stand next to the same model without one', () => {
+  assert.ok(!ids('', 'high').some((id) => id.startsWith('lab/')));
+  assert.deepEqual(ids('', 'high', { key: 'k' }).slice(2, 4), [KILO('bright'), 'lab/bright:free']);
+  assert.ok(!ids('lab/bright:free', 'high').includes('lab/bright:free'));
+  assert.ok(allCatalogModels().some((m) => m.id === 'lab/bright:free'), 'but everybody sees them in the menu');
+});
+
+test("Auto uses the user's own models only where they allowed it, and never a very expensive one", () => {
+  const own = (name, score, more) => ({ id: `own:64b000000000000000000001/${name}`, provider: 'own', apiKey: 'k', auto: true, score, price: 10, vision: true, ...more });
+  const mine = [own('genius', 64), own('good', 35), own('dear', 65, { price: 40 }), own('unrated', undefined), own('a', 45), own('b', 46)];
+  const used = (effort, list = mine, more = {}) => ids('', effort, { own: list, ...more }).filter((id) => id.startsWith('own:')).map((id) => id.split('/')[1]);
+  assert.deepEqual(used('high'), ['genius', 'b', 'a'], 'the three smartest that are not too expensive');
+  assert.equal(ids('', 'high', { own: mine })[0], mine[0].id);
+  assert.deepEqual(used('medium'), ['good', 'a', 'b'], 'the lightest that are smart enough');
+  assert.equal(ids('', 'medium', { own: mine })[0], mine[1].id);
+  assert.equal(ids('', 'low', { own: mine })[0], KILO('light'), 'easy questions stay free');
+  assert.deepEqual(used('high', mine.map((m) => ({ ...m, auto: false }))), []);
+  assert.deepEqual(used('high', [own('blind', 60, { vision: undefined })], { eyes: true }), []);
+  assert.deepEqual(ids(mine[2].id, 'high', { own: mine }), [mine[2].id], 'one the user picks is asked alone');
 });
 
 test('openRouterRest: the free requests of the day or minute and a refused key rest the whole account', () => {
@@ -76,22 +130,46 @@ test('openRouterRest: the free requests of the day or minute and a refused key r
   assert.deepEqual(rest(400, ''), { ms: 0, account: false });
 });
 
-test('one used-up OpenRouter account moves on to Gemini at once, and other accounts are not affected', async () => {
+test("kiloRest: Kilo's own limit rests all its models, a busy company only its own model", () => {
+  assert.deepEqual(kiloRest(429, '{"error":{"code":"PROMOTION_MODEL_LIMIT_REACHED"}}'), { ms: 600_000, account: true });
+  assert.deepEqual(kiloRest(429, '{"error_type":"rate_limit_exceeded"}', new Headers({ 'retry-after': '1200' })), { ms: 1200_000, account: true });
+  assert.deepEqual(kiloRest(429, 'temporarily rate-limited upstream', new Headers({ 'retry-after': '1' })), { ms: 30_000, account: false });
+  assert.deepEqual(kiloRest(401, ''), { ms: 3600_000, account: true });
+  assert.deepEqual(kiloRest(404, ''), { ms: 3600_000, account: false });
+  assert.deepEqual(kiloRest(400, ''), { ms: 0, account: false });
+});
+
+test('the free models answer without any account or key, and each model is told how to work', async () => {
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    sent.push([new URL(url).host, init.headers.Authorization, JSON.parse(init.body)]);
+    return sse('hello');
+  };
+  const messages = [{ role: 'system', content: 'You are BolBhai.' }, { role: 'user', content: 'hi' }];
+  await collect({ effort: 'low', messages });
+  await collect({ effort: 'high', messages });
+  const [easy, hard] = sent;
+  assert.deepEqual([easy[0], easy[1], easy[2].model], ['api.kilo.ai', undefined, 'lab/light:free']);
+  assert.match(easy[2].messages[0].content, /^You are BolBhai\.\n\n## How to work\nWork in small, safe steps/);
+  assert.deepEqual([hard[0], hard[1], hard[2].model], ['generativelanguage.googleapis.com', 'Bearer test-key', 'gemini-helium']);
+  assert.match(hard[2].messages[0].content, /one of the strongest/);
+  assert.equal(messages[0].content, 'You are BolBhai.', 'the conversation itself stays as it is');
+});
+
+test('one used-up OpenRouter account rests as a whole, and other accounts are not affected', async (t) => {
+  later(t);
   const asked = [];
   globalThis.fetch = async (url, init) => {
     const { model } = JSON.parse(init.body);
     asked.push([new URL(url).host, model, init.headers.Authorization]);
+    if (!String(url).includes('openrouter')) return new Response('', { status: 404 }); // so that OpenRouter gets its turn
     return init.headers.Authorization === 'Bearer empty' ? new Response('{"error":{"message":"free-models-per-day"}}', { status: 429 }) : sse(`from ${model}`);
   };
-  const last = () => asked.at(-1);
-  await collect({ effort: 'high', key: 'empty' });
-  assert.equal(asked.length, 2, 'one refusal is enough for all models of that account');
-  assert.equal(last()[0], 'generativelanguage.googleapis.com');
-  assert.equal(last()[2], 'Bearer test-key', 'each key only goes to its own service');
-  await collect({ effort: 'high', key: 'empty' });
-  assert.equal(asked.length, 3, 'not asked again today');
+  const atOpenRouter = () => asked.splice(0).filter(([host]) => host === 'openrouter.ai');
+  await assert.rejects(collect({ effort: 'high', key: 'empty' }));
+  assert.equal(atOpenRouter().length, 1, 'one refusal is enough for all models of that account');
   await collect({ effort: 'high', key: 'full' });
-  assert.deepEqual(last(), ['openrouter.ai', 'z-ai/glm-5.3:free', 'Bearer full']);
+  assert.deepEqual(atOpenRouter(), [['openrouter.ai', 'lab/bright:free', 'Bearer full']], 'each key only goes to its own service');
 });
 
 test('fitHistory leaves out the oldest chat only, and never the system prompt, the question or this run', () => {
@@ -124,7 +202,8 @@ test('cooldownMs: a daily limit rests until midnight Pacific, a minute limit for
   assert.equal(cooldownMs(503, '', now), 5 * 60_000);
 });
 
-test('a model at its limit is skipped now and on the next request, and the thinking level is sent', async () => {
+test('a model at its limit is skipped now and on the next request, and the thinking level is sent', async (t) => {
+  later(t);
   const asked = [];
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
@@ -156,20 +235,20 @@ function stuckModels(stuck, asked) {
   };
 }
 
-test('an easy question leaves a silent model after 10 seconds, and the next step does not ask it again', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+test('an easy question leaves a silent model after 5 seconds, and the next step does not ask it again', async (t) => {
+  later(t);
   const asked = [];
-  stuckModels(['gemini-3.8-flash'], asked);
+  stuckModels(['lab/light:free'], asked);
   const run = collect({ model: '', effort: 'low' });
   await new Promise(setImmediate);
-  t.mock.timers.tick(10_000);
-  assert.equal((await run).find((e) => e.type === 'text').text, 'from gemini-3.6-flash');
+  t.mock.timers.tick(5_000);
+  assert.equal((await run).find((e) => e.type === 'text').text, 'from lab/smart:free');
   await collect({ model: '', effort: 'low' });
-  assert.deepEqual(asked, ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.6-flash']);
+  assert.deepEqual(asked, ['lab/light:free', 'lab/smart:free', 'lab/smart:free']);
 });
 
 test('hard work may think for longer than an easy question', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  later(t);
   const asked = [];
   stuckModels(['gemini-4-hydrogen'], asked);
   const run = collect({ model: 'gemini-4-hydrogen', effort: 'high' });
@@ -183,20 +262,20 @@ test('hard work may think for longer than an easy question', async (t) => {
 });
 
 test('budgets: first content and total time bound every attempt', () => {
-  assert.equal(firstContentMs({ tier: 'strong' }, 'low'), 30_000);
-  assert.equal(firstContentMs({ tier: 'light' }, 'high'), 60_000);
-  assert.equal(firstContentMs({ tier: 'top' }, 'max'), 240_000);
-  assert.equal(totalCallMs({ tier: 'top' }, 'low'), 180_000);
-  assert.equal(totalCallMs({ tier: 'top' }, 'max'), 900_000);
+  assert.equal(firstContentMs({ level: 3 }, 'low'), 30_000);
+  assert.equal(firstContentMs({ level: 1 }, 'high'), 60_000);
+  assert.equal(firstContentMs({ level: 4 }, 'max'), 240_000);
+  assert.equal(totalCallMs({ level: 4 }, 'low'), 180_000);
+  assert.equal(totalCallMs({ level: 4 }, 'max'), 900_000);
 });
 
 test('reasoning-only chunks do not hold the answer hostage (first-content deadline)', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  later(t);
   const asked = [];
   globalThis.fetch = (url, { body, signal }) => {
     const { model } = JSON.parse(body);
     asked.push(model);
-    if (model !== 'gemini-3.6-flash') return Promise.resolve(sse(`from ${model}`));
+    if (model !== 'lab/light:free') return Promise.resolve(sse(`from ${model}`));
     const stream = new ReadableStream({
       start(controller) {
         controller.enqueue(
@@ -211,15 +290,16 @@ test('reasoning-only chunks do not hold the answer hostage (first-content deadli
   await new Promise(setImmediate);
   t.mock.timers.tick(29_000);
   await new Promise(setImmediate);
-  assert.deepEqual(asked, ['gemini-3.6-flash'], 'still within the first-content budget');
+  assert.deepEqual(asked, ['lab/light:free'], 'still within the first-content budget');
   t.mock.timers.tick(1_000);
   const events = await run;
-  assert.equal(events.find((e) => e.type === 'text').text, 'from gemini-3-flash-preview');
-  assert.deepEqual(asked, ['gemini-3.6-flash', 'gemini-3-flash-preview']);
-  assert.ok(events.some((e) => e.type === 'status' && /Gemini 3.6 Flash is thinking…/.test(e.message)), 'thinking is surfaced, not silent');
+  assert.equal(events.find((e) => e.type === 'text').text, 'from lab/smart:free');
+  assert.deepEqual(asked, ['lab/light:free', 'lab/smart:free']);
+  assert.ok(events.some((e) => e.type === 'status' && /light is thinking…/.test(e.message)), 'thinking is surfaced, not silent');
 });
 
-test('a busy model is not asked twice while another one is free', async () => {
+test('a busy model is not asked twice while another one is free', async (t) => {
+  later(t);
   const asked = [];
   globalThis.fetch = async (url, init) => {
     const { model } = JSON.parse(init.body);
@@ -233,25 +313,24 @@ test('a busy model is not asked twice while another one is free', async () => {
   assert.equal(asked[2], asked[1], 'the busy one is resting');
 });
 
-// The last tests run in 2099, so nothing that rested above matters here. It is noon in California: a daily limit is far from over.
-const NOON_2099 = Date.parse('2099-01-01T20:00:00Z');
 const refuse = (quotaId, delay) => new Response(`{"quotaId":"${quotaId}","retryDelay": "${delay}s"}`, { status: 429 });
+const gone = () => new Response('', { status: 404 });
 const settle = async () => {
   for (let i = 0; i < 40; i += 1) await new Promise(setImmediate);
 };
 
-test('when no model can answer right now, it says so and asks again every few seconds, whatever wait Google hints at', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON_2099 });
+test('when no model can answer right now, it says so and asks again every few seconds, whatever wait it hints at', async (t) => {
+  later(t);
   t.mock.method(Math, 'random', () => 0);
   let asked = [];
   let refusals = 2;
   globalThis.fetch = async (url, init) => {
     const { model } = JSON.parse(init.body);
     asked.push(model);
-    if (model !== 'gemini-3.5-flash-lite') return refuse('PerDay', 43200);
+    if (model !== 'lab/light:free') return model.startsWith('gemini') ? refuse('PerDay', 43200) : gone();
     refusals -= 1;
     if (refusals < 0) return sse('here you are');
-    return refusals % 2 ? new Response('busy', { status: 503 }) : refuse('PerMinute', 50);
+    return refusals % 2 ? new Response('busy', { status: 503 }) : new Response('busy', { status: 429, headers: { 'retry-after': '50' } });
   };
   const run = collect({ model: '', effort: 'low' });
   run.catch(() => {});
@@ -263,7 +342,7 @@ test('when no model can answer right now, it says so and asks again every few se
   const events = await run;
   assert.equal(events.filter((e) => e.type === 'status' && /Trying again in 4 seconds/.test(e.message)).length, 2, 'the user is told about each wait');
   assert.equal(events.find((e) => e.type === 'text').text, 'here you are');
-  assert.deepEqual(asked, ['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite'], 'models at their daily limit are left alone');
+  assert.deepEqual(asked, ['lab/light:free', 'lab/light:free'], 'models at their daily limit are left alone');
 
   // Never free: it gives up after a minute and a half of waiting. Stop ends a wait at once.
   refusals = Number.POSITIVE_INFINITY;
@@ -285,13 +364,18 @@ test('when no model can answer right now, it says so and asks again every few se
   await stopped;
 });
 test('when every model is at its daily limit, it says so at once', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON_2099 + 3600_000 });
-  globalThis.fetch = async () => refuse('PerDay', 43200);
+  later(t);
+  const asked = [];
+  globalThis.fetch = async (url, init) => {
+    asked.push(JSON.parse(init.body).model);
+    return String(url).includes('kilo') ? new Response('{"error":{"code":"PROMOTION_MODEL_LIMIT_REACHED"}}', { status: 429 }) : refuse('PerDay', 43200);
+  };
   await assert.rejects(collect({ model: '', effort: 'low' }), { code: 'rate_limited' });
+  assert.deepEqual(asked, ['lab/light:free', 'gemini-helium', 'gemini-4-hydrogen'], "Kilo's limit counts for all its models");
 });
 
 test('silent models are tried once and the whole first round stays within its deadline', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON_2099 + 24 * 3600_000 });
+  later(t);
   const asked = [];
   globalThis.fetch = (url, { body, signal }) => {
     asked.push(JSON.parse(body).model);
@@ -310,28 +394,28 @@ test('silent models are tried once and the whole first round stays within its de
   await failed;
   assert.equal(waited, chainWaitMs('low'), 'gives up at the round deadline, not after minutes');
   assert.equal(new Set(asked).size, asked.length, 'a silent model is not asked twice');
-  assert.equal(asked.length, 5, 'four silent models then the last one gets the remaining time');
+  assert.equal(asked.length, 7, 'five free models get 5 seconds each and two of Google 10');
 });
 
 test('a timed-out model is left alone while a busy model gets another chance', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON_2099 + 2 * 24 * 3600_000 });
+  later(t);
   t.mock.method(Math, 'random', () => 0);
   const asked = [];
   let busy = 1;
   globalThis.fetch = (url, { body, signal }) => {
     const { model } = JSON.parse(body);
     asked.push(model);
-    if (model === 'gemini-3.8-flash') {
+    if (model === 'lab/light:free') {
       return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
     }
-    if (model === 'gemini-3.6-flash') {
+    if (model === 'lab/smart:free') {
       if (busy > 0) {
         busy -= 1;
         return new Response('busy', { status: 503 });
       }
       return sse('from the busy model');
     }
-    return refuse('PerDay', 43200);
+    return model.startsWith('gemini') ? refuse('PerDay', 43200) : gone();
   };
   const run = collect({ model: '', effort: 'low' });
   await settle();
@@ -342,12 +426,12 @@ test('a timed-out model is left alone while a busy model gets another chance', a
   t.mock.timers.tick(4_000);
   const events = await run;
   assert.equal(events.find((e) => e.type === 'text').text, 'from the busy model');
-  assert.equal(asked.filter((m) => m === 'gemini-3.8-flash').length, 1, 'the silent model is not asked again');
-  assert.equal(asked.filter((m) => m === 'gemini-3.6-flash').length, 2, 'the busy model is retried');
+  assert.equal(asked.filter((m) => m === 'lab/light:free').length, 1, 'the silent model is not asked again');
+  assert.equal(asked.filter((m) => m === 'lab/smart:free').length, 2, 'the busy model is retried');
 });
 
 test('a model that is busy writing a long tool call, such as a whole web page, is not cut short', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON_2099 + 4 * 24 * 3600_000 });
+  later(t);
   const asked = [];
   const part = (delta) => new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
   let page;

@@ -3,6 +3,7 @@ import { Cloud, Copy, Hand, Keyboard, Laptop, Loader2, Maximize2, MousePointerCl
 import ConfirmDialog from './ConfirmDialog.jsx';
 import DeviceControl from './DeviceControl.jsx';
 import { BrandName } from './Logo.jsx';
+import Markdown from './Markdown.jsx';
 import Orrery from './Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
@@ -139,6 +140,7 @@ function DeviceRow({ device, reload }) {
             <div className="sd-event-detail">
               {device.online ? `Connected${where ? ` · ${where}` : ''}` : device.lastSeenAt ? `Off · last connected ${timeAgo(device.lastSeenAt)}` : 'Command not run yet'}
             </div>
+            {device.outdated ? <div className="sd-event-detail">Update ready: stop the bridge there and run its connect command again.</div> : null}
           </div>
         ) : (
           <form className="sd-device-name" onSubmit={rename}>
@@ -184,10 +186,11 @@ function DeviceRow({ device, reload }) {
 
 function OwnComputers({ computer, reload, hasCloud, useCloud }) {
   const { notify } = useApp();
-  const [pair, setPair] = useState(null); // { id, token, host, target } of a device that is being connected
+  const [pair, setPair] = useState(null); // { token, host, target, online } while a device is being connected
   const [pairing, setPairing] = useState(false);
   const devices = computer.devices || [];
-  const connected = pair && devices.some((d) => d.id === pair.id && d.online);
+  // Any new device: whoever reads the steps on a phone gets a second command on the computer itself.
+  const connected = pair && devices.some((d) => d.online && !pair.online.includes(d.id));
   const options = pair ? connectOptions({ origin: window.location.origin, token: pair.token, host: pair.host }) : [];
   const option = options.find((o) => o.id === pair?.target) || options[0];
 
@@ -198,9 +201,9 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
   const connect = async () => {
     setPairing(true);
     try {
-      const { token, id } = await api.post('/bridge/pair', {});
+      const { token } = await api.post('/bridge/pair', {});
       const host = hostPlatform();
-      setPair({ id, token, host, target: defaultTarget(host) });
+      setPair({ token, host, target: defaultTarget(host), online: devices.filter((d) => d.online).map((d) => d.id) });
       await reload();
     } catch (err) {
       notify(err.message || 'Could not create a connect command.', 'error');
@@ -237,15 +240,15 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
       <p>
         {computer.online ? (
           <>
-            Ask in <strong>Act</strong> mode, e.g. “open Notepad and write a shopping list”. <BrandName /> takes a screenshot, then clicks and types
-            for real, checking a fresh screenshot after every step. Press <code>Esc</code> twice or move your mouse to stop it. To use that device
-            yourself from here, press <strong>Control</strong>.
+            Ask in <strong>Act</strong> mode, e.g. “open the browser and find tomorrow’s weather”. <BrandName /> takes a screenshot, then clicks and
+            types for real, checking a fresh screenshot after every step. To stop it, press <strong>Stop</strong>, move that computer’s mouse or touch
+            that phone’s screen. To use the device yourself from here, press <strong>Control</strong>.
           </>
         ) : (
           <>
-            Run a small bridge on a Windows PC, Mac, Linux computer or Android phone (needs Node.js 18+). It connects out to <BrandName />, so no
-            ports are opened. It sends screenshots only while a task runs or you press Control, and nothing is stored. You can connect several
-            devices. iPhone and iPad can only open <BrandName /> as a remote; Apple does not let apps control them.
+            Run a small bridge on a Windows PC, Mac, Linux computer, Android phone or tablet (needs Node.js 18+). It connects out to <BrandName />, so
+            no ports are opened. It sends screenshots only while a task runs or you press Control, and nothing is stored. You can connect several
+            devices. An iPhone, iPad or Chromebook can only be the remote: their systems let no app control them.
           </>
         )}
       </p>
@@ -258,13 +261,12 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
       ) : null}
       {pair && option ? (
         <>
-          <div className="sd-seg sd-connect-tabs" role="tablist" aria-label="Which device to connect">
+          <div className="sd-seg sd-connect-tabs" role="group" aria-label="Which device to connect">
             {options.map((o) => (
               <button
                 key={o.id}
                 type="button"
-                role="tab"
-                aria-selected={pair.target === o.id}
+                aria-pressed={pair.target === o.id}
                 className={cn(pair.target === o.id && 'is-active')}
                 onClick={() => setPair((p) => (p ? { ...p, target: o.id } : p))}
               >
@@ -272,8 +274,8 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
               </button>
             ))}
           </div>
+          <Markdown className="sd-pair-steps">{option.steps}</Markdown>
           <code className="sd-pair-command">{option.command}</code>
-          <p className="sd-pair-note">{option.note}</p>
           <div className="sd-stage-empty-actions">
             <button type="button" className="btn btn-primary btn-sm" onClick={copy}>
               <Copy size={14} /> Copy command
@@ -283,8 +285,7 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
             </span>
           </div>
           <p>
-            Run it in {option.where} and keep that window open. The command is private and works for one device. On a phone or tablet, add <BrandName />{' '}
-            to your home screen to open it like an app.
+            The command is private and works for one device. On a phone or tablet, add <BrandName /> to your home screen to open it like an app.
           </p>
         </>
       ) : (

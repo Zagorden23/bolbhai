@@ -4,12 +4,12 @@ In Act mode, BolBhai's `desktop` tool works on one computer at a time. Each user
 
 | | Cloud computer | My own computers |
 |---|---|---|
-| What it is | A private Linux desktop with Chrome, one per user | The user's own Windows PCs, Macs, Linux computers and Android phones, up to 10 |
+| What it is | A private Linux desktop with Chrome, one per user | The user's own Windows PCs, Macs, Linux computers and Android phones or tablets, up to 10 |
 | To install | Nothing | `bridge/bolbhai-bridge.mjs` (needs Node.js 18+; Android uses `adb` from a PC or Termux) |
 | Works from | Any phone, tablet or laptop with a browser | Any browser; the device must be on |
 | The user can take control from BolBhai | Yes, from any signed-in device | Yes, press Control next to a connected device, from any signed-in device |
 | OpenCode and Antigravity models | No | Yes, if installed on that computer |
-| Files tool | Yes | Yes on Windows, macOS and Linux; no files tool on Android |
+| Files tool | No | Yes on Windows, macOS and Linux; no files tool on Android |
 
 The cloud computer is the starting choice, because it needs nothing installed. If the server has no cloud set up, only own computers are offered. Chat, Research, Create and Guide need no computer at all.
 

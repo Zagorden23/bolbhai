@@ -40,6 +40,11 @@ export const GEMINI_BASE_URL = (
 export const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
 export const OPENROUTER_BASE_URL = (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '');
 
+// Free models for everybody, without any account. A key is optional: without one Kilo counts the free requests per
+// internet address, and a hosted server may share its address with others.
+export const KILO_API_KEY = process.env.KILO_API_KEY || '';
+export const KILO_BASE_URL = (process.env.KILO_BASE_URL || 'https://api.kilo.ai/api/gateway').replace(/\/$/, '');
+
 export const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 export const OPENAI_BASE_URL = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
 export const OPENAI_MODEL = process.env.OPENAI_MODEL || '';
@@ -73,6 +78,6 @@ export function publicConfig() {
     version: APP_VERSION,
     env: nodeEnv,
     mailConfigured: MAIL_CONFIGURED,
-    providerConfigured: Boolean(GEMINI_API_KEY || OPENROUTER_API_KEY || (OPENAI_API_KEY && OPENAI_MODEL)),
+    providerConfigured: true, // Kilo's free models need no key
   };
 }

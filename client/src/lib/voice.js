@@ -6,19 +6,20 @@ const QUIET_MS = 3 * 60 * 1000;
 const NO_ANSWER_MS = 2000;
 
 const MIC_PROBLEMS = {
-  NotAllowedError: 'The microphone is blocked. Allow it with the icon next to the web address, then try again.',
-  NotFoundError: 'No microphone was found. Connect one and try again.',
-  NotReadableError: 'Another program is using the microphone. Close it and try again.',
+  NotAllowedError: (it) => `The ${it} is blocked. Allow it with the icon next to the web address, then try again.`,
+  NotFoundError: (it) => `No ${it} was found. Connect one and try again.`,
+  NotReadableError: (it) => `Another program is using the ${it}. Close it and try again.`,
 };
 const APPLE_BROWSERS = { CriOS: 'Chrome', FxiOS: 'Firefox', EdgiOS: 'Edge' };
 
-/** What went wrong with the microphone, and what the user can do about it on this device. */
-export function micProblem(err, agent = navigator.userAgent) {
+/** What went wrong with the microphone (or `it`: the camera), and what the user can do about it on this device. */
+export function micProblem(err, agent = navigator.userAgent, it = 'microphone') {
   if (err.name === 'NotAllowedError' && /iPhone|iPad/.test(agent)) {
     const app = APPLE_BROWSERS[agent.match(/CriOS|FxiOS|EdgiOS/)?.[0]] || 'Safari';
-    return `The microphone is blocked. On your iPhone or iPad, open Settings → Apps → ${app} and turn on Microphone. Then reload this page, tap the microphone and choose Allow.`;
+    const name = it[0].toUpperCase() + it.slice(1);
+    return `The ${it} is blocked. On your iPhone or iPad, open Settings → Apps → ${app} and turn on ${name}. Then reload this page, start the ${it} again and choose Allow.`;
   }
-  return MIC_PROBLEMS[err.name] || err.message;
+  return MIC_PROBLEMS[err.name]?.(it) || err.message;
 }
 
 /** True where the browser cannot turn speech into text itself. On iPhones they all claim to, but Apple only lets Safari. */

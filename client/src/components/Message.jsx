@@ -64,7 +64,7 @@ export default function Message({ message, streaming = false, statusNote = '', o
   const blocks = message.blocks?.length ? message.blocks : message.content ? [{ type: 'text', text: message.content }] : [];
   const lastBlock = blocks[blocks.length - 1];
   const showThinking = streaming && blocks.length === 0;
-  const showWorking = streaming && blocks.length > 0 && lastBlock?.type !== 'text';
+  const showWorking = streaming && blocks.length > 0 && (lastBlock?.type !== 'text' || Boolean(statusNote)); // new text clears the note
   const footerText = message.content || blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n\n');
   const usage = message.usage || {};
   const isError = message.status === 'error';
