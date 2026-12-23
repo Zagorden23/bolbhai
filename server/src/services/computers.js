@@ -24,7 +24,7 @@ const setPrefs = (userId, prefs) =>
 export async function listDevices(user) {
   const devices = await Device.find({ userId: user._id }).sort({ createdAt: 1 }).lean();
   return devices.map((d) => {
-    const { online, info } = bridgeStatus(d._id);
+    const { online, info, lastSeen } = bridgeStatus(d._id);
     return {
       id: String(d._id),
       name: d.name,
@@ -33,7 +33,7 @@ export async function listDevices(user) {
       online,
       outdated: online && info?.version !== BRIDGE_VERSION, // the connect command always downloads the newest one
       active: String(d._id) === activeDevice(user),
-      lastSeenAt: d.lastSeenAt,
+      lastSeenAt: lastSeen || d.lastSeenAt,
     };
   });
 }
@@ -47,6 +47,14 @@ export async function addDevice(user, name) {
   const { token, hash } = newBridgeToken();
   const device = await Device.create({ userId: user._id, name: cleanString(name, 40) || `Computer ${count + 1}`, tokenHash: hash });
   return { token, id: String(device._id) };
+}
+
+/** A new token for a device in the list. Its old one stops working. */
+export async function renewDevice(id) {
+  const { token, hash } = newBridgeToken();
+  await Device.updateOne({ _id: id }, { $set: { tokenHash: hash } });
+  forgetBridge(id);
+  return { token, id };
 }
 
 /** A device's bridge has started. The first time, BolBhai begins to use that device. */

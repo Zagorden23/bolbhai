@@ -586,6 +586,8 @@ export default function KarjakStudio() {
       }
     }
 
+    setDockTab('live'); // an order by voice shows its answer whichever tab is open
+
     // Mid-task interruption & steering: cleanly abort active stream before launching new instruction
     if (streaming) {
       endRun();

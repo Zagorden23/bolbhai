@@ -36,7 +36,7 @@ export default function KarjakCapsule() {
   const [mode, setMode] = useState('guide');
   const [visionHeld, setVisionHeld] = useState(false);
   const [prompt, setPrompt] = useState('');
-  const [talk, setTalk] = useState(null); // { state, stream, heard, said, mood } while a voice call is open
+  const [talk, setTalk] = useState(null); // { state, stream, silent, heard, said, mood } while a voice call is open
 
   const inputRef = useRef(null);
   const talkRef = useRef(null);
@@ -120,9 +120,10 @@ export default function KarjakCapsule() {
   const beginTalk = () => {
     const update = (patch) => setTalk((t) => t && { ...t, ...patch });
     let failedToSave = false;
-    setTalk({ state: 'connecting', stream: null, heard: '', said: '', mood: '' });
+    setTalk({ state: 'connecting', stream: null, silent: '', heard: '', said: '', mood: '' });
     talkRef.current = startTalk({
       state: (state, stream) => update({ state, stream }),
+      silent: (silent) => update({ silent }),
       heard: (heard) => update({ heard, said: '' }),
       said: (said) => update({ said }),
       mood: (mood) => update({ mood }),
@@ -266,11 +267,11 @@ export default function KarjakCapsule() {
       </div>
 
       {talk ? (
-        <div className={`sd-talk is-${talk.state}`}>
+        <div className={`sd-talk is-${talk.silent ? 'silent' : talk.state}`}>
           <div className="sd-talk-head">
             <span className="sd-talk-dot" aria-hidden="true" />
             <span className="sd-talk-state" role="status">
-              {TALK_STATES[talk.state]}
+              {talk.silent ? 'I cannot hear you' : TALK_STATES[talk.state]}
             </span>
             {talk.mood ? <span className="sd-talk-mood">You sound {talk.mood}</span> : null}
             <div className="segmented" role="group" aria-label="Voice of the assistant">
@@ -287,6 +288,11 @@ export default function KarjakCapsule() {
               ))}
             </div>
           </div>
+          {talk.silent ? (
+            <p className="sd-talk-line is-reply" role="alert">
+              {talk.silent} I listen again as soon as sound comes.
+            </p>
+          ) : null}
           {talk.heard ? (
             <p className="sd-talk-line">
               <strong>You</strong> {talk.heard}

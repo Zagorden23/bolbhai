@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Cloud, Copy, Hand, Keyboard, Laptop, Loader2, Maximize2, MousePointerClick, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { Cloud, Copy, Hand, Keyboard, Laptop, Loader2, Maximize2, MousePointerClick, Pause, Pencil, Play, Plug, Plus, Trash2 } from 'lucide-react';
 import ConfirmDialog from './ConfirmDialog.jsx';
 import DeviceControl from './DeviceControl.jsx';
 import { BrandName } from './Logo.jsx';
@@ -13,6 +13,7 @@ import { useComputer } from '../lib/useComputer.js';
 import { cn, timeAgo } from '../lib/utils.js';
 
 const touchDevice = () => window.matchMedia('(pointer: coarse)').matches;
+const intoView = (el) => el?.scrollIntoView({ block: 'center' });
 
 /** The cloud computer's live screen, with Take control. */
 function CloudScreen({ control, setControl, screenRef, onInput, reload, children }) {
@@ -109,7 +110,7 @@ function CloudPanel({ cloud, busy, start }) {
   );
 }
 
-function DeviceRow({ device, reload }) {
+function DeviceRow({ device, reload, connect }) {
   const { notify } = useApp();
   const [name, setName] = useState(null); // null = not renaming
   const [removing, setRemoving] = useState(false);
@@ -140,7 +141,7 @@ function DeviceRow({ device, reload }) {
             <div className="sd-event-detail">
               {device.online ? `Connected${where ? ` · ${where}` : ''}` : device.lastSeenAt ? `Off · last connected ${timeAgo(device.lastSeenAt)}` : 'Command not run yet'}
             </div>
-            {device.outdated ? <div className="sd-event-detail">Update ready: stop the bridge there and run its connect command again.</div> : null}
+            {device.outdated ? <div className="sd-event-detail">Update ready: disconnect it there, then press Connect again here.</div> : null}
           </div>
         ) : (
           <form className="sd-device-name" onSubmit={rename}>
@@ -152,7 +153,11 @@ function DeviceRow({ device, reload }) {
             <button type="button" className="btn btn-outline btn-sm" onClick={() => setControlling(true)}>
               <MousePointerClick size={13} /> Control
             </button>
-          ) : null}
+          ) : (
+            <button type="button" className="btn btn-primary btn-sm" onClick={connect}>
+              <Plug size={13} /> Connect again
+            </button>
+          )}
           {device.active ? (
             <span className="sd-hud-chip is-zero">In use</span>
           ) : (
@@ -198,12 +203,14 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
     if (connected) setPair(null);
   }, [connected]);
 
-  const connect = async () => {
+  /** Shows the command for a new device, or for `device` from the list, which then keeps its name. */
+  const connect = async (device) => {
     setPairing(true);
     try {
-      const { token } = await api.post('/bridge/pair', {});
+      const { token } = await api.post(device ? `/bridge/devices/${device.id}/renew` : '/bridge/pair', {});
       const host = hostPlatform();
-      setPair({ token, host, target: defaultTarget(host), online: devices.filter((d) => d.online).map((d) => d.id) });
+      const itsTab = device && connectOptions({ origin: '', token: '' }).find((o) => o.label === platformName(device.platform));
+      setPair({ token, host, target: itsTab?.id || defaultTarget(host), online: devices.filter((d) => d.online).map((d) => d.id) });
       await reload();
     } catch (err) {
       notify(err.message || 'Could not create a connect command.', 'error');
@@ -219,7 +226,7 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
     }
     navigator.clipboard
       .writeText(option.command)
-      .then(() => notify(`Command copied. Paste it into ${option.where} and keep the window open.`, 'success'))
+      .then(() => notify(`Command copied. Paste it into ${option.where} and press Enter.`, 'success'))
       .catch(() => notify('Copy failed — select the command and copy it manually.', 'error'));
   };
 
@@ -255,7 +262,7 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
       {devices.length ? (
         <ul className="sd-device-list" aria-label="Your devices">
           {devices.map((d) => (
-            <DeviceRow key={d.id} device={d} reload={reload} />
+            <DeviceRow key={d.id} device={d} reload={reload} connect={() => connect(d)} />
           ))}
         </ul>
       ) : null}
@@ -275,7 +282,9 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
             ))}
           </div>
           <Markdown className="sd-pair-steps">{option.steps}</Markdown>
-          <code className="sd-pair-command">{option.command}</code>
+          <code className="sd-pair-command" ref={intoView}>
+            {option.command}
+          </code>
           <div className="sd-stage-empty-actions">
             <button type="button" className="btn btn-primary btn-sm" onClick={copy}>
               <Copy size={14} /> Copy command
@@ -290,7 +299,7 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
         </>
       ) : (
         <div className="sd-stage-empty-actions">
-          <button type="button" className={cn('btn', devices.length ? 'btn-outline btn-sm' : 'btn-primary')} onClick={connect} disabled={pairing}>
+          <button type="button" className={cn('btn', devices.length ? 'btn-outline btn-sm' : 'btn-primary')} onClick={() => connect()} disabled={pairing}>
             {pairing ? <Loader2 size={15} className="spin" /> : devices.length ? <Plus size={15} /> : <Laptop size={15} />}
             {devices.length ? 'Connect another device' : 'Connect a device'}
           </button>

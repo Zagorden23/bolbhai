@@ -235,7 +235,7 @@ export default function DeviceControl({ device, onClose }) {
     >
       {!online ? (
         <p className="dc-note" role="status">
-          That device is not connected. Start the bridge on it again, and the picture comes back by itself.
+          That device is not connected. Press Connect again next to it in the list, and the picture comes back by itself.
         </p>
       ) : null}
       <div className="dc-screen" ref={screen}>

@@ -1,0 +1,27 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { pastTurns } from './agent.js';
+
+const user = (content, more) => ({ role: 'user', content, status: 'done', ...more });
+const reply = (content, status = 'done') => ({ role: 'assistant', content, status });
+const past = (...messages) => pastTurns(messages.reverse(), 1000);
+
+test('an order that was stopped, replaced or failed is marked for the model, and an answered one is not', async () => {
+  const open = /stopped or failed before it was finished/;
+  const [counting, half, capital, paris] = await past(user('Count to 400'), reply('one two', 'stopped'), user('Capital of France?'), reply('Paris'));
+  assert.match(counting.content, open, 'stopped in the middle');
+  assert.equal(half.content, 'one two');
+  assert.equal(capital.content, 'Capital of France?');
+  assert.equal(paris.content, 'Paris');
+
+  assert.match((await past(user('Count to 400'), reply('', 'stopped')))[0].content, open, 'stopped before the first word');
+  assert.match((await past(user('Count to 400')))[0].content, open, 'the stopped answer is not saved yet');
+  assert.match((await past(user('Count to 400'), reply('Out of quota', 'error')))[0].content, open, 'failed');
+  assert.equal((await past(user('Make a chart'), reply(''))).at(0).content, 'Make a chart', 'a finished answer can be without words');
+});
+
+test('the oldest messages are left out when the chat is too long, and files are mentioned', async () => {
+  const turns = await past(user('x'.repeat(900)), reply('old'), user('Read this', { attachments: [{}, {}] }), reply('y'.repeat(200)));
+  assert.deepEqual(turns.map((t) => t.role), ['assistant', 'user', 'assistant']);
+  assert.equal(turns[1].content, 'Read this\n[User attached 2 file(s)]');
+});

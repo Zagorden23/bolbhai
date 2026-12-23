@@ -28,7 +28,8 @@ voiceRouter.post(
   perUser(40, 'Too many voice calls. Please wait a few minutes.'),
   asyncHandler(async (req, res) => {
     const attempt = req.body?.attempt === 1 ? 1 : req.body?.attempt ? 2 : 0;
-    res.json(await createVoicePass({ user: req.user, timezone: normalizeTimezone(req.body?.timezone), attempt }));
+    const conversationId = mongoose.isObjectIdOrHexString(req.body?.conversationId) ? req.body.conversationId : null;
+    res.json(await createVoicePass({ user: req.user, timezone: normalizeTimezone(req.body?.timezone), attempt, conversationId }));
   }),
 );
 

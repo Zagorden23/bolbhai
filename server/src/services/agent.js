@@ -50,6 +50,27 @@ export function deriveTitle(text) {
   return title || 'New chat';
 }
 
+/**
+ * The chat so far for the model, up to `room` characters, from its messages, newest first. An order that was stopped, or
+ * replaced by the next message, is marked: without that, a model goes on with it instead of doing the new one.
+ */
+export async function pastTurns(newestFirst, room) {
+  const turns = [];
+  let answered = false;
+  for await (const m of newestFirst) {
+    const mine = m.role === 'user';
+    const unfinished = mine && !answered;
+    answered = !mine && m.status === 'done';
+    if (m.status === 'error' || !(m.content || '').trim()) continue;
+    room -= m.content.length;
+    if (room < 0) break;
+    const files = mine && m.attachments?.length ? `\n[User attached ${m.attachments.length} file(s)]` : '';
+    const note = unfinished ? '\n[This was stopped or failed before it was finished. Go on with it only if the next message asks for that.]' : '';
+    turns.push({ role: m.role, content: m.content + files + note });
+  }
+  return turns.reverse();
+}
+
 const EFFORT_BLURB = {
   low: 'answer quickly and directly; use only the tools you really need.',
   medium: 'balance speed and care; check facts that matter.',
@@ -88,7 +109,7 @@ export function computerLines(user, devices = []) {
   return [
     online.length
       ? `- "own": the user's OWN devices, CONNECTED now: ${list}. "My laptop", "my PC", "my phone", "this computer", a drive like D: or "my files" mean these, never the cloud computer, and you do have access to them. For apps and the screen use \`desktop\` with computer "own"; for files on a computer use \`files\`. For a device that is not the selected one, set \`device\` to its name.`
-      : `- "own": none of the user's own devices is connected right now. When the task is about their laptop, PC, phone or files, say exactly that and tell them how to connect it: Karjak Live → My Computer → My own computers → Connect a device, pick their system, then run the command shown.${cloud ? ' Do not use the cloud computer in its place.' : cloudAvailable() ? ' For websites they can also switch to the cloud computer there, which needs nothing installed.' : ''}`,
+      : `- "own": none of the user's own devices is connected right now. When the task is about their laptop, PC, phone or files, say exactly that and tell them how to connect it: Karjak Live → My Computer → My own computers, press Connect again next to the device (or Connect a device for a new one), then run the command shown on that device.${cloud ? ' Do not use the cloud computer in its place.' : cloudAvailable() ? ' For websites they can also switch to the cloud computer there, which needs nothing installed.' : ''}`,
     cloud &&
       '- "cloud": the user\'s private cloud computer, a Linux desktop with Google Chrome, a file manager, a text editor and a terminal. It starts by itself on your first `desktop` action (about 10 seconds; the time per day is limited). It is good for websites; for facts, `web_search` and `read_url` are faster. The user\'s own files, apps and signed-in accounts are not on it. When a website needs a sign-in, a code or a "not a robot" check, stop and ask the user to press "Take control" above the screen, do that part themselves, and press "Give control back".',
     cloud && online.length > 0 && '- Use the one the request is about. Only when it could be either, use "cloud".',

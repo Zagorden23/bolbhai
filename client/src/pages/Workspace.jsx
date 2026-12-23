@@ -431,6 +431,7 @@ export default function Workspace() {
       } catch {
         /* ignore */
       }
+      recRef.current = null;
     },
     [],
   );
@@ -593,7 +594,24 @@ export default function Workspace() {
   /* Voice + Screen                                                      */
   /* ------------------------------------------------------------------ */
 
-  /** Speak, pause, and BolBhai starts. Words are only added, not sent, when the box already holds text or a run is going. */
+  /**
+   * What was said is an order: it goes out by itself, together with what is already in the box. It replaces an answer
+   * that is still running, and waits for files that are still on their way.
+   */
+  const sendSpoken = async (said) => {
+    const typed = textareaRef.current?.value.trimEnd() || '';
+    const text = typed ? `${typed} ${said}` : said;
+    const rec = recRef.current;
+    setInput(text); // the words stay there until they are really sent
+    stopRun();
+    while (streamingRef.current || attachmentsRef.current.some((a) => a.uploading)) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (recRef.current !== rec) return; // the page was left, or the microphone was tapped again: the words are in the box
+    }
+    sendRef.current(text);
+  };
+
+  /** Speak, pause, and BolBhai starts. */
   const toggleDictation = () => {
     if (listening) {
       recRef.current?.stop();
@@ -606,11 +624,7 @@ export default function Workspace() {
         setListening(false);
         setWriting(true);
       },
-      text: (said) => {
-        const typed = textareaRef.current?.value.trimEnd() || '';
-        if (typed || streamingRef.current || attachmentsRef.current.some((a) => a.uploading)) setInput(typed ? `${typed} ${said}` : said);
-        else sendRef.current(said);
-      },
+      text: sendSpoken,
       end: (message) => {
         setListening(false);
         setWriting(false);
@@ -790,7 +804,10 @@ export default function Workspace() {
       setAttachments([]);
       attachmentsRef.current = [];
     }
-    setMessages((prev) => (resume ? [...prev, stub] : [...prev, optimisticUser, stub]));
+    setMessages((prev) => {
+      const saved = prev.filter((m) => m.id !== tempAssistantId); // an answer that was stopped before it began
+      return resume ? [...saved, stub] : [...saved, optimisticUser, stub];
+    });
     assistantIdRef.current = tempAssistantId;
     streamingRef.current = true;
     setStreaming(true);

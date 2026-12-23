@@ -15,8 +15,13 @@ function fakeBridge(t, answer, info = { files: true, boot: 'f1' }) {
   let open = true;
   const poll = () => {
     if (!open) return;
-    last = Object.assign(new EventEmitter(), { headersSent: false, status: () => last, end: () => last });
+    last = Object.assign(new EventEmitter(), { headersSent: false, end: () => setImmediate(poll) }); // after an empty answer it asks again
+    last.status = (code) => {
+      if (code === 409) open = false; // a newer bridge took its place
+      return last;
+    };
     last.json = (cmd) => {
+      if (!open) return;
       seen.push(cmd);
       setImmediate(() => {
         poll();

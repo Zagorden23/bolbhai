@@ -7,7 +7,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { HttpError, asyncHandler, cleanString } from '../utils/validate.js';
 import { cancelApprovalsForUser } from '../services/safetyGate.js';
 import { cloudStatus } from '../services/cloudComputer.js';
-import { activeDevice, addDevice, computerMode, deviceByToken, deviceStarted, listDevices, removeDevice, selectDevice } from '../services/computers.js';
+import { activeDevice, addDevice, computerMode, deviceByToken, deviceStarted, listDevices, removeDevice, renewDevice, selectDevice } from '../services/computers.js';
 import {
   bridgeStatus,
   deliverDesktopEvents,
@@ -68,6 +68,16 @@ bridgeRouter.post(
   }),
 );
 
+// A new connect command for a computer that is already in the list, so that it keeps its name and its place.
+bridgeRouter.post(
+  '/devices/:id/renew',
+  requireAuth,
+  ownDevice,
+  asyncHandler(async (req, res) => {
+    res.json(await renewDevice(req.params.id));
+  }),
+);
+
 bridgeRouter.delete(
   '/devices/:id',
   requireAuth,
@@ -90,7 +100,7 @@ bridgeRouter.post(
     } catch (err) {
       throw new HttpError(400, err.message);
     }
-    if (!bridgeStatus(req.params.id).online) throw new HttpError(409, 'That device is not connected. Start the bridge on it again.');
+    if (!bridgeStatus(req.params.id).online) throw new HttpError(409, 'That device is not connected. Press Connect again next to it.');
     if (!picturesAllowed()) throw new HttpError(429, NO_PICTURES);
     const have = cleanString(req.body.have, 60); // the picture that this browser shows now
     let result;
@@ -152,6 +162,7 @@ bridgeRouter.get('/poll', requireBridge, (req, res) => {
     boot: cleanString(req.query.boot, 40),
     agents: req.query.agents === '1', // bridge 1.1+: can run OpenCode and Antigravity
     files: req.query.files === '1', // bridge 1.2+: can find, open, move and delete files
+    steady: req.query.steady === '1', // bridge 2.1+: goes on polling while it carries out a step
   };
   if (bridgeStatus(req.deviceId).info?.boot !== info.boot) {
     deviceStarted(req.device, info.platform).catch(() => {}); // the user can still pick it by hand

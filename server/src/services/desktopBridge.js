@@ -7,9 +7,12 @@ import { isPcModel } from './providers.js';
 // A user can have several computers; services/computers.js knows which one is selected.
 // shortcut: state lives in this process's memory, so it works with one server instance only;
 // move the queue to a shared pub/sub (e.g. Redis) before running more than one instance.
-const ONLINE_MS = 45_000;
 const POLL_MS = 25_000;
-const bridges = new Map(); // deviceId -> { lastSeen, info, waiter, queue, pending, engines }
+const GRACE_MS = 6_000; // between two polls. A bridge that runs asks again at once, or a second after a network problem
+const BUSY_MS = 45_000; // bridges before 2.1 do not poll while they carry out a step
+const AWAY_MS = 10_000; // how long a step waits for a device that has just gone: it may only have lost its network for a moment
+const RECENT_MS = 60_000;
+const bridges = new Map(); // deviceId -> { lastSeen, info, waiter, queue, pending, engines, retired }
 const runs = new Map(); // userId -> Set<AbortController>
 
 export const hashBridgeToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -23,13 +26,18 @@ function stateFor(deviceId) {
   const id = String(deviceId);
   let s = bridges.get(id);
   if (!s) {
-    s = { lastSeen: 0, info: null, waiter: null, queue: [], pending: new Map(), engines: null, loadingEngines: null };
+    s = { lastSeen: 0, info: null, waiter: null, queue: [], pending: new Map(), engines: null, loadingEngines: null, retired: new Set() };
     bridges.set(id, s);
   }
   return s;
 }
 
-const isOnline = (s) => Boolean(s && Date.now() - s.lastSeen < ONLINE_MS);
+/** An open poll is the proof that the bridge runs. `lastSeen` alone said "connected" long after its window was closed. */
+function isOnline(s) {
+  if (!s) return false;
+  const busy = !s.info?.steady && [...s.pending.values()].some((p) => p.sent);
+  return Boolean(s.waiter) || Date.now() - s.lastSeen < (busy ? BUSY_MS : GRACE_MS);
+}
 
 export function bridgeStatus(deviceId) {
   const s = bridges.get(String(deviceId));
@@ -45,11 +53,18 @@ export function bridgeStatus(deviceId) {
 /** Long-poll from the bridge: answers with the next command, or 204 after POLL_MS. */
 export function pollForCommand(deviceId, info, res) {
   const s = stateFor(deviceId);
+  // Two bridges with one token would push each other out without end: the one that started last stays.
+  if (info.boot && s.retired.has(info.boot)) return res.status(409).json({ error: 'This device has been connected again since.' });
   const restarted = s.info?.boot !== info.boot;
+  if (restarted && s.info?.boot) s.retired.add(s.info.boot);
   s.lastSeen = Date.now();
   s.info = info;
   if (restarted) {
     s.engines = null;
+    // Nobody will answer what the bridge before this one was doing.
+    for (const p of [...s.pending.values()]) {
+      if (p.sent) p.fail(new Error('The BolBhai program on that computer was started again during this step. Take a new screenshot, then go on.'));
+    }
     if (info.agents) loadEngines(deviceId, s);
   }
   if (s.waiter) {
@@ -57,18 +72,29 @@ export function pollForCommand(deviceId, info, res) {
     if (!s.waiter.res.headersSent) s.waiter.res.status(204).end();
     s.waiter = null;
   }
-  if (s.queue.length) return res.json(s.queue.shift());
+  if (s.queue.length) return hand(s, s.queue.shift(), res);
+  if (restarted && info.boot) return res.status(204).end(); // so that it can say at once that it is connected
   const waiter = { res, timer: null };
+  const over = () => {
+    clearTimeout(waiter.timer);
+    if (s.waiter !== waiter) return;
+    s.waiter = null;
+    s.lastSeen = Date.now();
+  };
   waiter.timer = setTimeout(() => {
-    if (s.waiter === waiter) s.waiter = null;
+    over();
     if (!res.headersSent) res.status(204).end();
   }, POLL_MS);
   s.waiter = waiter;
-  res.on('close', () => {
-    clearTimeout(waiter.timer);
-    if (s.waiter === waiter) s.waiter = null;
-  });
+  res.on('close', over);
   return undefined;
+}
+
+function hand(s, msg, res) {
+  const entry = s.pending.get(msg.id);
+  if (entry) entry.sent = true;
+  s.lastSeen = Date.now();
+  res.json(msg);
 }
 
 // Asks the bridge which AI programs (OpenCode, Antigravity) and models this computer has.
@@ -121,17 +147,16 @@ export function cleanEngines(engines) {
     }));
 }
 
+const NOT_CONNECTED =
+  'No computer is connected right now: the BolBhai program on it is not running, or the computer is off or offline. Ask the user to open Karjak Live → My Computer → My own computers, press "Connect again" next to that computer and paste the command there, or to pick another computer.';
+
 /**
  * Sends one action to a computer's bridge and resolves with its result (screenshot included).
  * onEvent receives progress the bridge posts while a long action (an AI run) is still going.
  */
 export function sendDesktopCommand(deviceId, command, { signal, timeoutMs = 45_000, onEvent } = {}) {
   const s = bridges.get(String(deviceId));
-  if (!isOnline(s)) {
-    return Promise.reject(
-      new Error('No computer is connected right now. Ask the user to open Karjak Live → My Computer and run the bridge command on their computer, or to pick another computer there.'),
-    );
-  }
+  if (!isOnline(s) && !(s && Date.now() - s.lastSeen < RECENT_MS)) return Promise.reject(new Error(NOT_CONNECTED));
   const msg = { id: crypto.randomUUID(), ...command };
   return new Promise((resolve, reject) => {
     const finish = (fn, value) => {
@@ -144,20 +169,23 @@ export function sendDesktopCommand(deviceId, command, { signal, timeoutMs = 45_0
       fn(value);
     };
     const timer = setTimeout(() => finish(reject, new Error('The desktop bridge did not answer in time.')), timeoutMs);
-    const watch = onEvent
-      ? setInterval(() => {
-          if (!isOnline(s)) finish(reject, new Error('The connection to your computer was lost.'));
-        }, 5000)
-      : undefined;
+    let awaySince = 0;
+    const watch = setInterval(() => {
+      if (isOnline(s)) awaySince = 0;
+      else if (!awaySince) awaySince = Date.now();
+      else if (Date.now() - awaySince > AWAY_MS) {
+        finish(reject, new Error(s.pending.get(msg.id)?.sent ? 'The connection to that computer was lost during this step.' : NOT_CONNECTED));
+      }
+    }, 1000);
     const onAbort = () => finish(reject, Object.assign(new Error('Stopped'), { name: 'AbortError' }));
     if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
-    s.pending.set(msg.id, { resolve: (body) => finish(resolve, body), onEvent, seq: 0 });
+    s.pending.set(msg.id, { resolve: (body) => finish(resolve, body), fail: (err) => finish(reject, err), onEvent, seq: 0, sent: false });
     if (s.waiter) {
       const { res, timer: pollTimer } = s.waiter;
       clearTimeout(pollTimer);
       s.waiter = null;
-      res.json(msg);
+      hand(s, msg, res);
     } else {
       s.queue.push(msg);
     }

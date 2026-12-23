@@ -39,7 +39,7 @@ export function AppProvider({ children }) {
       const timer = setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
         timers.current.delete(id);
-      }, type === 'error' ? 6500 : 4200);
+      }, Math.max(type === 'error' ? 6500 : 4200, String(message).length * 60)); // long enough to read it
       timers.current.set(id, timer);
       return id;
     },

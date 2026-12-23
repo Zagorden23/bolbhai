@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import os from 'node:os';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
-import { androidKeys, adbText, changedBoxes, createRunner, createView, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, pickApp, windowsBackend, xdoKeys, xdoTyping,
+import { androidKeys, adbText, changedBoxes, createRunner, createView, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, matchApp, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
   changeablePath, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
 
 test('keysToVk maps combos, function keys and punctuation', () => {
@@ -294,6 +294,43 @@ test('an app is found by its name, never a random one', () => {
   assert.equal(pickApp('gmail', apps), 'com.google.android.gm/.Mail');
   assert.equal(pickApp('android', apps), null);
   assert.equal(pickApp('banking', apps), null);
+});
+
+test('Windows: an app opens by the name of its shortcut when Windows does not know the name itself', async () => {
+  const menu = ['VALORANT\tgame', 'Uninstall VALORANT\tnever', 'Riot Client\triot', 'WordPad\tpad', 'Word\tword', 'Visual Studio Code\tcode', 'WhatsApp\tchat'];
+  const apps = menu.map((l) => ({ name: l.split('\t')[0], id: l.split('\t')[1] }));
+  const id = (name) => matchApp(name, apps)?.id;
+  assert.deepEqual(['valorant', 'Riot', 'word', 'whats app', 'vs code', 'code', 'uninstall valorant', '...'].map(id), ['game', 'riot', 'word', 'chat', undefined, 'code', undefined, undefined]);
+  const opened = [];
+  const native = { async call(line) {
+    if (line === 'apps') return Buffer.from(menu.join('\n')).toString('base64');
+    const target = Buffer.from(line.split(' ')[1], 'base64').toString();
+    if (!['notepad', 'game'].includes(target)) throw new Error('The system cannot find the file specified');
+    opened.push(target);
+    return '1 1';
+  } };
+  const pc = windowsBackend(native, { width: 100, height: 100 });
+  await pc.open('valorant');
+  await pc.open('notepad');
+  assert.deepEqual(opened, ['game', 'notepad']);
+  await assert.rejects(pc.open('no such thing'), /no app called/);
+});
+
+test('Windows: a helper that stops or hangs costs one step, not the connection', async () => {
+  let started = 0;
+  const native = steadyNative((onExit) => {
+    const mine = ++started;
+    const kill = () => onExit();
+    return { ready: Promise.resolve(), kill, async call(cmd) {
+      if (cmd === 'crash') { kill(); throw new Error('Native helper stopped.'); }
+      return cmd === 'hang' ? new Promise(() => {}) : `${cmd} by ${mine}`;
+    } };
+  }, 30);
+  assert.equal(await native.call('pos'), 'pos by 1');
+  await assert.rejects(native.call('crash'), /stopped/);
+  assert.equal(await native.call('pos'), 'pos by 2');
+  await assert.rejects(native.call('hang'), /did not react in time/);
+  assert.equal(await native.call('pos'), 'pos by 3');
 });
 
 test('a phone screen is shrunk and packed as a PNG', () => {

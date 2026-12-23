@@ -5,10 +5,12 @@
 // Works on Windows, macOS and Linux (X11). Add --android to control an Android phone or tablet over adb instead,
 // from a computer or from the phone itself (Termux). One run of this program is one device.
 // Stop any time: move the mouse or touch the phone while BolBhai is acting (Windows also: Esc twice), or press Ctrl+C.
+// On Windows it goes on without its window: the B icon next to the clock shows that and disconnects it. Add --here to
+// keep it in the window. Without --server and --token it connects as it did the last time.
 // No npm install needed (Node 18 or newer).
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import readline from 'node:readline';
@@ -16,7 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -27,8 +29,19 @@ const flag = (name) => {
   const i = argv.indexOf(`--${name}`);
   return i >= 0 ? argv[i + 1] : undefined;
 };
-const SERVER = String(flag('server') || process.env.BOLBHAI_SERVER || '').replace(/\/+$/, '');
-const TOKEN = String(flag('token') || process.env.BOLBHAI_BRIDGE_TOKEN || '');
+const HOME = path.join(os.homedir(), 'BolBhai');
+const SAVED = path.join(HOME, 'bridge.json'); // the last connection, for starting it again
+const saved = () => {
+  try {
+    return JSON.parse(readFileSync(SAVED, 'utf8'));
+  } catch {
+    return {};
+  }
+};
+const given = { server: flag('server') || process.env.BOLBHAI_SERVER, token: flag('token') || process.env.BOLBHAI_BRIDGE_TOKEN };
+const link = given.server || given.token ? given : saved(); // never a saved token for another server
+const SERVER = String(link.server || '').replace(/\/+$/, '');
+const TOKEN = String(link.token || '');
 
 /* ------------------------------------------------------------------ */
 /* Windows: one long-lived PowerShell process running C#               */
@@ -46,6 +59,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using Microsoft.Win32;
+using Forms = System.Windows.Forms;
 
 public static class BB {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -63,6 +78,7 @@ public static class BB {
 
   static readonly object OutLock = new object();
   static long suppressEscUntil = 0;
+  static long lastStep = 0;
   static int W, H;
 
   static void Emit(string line) { lock (OutLock) { Console.Out.WriteLine(line); Console.Out.Flush(); } }
@@ -172,20 +188,70 @@ public static class BB {
     Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
   }
 
+  static void Shortcuts(string folder, bool deep, StringBuilder all) {
+    try {
+      foreach (var f in Directory.GetFiles(folder))
+        if (f.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
+          all.Append(Path.GetFileNameWithoutExtension(f) + "\t" + f + "\n");
+      if (deep) foreach (var d in Directory.GetDirectories(folder)) Shortcuts(d, true, all);
+    } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (ArgumentException) { }
+  }
+
+  // The apps on this PC, a name and what to open on each line: the shortcuts in the Start menu and on the desktop, then
+  // Windows' own list. That one has the Store's apps, but leaves out games that share one launcher, such as Riot's.
+  static string Apps() {
+    var all = new StringBuilder();
+    Shortcuts(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), true, all);
+    Shortcuts(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), true, all);
+    Shortcuts(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), false, all);
+    Shortcuts(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), false, all);
+    dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+    foreach (dynamic app in shell.NameSpace("shell:AppsFolder").Items()) all.Append(app.Name + "\tshell:AppsFolder\\" + app.Path + "\n");
+    return Convert.ToBase64String(Encoding.UTF8.GetBytes(all.ToString()));
+  }
+
+  // The icon next to the clock. It shows that BolBhai can use this PC, and it is where you end that.
+  static void Tray(string startCommand) {
+    var picture = new Bitmap(32, 32);
+    using (var g = Graphics.FromImage(picture)) {
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+      g.FillEllipse(new SolidBrush(Color.FromArgb(240, 138, 93)), 0, 0, 31, 31);
+      var middle = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+      g.DrawString("B", new Font("Georgia", 22, FontStyle.Bold, GraphicsUnit.Pixel), new SolidBrush(Color.FromArgb(42, 24, 16)), new RectangleF(0, 1, 32, 32), middle);
+    }
+    var icon = new Forms.NotifyIcon { Icon = Icon.FromHandle(picture.GetHicon()), Text = "BolBhai can use this PC. Right-click to disconnect." };
+    var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+    var auto = new Forms.ToolStripMenuItem("Start with Windows") { CheckOnClick = true, Checked = run.GetValue("BolBhai") != null };
+    auto.Click += (s, e) => { if (auto.Checked) run.SetValue("BolBhai", startCommand); else run.DeleteValue("BolBhai", false); };
+    var menu = new Forms.ContextMenuStrip();
+    menu.Items.Add(auto);
+    menu.Items.Add("Disconnect BolBhai", null, (s, e) => { icon.Visible = false; Emit("QUIT"); });
+    icon.ContextMenuStrip = menu;
+    icon.Visible = true;
+    icon.ShowBalloonTip(8000, "BolBhai can use this PC", "To disconnect it, right-click the B next to the clock.", Forms.ToolTipIcon.None);
+    Forms.Application.Run();
+  }
+
   static void WatchEsc() {
     bool wasDown = false;
     while (true) {
       bool down = (GetAsyncKeyState(0x1B) & 0x8000) != 0;
       if (down && !wasDown && DateTime.UtcNow.Ticks > Interlocked.Read(ref suppressEscUntil)) Emit("ESC");
       wasDown = down;
-      Thread.Sleep(25);
+      Thread.Sleep(DateTime.UtcNow.Ticks - Interlocked.Read(ref lastStep) < TimeSpan.FromMinutes(10).Ticks ? 25 : 500); // spares the battery
     }
   }
 
   static string B64(string s) { return Encoding.UTF8.GetString(Convert.FromBase64String(s)); }
 
-  public static void Run() {
+  public static void Run(string startCommand) {
     SetProcessDPIAware();
+    if (startCommand != "") {
+      var tray = new Thread(() => Tray(startCommand)) { IsBackground = true };
+      tray.SetApartmentState(ApartmentState.STA);
+      tray.Start();
+    }
     // shortcut: primary monitor only (SM_CXSCREEN/SM_CYSCREEN); use the virtual-screen metrics 76-79 when multi-monitor support is needed.
     W = GetSystemMetrics(0); H = GetSystemMetrics(1);
     new Thread(WatchEsc) { IsBackground = true }.Start();
@@ -193,6 +259,7 @@ public static class BB {
     string line;
     while ((line = Console.In.ReadLine()) != null) {
       string[] p = line.Split(' ');
+      Interlocked.Exchange(ref lastStep, DateTime.UtcNow.Ticks);
       try {
         string res = "";
         switch (p[0]) {
@@ -205,6 +272,7 @@ public static class BB {
           case "type": TypeText(B64(p[1])); res = Pos(); break;
           case "keys": Keys(p[1].Split(',').Select(int.Parse).ToArray()); res = Pos(); break;
           case "open": Open(B64(p[1])); res = Pos(); break;
+          case "apps": res = Apps(); break;
           default: throw new Exception("unknown op " + p[0]);
         }
         Emit("OK " + res);
@@ -220,11 +288,13 @@ const PS_SCRIPT = `$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @'
 ${CSHARP}
-'@ -ReferencedAssemblies System.Drawing, System.Linq, System.Core
-[BB]::Run()`;
+'@ -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Linq, System.Core, Microsoft.CSharp
+[BB]::Run($env:BOLBHAI_TRAY)`;
 
-export function startNative(onEsc, onExit = () => {}) {
+/** With `startCommand` (what starts this bridge at sign-in, if you choose that) there is an icon next to the clock. */
+export function startNative(onEsc, onExit = () => {}, { startCommand = '', onQuit = () => {} } = {}) {
   const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(PS_SCRIPT, 'utf16le').toString('base64')], {
+    env: { ...process.env, BOLBHAI_TRAY: startCommand },
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -247,6 +317,7 @@ export function startNative(onEsc, onExit = () => {}) {
   ps.stdin.on('error', () => {}); // a write after the helper died is reported through 'exit' above
   readline.createInterface({ input: ps.stdout }).on('line', (line) => {
     if (line === 'ESC') return onEsc();
+    if (line === 'QUIT') return onQuit();
     if (line.startsWith('READY ')) {
       const [, w, h] = line.split(' ');
       return readyResolve({ width: Number(w), height: Number(h) });
@@ -263,6 +334,40 @@ export function startNative(onEsc, onExit = () => {}) {
       ps.stdin.write(`${cmd}\n`);
     });
   return { ready, call, kill: () => ps.kill() };
+}
+
+const CALL_MS = 35_000; // typing 2000 characters takes 24 s
+
+/** The helper that `start` starts. When it stops or hangs, that one step fails and the next step gets a new helper. */
+export function steadyNative(start, limitMs = CALL_MS) {
+  let helper = null;
+  const running = () => {
+    if (!helper) {
+      const mine = start(() => {
+        if (helper === mine) helper = null;
+      });
+      helper = mine;
+    }
+    return helper;
+  };
+  return {
+    get ready() {
+      return running().ready;
+    },
+    async call(cmd) {
+      const mine = running();
+      await mine.ready;
+      let timer;
+      const late = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          mine.kill();
+          reject(new Error('This computer did not react in time. Take a new screenshot and try again.'));
+        }, limitMs);
+      });
+      return Promise.race([mine.call(cmd), late]).finally(() => clearTimeout(timer));
+    },
+    kill: () => helper?.kill(),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -444,7 +549,20 @@ function pngParts(before, { rgb, width, height }) {
   return changedBoxes(before.rgb, rgb, width).map((box) => ({ image: dataUrl('png', png(rgb, width, box)), x: box.left, y: box.top }));
 }
 
+/** The installed app that a plain name means: that very name, or else the shortest name with all of its words. */
+export function matchApp(name, apps) {
+  const words = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const want = words(name);
+  if (!want.length) return undefined;
+  const real = apps.filter((app) => !/uninstall/i.test(app.name));
+  return (
+    real.find((app) => words(app.name).join('') === want.join('')) ||
+    real.filter((app) => want.every((w) => words(app.name).some((x) => x.startsWith(w)))).sort((a, b) => a.name.length - b.name.length)[0]
+  );
+}
+
 export function windowsBackend(native, screen) {
+  const start = (target) => native.call(`open ${b64(target)}`);
   return {
     platform: 'win32',
     screen,
@@ -465,8 +583,18 @@ export function windowsBackend(native, screen) {
     scroll: (x, y, notches) => native.call(`scroll ${x} ${y} ${notches}`),
     type: (text) => native.call(`type ${b64(text)}`),
     key: (combo) => native.call(`keys ${keysToVk(combo).join(',')}`),
-    open: (target) => native.call(`open ${b64(target)}`),
-    openPath: (full) => native.call(`open ${b64(full)}`),
+    async open(target) {
+      try {
+        return await start(target); // a website, or a name that Windows itself knows, such as notepad or chrome
+      } catch (err) {
+        if (/^https?:/i.test(target)) throw err;
+      }
+      const lines = Buffer.from(await native.call('apps'), 'base64').toString('utf8').split('\n').filter(Boolean);
+      const app = matchApp(target, lines.map((l) => ({ name: l.split('\t')[0], id: l.split('\t')[1] })));
+      if (!app) throw new Error(`There is no app called "${target}" on this computer. Look for it on the screen instead.`);
+      return start(app.id);
+    },
+    openPath: start,
     stop: () => native.kill(),
   };
 }
@@ -1111,7 +1239,7 @@ export async function fileAction(cmd, tools = {}) {
 
 // Both speak the Agent Client Protocol (ACP): JSON-RPC, one message per line, over stdin/stdout.
 // They run unmodified, with your own account, and only for the BolBhai account this bridge is paired with.
-const AGENT_DIR = path.join(os.homedir(), 'BolBhai');
+const AGENT_DIR = HOME;
 const AGENT_IDLE_MS = 10 * 60_000;
 const AGENT_ACTIONS = new Set(['models', 'agent', 'agent_cancel', 'agent_permission']);
 
@@ -1437,12 +1565,59 @@ export function eventQueue(id, send, delayMs = 200) {
 /* Server link (HTTP long-poll, outbound only)                         */
 /* ------------------------------------------------------------------ */
 
+const ANDROID = argv.includes('--android') || process.platform === 'android';
+const TRAY = argv.includes('--tray'); // this is the part that goes on without a window
+const SCRIPT = path.join(HOME, 'bolbhai-bridge.mjs');
+const LOG = path.join(HOME, 'bridge.log');
+
+/** Windows: starts the bridge again without a window, so that closing this one does not disconnect the computer. */
+async function goOnWithoutWindow() {
+  mkdirSync(HOME, { recursive: true });
+  const self = fileURLToPath(import.meta.url);
+  if (self.toLowerCase() !== SCRIPT.toLowerCase()) copyFileSync(self, SCRIPT);
+  writeFileSync(SAVED, JSON.stringify({ server: SERVER, token: TOKEN }));
+  rmSync(LOG, { force: true });
+  const log = openSync(LOG, 'a');
+  const child = spawn(process.execPath, [SCRIPT, '--here', '--tray'], {
+    cwd: HOME,
+    detached: true,
+    windowsHide: true,
+    stdio: ['ignore', log, log],
+    env: { ...process.env, BOLBHAI_SERVER: SERVER, BOLBHAI_BRIDGE_TOKEN: TOKEN },
+  });
+  let shown = 0;
+  for (let i = 0; i < 400; i += 1) { // two minutes: a free host may have to wake up first
+    await sleep(300);
+    const text = readFileSync(LOG, 'utf8');
+    process.stdout.write(text.slice(shown));
+    shown = text.length;
+    if (child.exitCode !== null) process.exit(1); // it has just said why
+    if (text.includes(CONNECTED)) break;
+  }
+  console.log('\nYou can close this window: BolBhai goes on in the background. The B icon next to the clock shows that');
+  console.log('(it may be behind the small arrow there). Right-click it to disconnect, or to let it start with Windows.');
+  process.exit(0);
+}
+
+const CONNECTED = '✓ Connected. Waiting for actions…';
+
+/** This connection was removed or replaced in BolBhai: it must not come back at the next sign-in. */
+function forgetConnection() {
+  if (!TRAY || saved().token !== TOKEN) return;
+  rmSync(SAVED, { force: true });
+  spawnSync('reg', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'BolBhai', '/f'], { windowsHide: true, stdio: 'ignore' });
+}
+
 async function main() {
   if (!SERVER || !TOKEN) {
     console.error('Usage: node bolbhai-bridge.mjs --server https://your-bolbhai-host --token <pairing token>');
     console.error('Get the exact command from BolBhai: Karjak Live → My Computer → "Connect a device".');
     process.exit(1);
   }
+  if (WINDOWS && !ANDROID && !argv.includes('--here')) return goOnWithoutWindow();
+  // A step that goes wrong must not end the connection.
+  for (const out of [process.stdout, process.stderr]) out.on('error', () => {}); // its window is gone
+  for (const event of ['uncaughtException', 'unhandledRejection']) process.on(event, (err) => console.error(`  ✗ ${err?.message || err}`));
   const auth = { Authorization: `Bridge ${TOKEN}` };
   let stopping = false;
 
@@ -1471,24 +1646,20 @@ async function main() {
     fetch(`${SERVER}/api/bridge/stop`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) }).catch(() => {});
   };
 
-  const lost = () => {
-    if (stopping) return;
-    agents.stop();
-    console.error('The screen/input helper stopped unexpectedly. Run the bridge command again.');
-    process.exit(1);
-  };
-  const android = argv.includes('--android') || process.platform === 'android';
+  const android = ANDROID;
   let backend;
   if (android) {
     const serial = flag('android');
     backend = await androidBackend(serial && !serial.startsWith('--') ? serial : '');
   } else if (WINDOWS) {
     let lastEsc = 0;
-    const native = startNative(() => {
+    const onEsc = () => {
       const now = Date.now();
       if (now - lastEsc < 800) sendStop('Esc pressed twice');
       lastEsc = now;
-    }, lost);
+    };
+    const tray = TRAY ? { startCommand: `"${process.execPath}" "${SCRIPT}"`, onQuit: () => shutdown() } : {};
+    const native = steadyNative((onExit) => startNative(onEsc, onExit, tray));
     backend = windowsBackend(native, await native.ready);
   } else if (process.platform === 'darwin') {
     backend = await macBackend();
@@ -1497,12 +1668,12 @@ async function main() {
   }
   const run = createRunner(backend, () => sendStop(android ? 'You touched the screen' : 'You moved the mouse'));
 
-  const shutdown = () => {
+  function shutdown() {
     stopping = true;
     agents.stop();
     backend.stop();
     process.exit(0);
-  };
+  }
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
@@ -1518,21 +1689,40 @@ async function main() {
     console.log('On a Mac, allow this terminal under System Settings → Privacy & Security → Screen Recording and Accessibility, then run the command again.');
   }
   const takeover = android ? "touch the phone's screen while it acts" : WINDOWS ? 'press Esc twice, move your mouse while it acts' : 'move your mouse while it acts';
-  console.log(`Stop: ${takeover}, or press Ctrl+C here.\n`);
+  console.log(`Stop: ${takeover}${TRAY ? '' : ', or press Ctrl+C here'}.\n`);
 
-  const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&boot=${crypto.randomUUID()}`;
+  /** Carries out one step on the screen and reports back. */
+  const step = async (cmd) => {
+    let result;
+    try {
+      result = await run(cmd);
+    } catch (err) {
+      console.log(`  ✗ ${err.message}`);
+      result = { ok: false, error: err.message };
+    }
+    await post('result', { id: cmd.id, ...result }).catch((err) => console.log(`  ✗ could not report back (${err.message})`));
+  };
+
+  // steady: this bridge asks for the next step while it still works on one, so BolBhai always knows that it is there.
+  const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&steady=1&boot=${crypto.randomUUID()}`;
   let backoff = 1000;
   let announced = false;
+  let work = Promise.resolve();
   while (!stopping) {
     try {
       const res = await fetch(`${SERVER}/api/bridge/poll?${query}`, { headers: auth, signal: AbortSignal.timeout(40000) });
       if (res.status === 401) {
         console.error('BolBhai rejected the pairing token. Generate a new command in BolBhai and run it again.');
+        forgetConnection();
+        return shutdown();
+      }
+      if (res.status === 409) {
+        console.error('This device has been connected again, so this older connection ends.');
         return shutdown();
       }
       if (!res.ok && res.status !== 204) throw new Error(`HTTP ${res.status}`);
       if (!announced) {
-        console.log('✓ Connected. Waiting for actions…');
+        console.log(CONNECTED);
         announced = true;
       }
       backoff = 1000;
@@ -1551,17 +1741,11 @@ async function main() {
       }
       // Your own remote control asks for a picture every few seconds, which would bury everything else here.
       if (!cmd.remote || cmd.action !== 'screenshot') console.log(`→ ${cmd.action}${cmd.remote ? ' (you, from BolBhai)' : ''}${label ? ` — ${label}` : ''}`);
-      let result;
-      try {
-        result = await run(cmd);
-      } catch (err) {
-        console.log(`  ✗ ${err.message}`);
-        result = { ok: false, error: err.message };
-      }
-      await post('result', { id: cmd.id, ...result });
+      work = work.then(() => step(cmd)); // one after the other
     } catch (err) {
       if (stopping) break;
-      console.log(`… connection problem (${err.message}); retrying in ${Math.round(backoff / 1000)}s`);
+      if (backoff === 1000) console.log(`… connection problem (${err.message}); trying again until it works`);
+      announced = false;
       await sleep(backoff);
       backoff = Math.min(backoff * 2, 15000);
     }

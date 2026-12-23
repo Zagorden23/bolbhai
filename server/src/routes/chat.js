@@ -11,7 +11,7 @@ import { openRouterKey } from '../services/openRouter.js';
 import { ownModels } from '../services/ownAi.js';
 import { autoEffort, cleanEffort } from '../services/effort.js';
 import { ratingOf } from '../services/modelRatings.js';
-import { runAgent, extractFinalText, deriveTitle } from '../services/agent.js';
+import { runAgent, extractFinalText, deriveTitle, pastTurns } from '../services/agent.js';
 import { freePcModel, runPcAgent, pcModelName, pcReady, pcResting } from '../services/pcAgent.js';
 import { resolveApproval, cancelApprovalsForUser } from '../services/safetyGate.js';
 import { trackRun, stopRuns } from '../services/desktopBridge.js';
@@ -130,7 +130,7 @@ async function answer(req, res, run) {
   }
 
   // Load prior history before writing the new user message.
-  const history = [];
+  let history = [];
   if (convo) {
     // Sorted by the index alone, because a long chat is too large to sort in memory.
     const newestFirst = Message.find({ conversationId: convo._id, userId: req.user._id })
@@ -139,15 +139,7 @@ async function answer(req, res, run) {
       .select('role content status attachments')
       .lean()
       .cursor();
-    let room = HISTORY_CHARS;
-    for await (const m of newestFirst) {
-      if (m.status === 'error' || !(m.content || '').trim()) continue;
-      room -= m.content.length;
-      if (room < 0) break;
-      const files = m.role === 'user' && m.attachments?.length ? `\n[User attached ${m.attachments.length} file(s)]` : '';
-      history.push({ role: m.role, content: m.content + files });
-    }
-    history.reverse();
+    history = await pastTurns(newestFirst, HISTORY_CHARS);
   }
 
   if (!convo) {
@@ -290,6 +282,8 @@ async function answer(req, res, run) {
       status: result.status === 'done' ? 'done' : result.status === 'stopped' ? 'stopped' : 'error',
       error: result.error || '',
       runId,
+      // Stopped by a newer message: that one is saved already, and this belongs before it.
+      ...(result.status === 'stopped' && { createdAt: new Date(userMessage.createdAt.getTime() + 1) }),
     });
 
     const newTitle =

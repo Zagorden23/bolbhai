@@ -1,9 +1,11 @@
 import { api } from './api.js';
+import { hostPlatform } from './deviceControl.js';
 import { localTimezone, stopSpeaking, voiceCall } from './utils.js';
 
 const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
 const QUIET_MS = 3 * 60 * 1000;
 const NO_ANSWER_MS = 2000;
+const STEADY_MS = 30_000;
 
 const MIC_PROBLEMS = {
   NotAllowedError: (it) => `The ${it} is blocked. Allow it with the icon next to the web address, then try again.`,
@@ -22,6 +24,21 @@ export function micProblem(err, agent = navigator.userAgent, it = 'microphone') 
   return MIC_PROBLEMS[err.name]?.(it) || err.message;
 }
 
+const UNMUTE = {
+  windows: 'Press the microphone key on your keyboard, or open Settings → System → Sound, choose your microphone under Input and unmute it.',
+  mac: 'Open System Settings → Sound → Input, choose your microphone and raise its input volume.',
+  linux: 'Open your sound settings, choose your microphone under Input and unmute it.',
+  chromeos: 'Click the time in the corner of the screen, open the audio settings and unmute your microphone.',
+  android: 'Pull down the quick settings and turn on Mic access.',
+  ios: 'End any phone call and close other apps that use the microphone.',
+};
+
+/** For a microphone that gives no sound at all: which one it is, and how to unmute it on this system. */
+export function silentMic(name, muted, os = hostPlatform()) {
+  const mic = name ? `Your microphone "${name}"` : 'Your microphone';
+  return `${mic} ${muted ? 'is muted' : 'gives no sound at all. If you are speaking now, it is muted'}. ${UNMUTE[os]}`;
+}
+
 function toBase64(buffer) {
   let text = '';
   for (const byte of new Uint8Array(buffer)) text += String.fromCharCode(byte);
@@ -33,13 +50,35 @@ async function askForMic() {
   return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
 }
 
-/** Hands over the sound of the microphone in pieces of 40 milliseconds (16 kHz, 16-bit, mono). */
-async function readMic(audio, stream, onPiece) {
+const MUTED_MS = 1000;
+const NO_SOUND_MS = 6000; // longer, because a microphone with noise control can be fully silent while nobody speaks
+
+/**
+ * Hands over the sound of the microphone in pieces of 40 milliseconds (16 kHz, 16-bit, mono). `onSilent` gets a text
+ * for the user when no sound comes at all, and '' when it is back: a muted microphone still counts as an open one.
+ */
+async function readMic(audio, stream, onPiece, onSilent) {
   audio.resume().catch(() => {}); // an iPhone pauses the sound while it asks for permission
   await audio.audioWorklet.addModule('/mic-worklet.js');
   const mic = new AudioWorkletNode(audio, 'mic', { numberOfOutputs: 0 });
-  mic.port.onmessage = ({ data }) => onPiece(data);
+  const track = stream.getAudioTracks()[0];
+  let soundAt = Date.now();
+  let silent = false;
+  mic.port.onmessage = ({ data }) => {
+    if (new Int16Array(data).some(Boolean)) soundAt = Date.now();
+    onPiece(data);
+  };
   audio.createMediaStreamSource(stream).connect(mic);
+  const watch = setInterval(() => {
+    if (audio.state === 'closed') {
+      clearInterval(watch);
+      return;
+    }
+    const nothing = Date.now() - soundAt > (track.muted ? MUTED_MS : NO_SOUND_MS);
+    if (nothing === silent) return;
+    silent = nothing;
+    onSilent(silent ? silentMic(track.label, track.muted) : '');
+  }, 250);
 }
 
 /** Puts pieces of microphone sound together into one WAV file. */
@@ -149,11 +188,18 @@ export function startDictation(on) {
       }
       startedAt = Date.now();
       on.open(stream);
-      return readMic(audio, stream, (piece) => {
-        const samples = new Int16Array(piece);
-        if (isSpeech(Math.sqrt(samples.reduce((sum, v) => sum + (v / 32768) ** 2, 0) / samples.length))) heardAt = Date.now();
-        pieces.push(piece);
-      });
+      return readMic(
+        audio,
+        stream,
+        (piece) => {
+          const samples = new Int16Array(piece);
+          if (isSpeech(Math.sqrt(samples.reduce((sum, v) => sum + (v / 32768) ** 2, 0) / samples.length))) heardAt = Date.now();
+          pieces.push(piece);
+        },
+        (problem) => {
+          if (problem && !heardAt) end(`${problem} Then tap the microphone again.`);
+        },
+      );
     })
     .catch((err) => end(micProblem(err) || 'The microphone could not be started.'));
   return { stop, abort: () => end() };
@@ -162,26 +208,33 @@ export function startDictation(on) {
 /**
  * Starts one live voice call. The model hears the voice itself, so it can react to tone as well as words, and the
  * user can talk over it at any time. Must be called from a click or key press, or the browser keeps it silent.
- * `on`: state(name, stream), heard(text), said(text), mood(name), task(args), stopTask(), notSaved(), end(message).
+ * `on`: state(name, stream), silent(text), heard(text), said(text), mood(name), task(args), stopTask(), notSaved(), end(message).
  * Returns end() and tell(text), which lets the voice know how the work it started is going.
  */
 export function startTalk(on) {
   stopSpeaking();
   voiceCall.on = true;
   const audio = new (window.AudioContext || window.webkitAudioContext)();
-  const beforeOpen = []; // what the user says while the line is still being opened
+  const beforeOpen = []; // what is said while the line is being opened
   const playing = new Set();
   let playAt = 0;
   let stream = null;
   let ws = null;
   let model = '';
   let ready = false;
+  let openedAt = 0;
   let ended = false;
   let lastVoice = Date.now();
   let turn = { user: '', reply: '', mood: '' };
   let nudge = null;
   let conversationId = null;
   let saving = Promise.resolve();
+
+  const send = (message) => {
+    const text = JSON.stringify(message);
+    if (ready && ws.readyState === WebSocket.OPEN) ws.send(text);
+    else if (beforeOpen.push(text) > 750) beforeOpen.shift(); // the last 30 seconds
+  };
 
   const hush = () => {
     for (const source of playing) {
@@ -262,16 +315,18 @@ export function startTalk(on) {
     return { id, name, response };
   };
 
-  const receive = async (message) => {
+  const receive = async (message, line) => {
     if (message.setupComplete) {
       ready = true;
+      openedAt = Date.now();
+      if (turn.user.trim() && !turn.reply) send({ realtimeInput: { text: turn.user.trim() } }); // the last line broke before it answered this
       for (const piece of beforeOpen.splice(0)) ws.send(piece);
       on.state('listening', stream);
       return;
     }
     if (message.toolCall) {
       const functionResponses = await Promise.all(message.toolCall.functionCalls.map(runTool));
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ toolResponse: { functionResponses } }));
+      if (line.readyState === WebSocket.OPEN) line.send(JSON.stringify({ toolResponse: { functionResponses } }));
       return;
     }
     const content = message.serverContent;
@@ -297,25 +352,36 @@ export function startTalk(on) {
     if (content.turnComplete && turn.user.trim() && !turn.reply && !playing.size) {
       // Now and then the model only notes the mood and ends its turn. Nobody should be left without an answer.
       clearTimeout(nudge);
-      nudge = setTimeout(() => {
-        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ realtimeInput: { text: 'Answer what I just said, out loud.' } }));
-      }, NO_ANSWER_MS);
+      nudge = setTimeout(() => send({ realtimeInput: { text: 'Answer what I just said, out loud.' } }), NO_ANSWER_MS);
     }
     if (content.turnComplete || content.interrupted) finishTurn();
   };
 
   const connect = async (attempt) => {
-    const pass = await api.post('/voice/session', { attempt, timezone: localTimezone() });
+    await saving; // a new line has to know what was said on the last one
+    const pass = await api.post('/voice/session', { attempt, conversationId, timezone: localTimezone() });
     if (ended) return;
     model = pass.model;
-    ws = new WebSocket(`${LIVE_URL}?access_token=${pass.token}`);
-    ws.binaryType = 'arraybuffer';
-    ws.onopen = () => ws.send(JSON.stringify({ setup: { model } }));
-    ws.onmessage = ({ data }) => receive(JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data)));
-    ws.onclose = () => {
+    const line = new WebSocket(`${LIVE_URL}?access_token=${pass.token}`);
+    ws = line;
+    line.binaryType = 'arraybuffer';
+    line.onopen = () => line.send(JSON.stringify({ setup: { model } }));
+    line.onmessage = ({ data }) => receive(JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data)), line);
+    line.onclose = () => {
       if (ended) return;
-      if (ready) end('The voice line was closed. Tap Talk to go on.');
-      else connect(attempt + 1).catch((err) => end(err.message)); // the next model, until the server has no other one
+      const again = (next) => connect(next).catch((err) => end(err.message));
+      if (!ready) {
+        again(attempt + 1); // the next model, until the server has no other one
+        return;
+      }
+      // Google cuts every line after a while. The call goes on over a new one, unless that one breaks at once as well.
+      ready = false;
+      finishTurn();
+      if (Date.now() - openedAt < STEADY_MS) end('The voice line keeps breaking. Check your internet connection, then tap Talk to go on.');
+      else {
+        on.state('connecting', stream);
+        again(0);
+      }
     };
   };
 
@@ -326,20 +392,12 @@ export function startTalk(on) {
       return;
     }
     on.state('connecting', stream);
-    await readMic(audio, stream, (data) => {
-      const piece = JSON.stringify({ realtimeInput: { audio: { data: toBase64(data), mimeType: 'audio/pcm;rate=16000' } } });
-      if (!ready) {
-        beforeOpen.push(piece);
-        if (beforeOpen.length > 750) beforeOpen.shift(); // the last 30 seconds
-      } else if (ws.readyState === WebSocket.OPEN) ws.send(piece);
-    });
+    const onPiece = (data) => send({ realtimeInput: { audio: { data: toBase64(data), mimeType: 'audio/pcm;rate=16000' } } });
+    await readMic(audio, stream, onPiece, on.silent);
   };
 
   on.state('connecting', null);
   audio.resume().catch(() => {});
   Promise.all([listen(), connect(0)]).catch((err) => end(micProblem(err) || 'The voice call could not start.'));
-  const tell = (text) => {
-    if (ready && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ realtimeInput: { text } }));
-  };
-  return { end, tell };
+  return { end, tell: (text) => send({ realtimeInput: { text } }) };
 }

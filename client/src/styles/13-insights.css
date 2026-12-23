@@ -299,6 +299,14 @@
   background: var(--mint);
 }
 
+.sd-talk.is-silent {
+  border-color: rgba(var(--red-rgb), 0.5);
+}
+
+.sd-talk.is-silent .sd-talk-dot {
+  background: var(--red);
+}
+
 .sd-talk.is-thinking .sd-talk-dot,
 .sd-talk.is-speaking .sd-talk-dot {
   background: var(--amber);

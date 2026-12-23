@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 
 process.env.GEMINI_API_KEY = 'test-key';
 process.env.OPENAI_API_KEY = '';
-const { transcribe } = await import('./voice.js');
+const { createVoicePass, transcribe } = await import('./voice.js');
+const { Message } = await import('../models/Message.js');
 const { MODEL_CATALOG } = await import('./providers.js');
 for (const m of MODEL_CATALOG) m.released = '2099-01-01'; // these tests are not about the age of a model
 
@@ -14,6 +15,26 @@ afterEach(() => {
 const WAV = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(80)]).toString('base64');
 const answer = (content) => Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] });
 const transcript = (...texts) => Response.json({ steps: [{ type: 'model_output', content: texts.map((text) => ({ type: 'text', text })) }] });
+
+test('a call whose line broke goes on: the new line knows what was said, in order and only from this user', async (t) => {
+  let asked, sent;
+  const newestFirst = [{ role: 'assistant', content: 'Opening Chrome.' }, { role: 'user', content: 'Open Chrome' }];
+  t.mock.method(Message, 'find', (query) => {
+    asked = query;
+    const chain = { sort: () => chain, limit: () => chain, select: () => chain, lean: async () => [...newestFirst] };
+    return chain;
+  });
+  globalThis.fetch = async (_url, init) => {
+    sent = JSON.parse(init.body).bidiGenerateContentSetup.systemInstruction.parts[0].text;
+    return Response.json({ name: 'auth_tokens/x' });
+  };
+  const user = { _id: 'u1', name: 'Asha', prefs: { memoryEnabled: false } };
+  await createVoicePass({ user, timezone: 'Asia/Kolkata', conversationId: 'c1' });
+  assert.deepEqual(asked, { conversationId: 'c1', userId: 'u1' });
+  assert.match(sent, /This call so far[\s\S]*- Asha: Open Chrome\n- You: Opening Chrome\./);
+  await createVoicePass({ user, timezone: 'Asia/Kolkata' });
+  assert.doesNotMatch(sent, /This call so far/, 'a new call starts fresh');
+});
 
 test('a recording goes to Gemini Transcribe 1 and is not stored', async () => {
   let url, sent;

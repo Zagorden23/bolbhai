@@ -62,7 +62,7 @@ test('a picture the browser already has is not sent again, and only a real pictu
 test('each picture of a screen says which device it shows', async () => {
   const waiting = Object.assign(new EventEmitter(), { headersSent: false });
   waiting.json = (cmd) => setImmediate(() => deliverDesktopResult('pc', { id: cmd.id, ok: true, image: 'data:image/png;base64,AAAA', width: 10, height: 20 }));
-  pollForCommand('pc', { boot: 'd1' }, waiting);
+  pollForCommand('pc', {}, waiting);
   const said = [];
   await executeTool('desktop', { action: 'screenshot', computer: 'own' }, { mode: 'agent', user, emit: (e) => said.push(e) });
   assert.deepEqual(said.filter((e) => e.type === 'desktop_frame').map((e) => [e.device, e.width]), [['pc', 10]]);

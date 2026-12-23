@@ -64,7 +64,7 @@ export function describeMood(last, now) {
   return `In a voice talk ${when} the user sounded ${last.mood}. Let that soften or brighten your tone where it fits. Do not bring it up unless the user does.`;
 }
 
-function instructions({ user, now, memories, habits, mood }) {
+function instructions({ user, now, memories, habits, mood, soFar = [] }) {
   return [
     `You are BolBhai, a warm, quick-witted friend on a live voice call with ${user.name}.`,
     '',
@@ -89,11 +89,12 @@ function instructions({ user, now, memories, habits, mood }) {
     memories.length ? `\n## What you remember about the user\n${memories.map((m) => `- ${m.content}`).join('\n')}` : '',
     habits ? `\n${habits}` : '',
     mood ? `\n${mood}` : '',
+    soFar.length ? `\n## This call so far\nThe line broke for a moment and is back. Go on where you were, without a new greeting.\n${soFar.map((m) => `- ${m.role === 'user' ? user.name : 'You'}: ${m.content.slice(0, 500)}`).join('\n')}` : '',
   ].join('\n');
 }
 
 /** Creates a pass for one voice call. The browser talks to Google with it, so the API key never leaves the server. */
-export async function createVoicePass({ user, timezone, attempt = 0 }) {
+export async function createVoicePass({ user, timezone, attempt = 0, conversationId = null }) {
   if (!GEMINI_API_KEY) throw new HttpError(503, 'Voice talk needs a Gemini API key on this server.', 'no_provider');
   const live = LIVE_MODELS[attempt];
   if (!live) throw new HttpError(503, 'The free voice limit is used up for now. Please try again later, or type instead.', 'voice_limit');
@@ -109,6 +110,9 @@ export async function createVoicePass({ user, timezone, attempt = 0 }) {
     ]);
     context = { memories, habits: describeHabits(habits, now), mood: describeMood(mood, now) };
   }
+
+  // A line that broke in the middle of a call: the new one is told what was said.
+  const soFar = conversationId ? await Message.find({ conversationId, userId: user._id }).sort({ createdAt: -1 }).limit(8).select('role content').lean() : [];
 
   const voice = user.prefs?.voice === 'male' ? 'male' : 'female';
   const model = `models/${live.id}`;
@@ -127,7 +131,7 @@ export async function createVoicePass({ user, timezone, attempt = 0 }) {
           responseModalities: ['AUDIO'],
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: live.voices[voice] } } },
         },
-        systemInstruction: { parts: [{ text: instructions({ user, now, ...context }) }] },
+        systemInstruction: { parts: [{ text: instructions({ user, now, ...context, soFar: soFar.reverse() }) }] },
         tools: [{ functionDeclarations: learning ? TOOLS : TOOLS.filter((t) => t.name !== 'save_memory') }],
         inputAudioTranscription: {},
         outputAudioTranscription: {},

@@ -136,7 +136,11 @@ export function connectOptions({ origin, token, host = 'windows' }) {
       where: 'PowerShell',
       target: 'PC',
       command: windows,
-      steps: on('windows', 'PC', [`Install ${NODE} on the PC, if it is not there yet.`, paste('PowerShell')]),
+      steps: on('windows', 'PC', [
+        `Install ${NODE} on the PC, if it is not there yet.`,
+        'Open **PowerShell**, paste the command below and press Enter. When it says that it is connected, you can close that window.',
+        'The **B** icon next to the clock shows that the PC is connected. Right-click it to disconnect, or to let it start with Windows.',
+      ]),
     },
     {
       id: 'mac',

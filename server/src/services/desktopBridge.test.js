@@ -27,6 +27,10 @@ function fakeRes() {
 }
 const info = { screen: '1920x1080', platform: 'win32', version: 'test' };
 const closePoll = (res) => res.emit('close'); // clears the 25 s poll timer
+/** Lets `seconds` go by on the fake clock, one by one, because it does not show the time in between by itself. */
+const pass = (t, seconds) => {
+  for (let i = 0; i < seconds; i += 1) t.mock.timers.tick(1000);
+};
 
 test('offline: a command fails at once when no bridge has polled', async () => {
   await assert.rejects(sendDesktopCommand('nobody', { action: 'screenshot' }), /No computer is connected/);
@@ -54,6 +58,65 @@ test('a command queues until the next poll', async () => {
   assert.equal(next.body.action, 'wait');
   deliverDesktopResult('u2', { id: next.body.id, ok: true });
   assert.equal((await pending).ok, true);
+});
+
+test('a computer whose bridge ended is off within seconds, and a step for it fails soon', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.now() });
+  const poll = fakeRes();
+  pollForCommand('gone', { ...info, steady: true }, poll);
+  pass(t, 20);
+  assert.equal(bridgeStatus('gone').online, true, 'an open poll means that it is there');
+  closePoll(poll); // the program ended
+  pass(t, 5);
+  assert.equal(bridgeStatus('gone').online, true, 'it may ask again in a moment');
+  pass(t, 2);
+  assert.equal(bridgeStatus('gone').online, false);
+  const step = sendDesktopCommand('gone', { action: 'screenshot' });
+  pass(t, 12);
+  await assert.rejects(step, /No computer is connected.*Connect again/);
+  pass(t, 60);
+  await assert.rejects(sendDesktopCommand('gone', { action: 'screenshot' }), /No computer is connected/);
+});
+
+test('a step waits for a computer that lost its network for a moment; older bridges stay on while they work', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.now() });
+  const poll = fakeRes();
+  pollForCommand('blip', { ...info, steady: true }, poll);
+  closePoll(poll);
+  pass(t, 9);
+  const step = sendDesktopCommand('blip', { action: 'screenshot' });
+  pass(t, 5);
+  const back = fakeRes();
+  pollForCommand('blip', { ...info, steady: true }, back);
+  assert.equal(back.body.action, 'screenshot');
+  deliverDesktopResult('blip', { id: back.body.id, ok: true });
+  assert.equal((await step).ok, true);
+
+  const old = fakeRes();
+  pollForCommand('old', info, old); // a bridge before 2.1 is silent while it types a long text
+  const typing = sendDesktopCommand('old', { action: 'type' });
+  pass(t, 30);
+  assert.equal(bridgeStatus('old').online, true);
+  deliverDesktopResult('old', { id: old.body.id, ok: true });
+  assert.equal((await typing).ok, true);
+});
+
+test('of two bridges with one token only the one that started last goes on, and it does not inherit a hanging step', async () => {
+  const poll = (boot) => {
+    const res = fakeRes();
+    pollForCommand('twice', { ...info, boot }, res);
+    return res;
+  };
+  assert.equal(poll('a').code, 204, 'a new bridge hears at once that it is connected');
+  const older = poll('a');
+  const step = sendDesktopCommand('twice', { action: 'click' });
+  assert.equal(older.body.action, 'click');
+  assert.equal(poll('b').code, 204);
+  await assert.rejects(step, /started again during this step/);
+  const newer = poll('b');
+  assert.equal(poll('a').code, 409);
+  assert.equal(newer.headersSent, false, 'the newer one is left alone');
+  closePoll(newer);
 });
 
 test('stopping a run rejects its queued command and removes it from the queue', async () => {

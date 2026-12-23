@@ -178,7 +178,7 @@ export async function runPcAgent({
     const bridge = bridgeStatus(device);
     if (!bridge.online) {
       throw new Error(
-        `Your computer is not connected, so ${engineName} cannot run. Open Karjak Live → My Computer, run the bridge command, and send this again. Or switch the model to Auto.`,
+        `Your computer is not connected, so ${engineName} cannot run. Open Karjak Live → My Computer, press Connect again next to it, run the command there, and send this again. Or switch the model to Auto.`,
       );
     }
     if (!bridge.info?.agents) {

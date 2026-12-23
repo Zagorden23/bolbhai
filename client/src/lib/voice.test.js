@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { micProblem, speechSpotter, wavOf } from './voice.js';
+import { micProblem, silentMic, speechSpotter, wavOf } from './voice.js';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)';
 const CHROME_IPHONE = `${IPHONE} CriOS/143.0.7499.92 Mobile/15E148 Safari/604.1`;
@@ -28,6 +28,12 @@ test('a blocked microphone is explained for the device in use', () => {
   assert.match(micProblem(blocked, SAFARI_IPHONE, 'camera'), /^The camera is blocked\. .*Settings → Apps → Safari and turn on Camera\./);
   assert.match(micProblem(blocked, CHROME_PC, 'camera'), /^The camera is blocked\. Allow it/);
   assert.equal(micProblem(new Error('Something else')), 'Something else');
+});
+
+test('a microphone without any sound is named, with how to unmute it on every system', () => {
+  assert.match(silentMic('Realtek', true, 'windows'), /^Your microphone "Realtek" is muted\. Press the microphone key/);
+  assert.match(silentMic('', false, 'android'), /^Your microphone gives no sound at all\. If you are speaking now, it is muted\. .*Mic access/);
+  for (const os of ['windows', 'mac', 'linux', 'chromeos', 'android', 'ios']) assert.doesNotMatch(silentMic('X', true, os), /undefined/);
 });
 
 test('the recording is a WAV file with the right header', () => {
