@@ -43,7 +43,7 @@ voiceRouter.post(
   }),
 );
 
-// For browsers that cannot turn speech into text themselves, such as Chrome on an iPhone.
+// The microphone button in Chat, on every browser.
 voiceRouter.post(
   '/transcribe',
   perUser(60, 'Too many voice messages. Please wait a few minutes.'),

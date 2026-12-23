@@ -151,14 +151,14 @@
 .bento-card,
 .mode-card,
 .auth-points li {
-  background-color: rgba(22, 12, 7, 0.8);
+  background-color: rgba(22, 13, 9, 0.8);
 }
 
 /* On a computer the sky also shows faintly through the side panels. On phones they slide over the page, so they stay solid. */
 @media (min-width: 1021px) {
   .sidebar,
   .ws-panel {
-    background: linear-gradient(180deg, rgba(27, 15, 9, 0.8), rgba(20, 11, 6, 0.88));
+    background: linear-gradient(180deg, rgba(28, 16, 11, 0.8), rgba(20, 12, 8, 0.88));
   }
 }
 /* Room for the floating Karjak button above the page title. */

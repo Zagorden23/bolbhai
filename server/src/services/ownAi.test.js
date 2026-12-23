@@ -165,6 +165,25 @@ test('adding an account checks the key first and stores it encrypted', async () 
   assert.deepEqual([model.auto, model.score, model.level, model.price, model.levels], [true, 60, 4, 20, ['high']], 'BolBhai knows how smart it is');
 });
 
+test('an Anthropic key is checked the way Anthropic wants it, and a refusal says why', async () => {
+  stub(dns, 'lookup', async () => [{ address: '93.184.216.34' }]);
+  stub(AiAccount, 'exists', async () => null);
+  stub(AiAccount, 'countDocuments', async () => 0);
+  stub(AiAccount, 'findOneAndUpdate', async (where, update) => update.$set);
+  const add = () => addAccount(ID, { company: 'anthropic', key: 'sk-ant-1' });
+  const refuse = (status, message) => Response.json({ type: 'error', error: { type: 'invalid_request_error', message } }, { status });
+  globalThis.fetch = async (url, { headers }) =>
+    headers['anthropic-version'] ? Response.json({ data: [{ id: 'claude-x' }] }) : refuse(400, 'anthropic-version: header is required');
+  assert.deepEqual((await add()).models.map((m) => m.id), ['claude-x']);
+
+  globalThis.fetch = async () => refuse(400, 'This organization has been disabled (sk-ant-1).');
+  await assert.rejects(add(), (err) => /\(400\): This organization has been disabled/.test(err.message) && !err.message.includes('sk-ant-1'));
+  globalThis.fetch = async () => refuse(400, 'This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header.');
+  await assert.rejects(add(), /choose one workspace/);
+  globalThis.fetch = async () => new Response('<html>Bad gateway</html>', { status: 502 });
+  await assert.rejects(add(), /\(502\)\. Check the address/);
+});
+
 test('when the own models that Auto tried are resting, it goes on to the next own one', async () => {
   const own = ['rest1', 'rest2', 'rest3', 'works'].map((name, i) => mine({ id: `own:${ID}/${name}`, apiModel: name, auto: true, score: 60 - i, price: 1 }));
   let asked = [];

@@ -74,6 +74,13 @@ export default function KarjakCapsule() {
 
   useEffect(() => () => talkRef.current?.end(), []);
 
+  // How the work that was started by voice is going (KarjakStudio), so the voice can say it.
+  useEffect(() => {
+    const onNews = (e) => talkRef.current?.tell(e.detail);
+    window.addEventListener('bb:karjak-news', onNews);
+    return () => window.removeEventListener('bb:karjak-news', onNews);
+  }, []);
+
   // A hidden capsule never keeps listening.
   useEffect(() => {
     if (!open) talkRef.current?.end();
@@ -89,14 +96,15 @@ export default function KarjakCapsule() {
     if (open) setTimeout(() => inputRef.current?.focus(), 40);
   }, [open]);
 
+  /** Stops every run and waiting approval of this user, here and on the server. */
+  const stopWork = () => {
+    window.dispatchEvent(new CustomEvent('bb:emergency-stop'));
+    return api.post('/chat/emergency-stop', {}).catch((err) => ({ error: err.message }));
+  };
+
   const emergencyStop = async () => {
     talkRef.current?.end();
-    window.dispatchEvent(new CustomEvent('bb:emergency-stop'));
-    try {
-      await api.post('/chat/emergency-stop', {});
-    } catch {
-      /* best-effort */
-    }
+    await stopWork();
     notify('Emergency Stop triggered — active runs & pending approvals halted.', 'warning');
   };
 
@@ -119,6 +127,7 @@ export default function KarjakCapsule() {
       said: (said) => update({ said }),
       mood: (mood) => update({ mood }),
       task: ({ task, mode: taskMode }) => launch(String(task || ''), taskMode === 'act' ? 'act' : 'guide'),
+      stopTask: stopWork,
       notSaved: () => {
         if (!failedToSave) notify('Part of this talk could not be saved to your chats.', 'warning');
         failedToSave = true;

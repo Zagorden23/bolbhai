@@ -57,7 +57,7 @@ function planet({ yaw, pitch, far, r, colors, rings }) {
       ctx.fillRect(0, y, 16, 1);
       // Thin cream drizzle highlights along the bands.
       if (Math.sin(y * 0.19 + 1.7) > 0.68) {
-        ctx.fillStyle = 'rgba(255, 240, 222, 0.22)';
+        ctx.fillStyle = 'rgba(245, 237, 232, 0.22)';
         ctx.fillRect(0, y, 16, 1);
       }
     }
@@ -72,7 +72,7 @@ function planet({ yaw, pitch, far, r, colors, rings }) {
       clearcoatRoughness: 0.16,
       sheen: 0.5,
       sheenRoughness: 0.5,
-      sheenColor: new Color('#ffe0ad'),
+      sheenColor: new Color('#e4cdbd'),
       envMapIntensity: 0.75,
     }),
   );
@@ -176,25 +176,25 @@ export function mountSky(host) {
   scene.environmentIntensity = 0.55;
   pmrem.dispose();
 
-  const key = new DirectionalLight('#ffe2b8', 2.5);
+  const key = new DirectionalLight('#e8d5c8', 2.5);
   key.position.set(-6, 9, 5);
-  const rim = new DirectionalLight('#ffb76b', 1.3);
+  const rim = new DirectionalLight('#c3977c', 1.3);
   rim.position.set(5, 3, -6);
-  scene.add(key, rim, new AmbientLight('#7a4a30', 0.55));
+  scene.add(key, rim, new AmbientLight('#664c3c', 0.55));
 
   const planets = [
     // /app: dark chocolate truffle with cream marbling
-    { yaw: -0.36, pitch: 0.25, far: 27, r: 1.6, colors: ['#2e160b', '#5a2e16', '#96552a', '#e0a56a', '#fff0d6'], rings: true },
+    { yaw: -0.36, pitch: 0.25, far: 27, r: 1.6, colors: ['#2c1a12', '#563223', '#74503a', '#b88666', '#f3e9e2'], rings: true },
     // /karjak: milk chocolate & caramel swirl
-    { yaw: VIEW - 0.62, pitch: 0.27, far: 30, r: 1.5, colors: ['#4a2410', '#8f4d22', '#d18a4a', '#ffe0ad'] },
+    { yaw: VIEW - 0.62, pitch: 0.27, far: 30, r: 1.5, colors: ['#45281c', '#724c34', '#a5704e', '#e4cdbd'] },
     // /autopilot: strawberry cream truffle
-    { yaw: VIEW * 2 - 0.68, pitch: -0.1, far: 28, r: 2.5, colors: ['#3a1618', '#7c3234', '#d17870', '#ffc9b4', '#fff0e2'] },
+    { yaw: VIEW * 2 - 0.68, pitch: -0.1, far: 28, r: 2.5, colors: ['#3a1618', '#7c3234', '#d17870', '#e7d1c4', '#f7efea'] },
     // /library: pistachio cream & white chocolate
-    { yaw: VIEW * 3 - 0.68, pitch: -0.16, far: 27, r: 1.6, colors: ['#33422a', '#6f8a52', '#b7cf8c', '#f3e9c8', '#fff7e6'], rings: true },
+    { yaw: VIEW * 3 - 0.68, pitch: -0.16, far: 27, r: 1.6, colors: ['#33422a', '#6f8a52', '#b7cf8c', '#e9d8cd', '#f8f2ed'], rings: true },
     // /settings: golden caramel toffee
-    { yaw: VIEW * 4 - 0.68, pitch: 0.06, far: 28, r: 2.4, colors: ['#5f2c0d', '#b06424', '#f0a455', '#ffe0ad'] },
+    { yaw: VIEW * 4 - 0.68, pitch: 0.06, far: 28, r: 2.4, colors: ['#533122', '#7e543a', '#b78362', '#e4cdbd'] },
     // front page: whipped cream moon
-    { yaw: FRONT_PAGE - 0.6, pitch: -0.24, far: 24, r: 0.85, colors: ['#c9a57e', '#e6c9a2', '#f8e5cb', '#fff7ee'] },
+    { yaw: FRONT_PAGE - 0.6, pitch: -0.24, far: 24, r: 0.85, colors: ['#a98872', '#ccac97', '#edddd3', '#faf6f3'] },
   ].map(planet);
   scene.add(...planets);
 
@@ -204,7 +204,7 @@ export function mountSky(host) {
   const truffleMat = new MeshPhysicalMaterial({
     transparent: true,
     opacity: 0.28,
-    color: '#5a2f17',
+    color: '#573323',
     roughness: 0.2,
     clearcoat: 1,
     clearcoatRoughness: 0.12,
@@ -213,7 +213,7 @@ export function mountSky(host) {
   const caramelMat = new MeshPhysicalMaterial({
     transparent: true,
     opacity: 0.2,
-    color: '#d98d4c',
+    color: '#ad734f',
     roughness: 0.22,
     clearcoat: 1,
     clearcoatRoughness: 0.15,
@@ -222,18 +222,18 @@ export function mountSky(host) {
   const creamMat = new MeshPhysicalMaterial({
     transparent: true,
     opacity: 0.11,
-    color: '#fff4e6',
+    color: '#f8f1ed',
     roughness: 0.38,
     clearcoat: 0.55,
     clearcoatRoughness: 0.3,
     sheen: 0.4,
-    sheenColor: new Color('#ffe0ad'),
+    sheenColor: new Color('#e4cdbd'),
     envMapIntensity: 0.55,
   });
   const creamShadeMat = new MeshPhysicalMaterial({
     transparent: true,
     opacity: 0.11,
-    color: '#f3ddc0',
+    color: '#e6d2c5',
     roughness: 0.45,
     clearcoat: 0.4,
     clearcoatRoughness: 0.35,
@@ -283,7 +283,7 @@ export function mountSky(host) {
   scene.add(...floats);
 
   const clock = { value: 0 };
-  const colors = ['#fff8ee', '#fff0d6', '#ffe0ad', '#ffd18f', '#f6b76b', '#ecd7bd'];
+  const colors = ['#faf6f3', '#f3e9e2', '#e4cdbd', '#d1b09a', '#bf9274', '#decbbe'];
   const anywhere = (near, far) => at(Math.random() * TURN, Math.asin(Math.random() * 2 - 1), MathUtils.randFloat(near, far));
   const stars = Array.from({ length: window.innerWidth < 760 ? 700 : 1700 }, () => ({
     place: anywhere(34, 60),
@@ -294,16 +294,16 @@ export function mountSky(host) {
   for (let page = 0; page < 5; page += 1) {
     const pattern = PATTERNS[page % PATTERNS.length].map(([left, up]) => at(page * VIEW + 0.3 + left, 0.3 + up, 34));
     pattern.forEach((place, i) => {
-      stars.push({ place, size: 0.28, color: '#ffe0ad' });
+      stars.push({ place, size: 0.28, color: '#e4cdbd' });
       if (i) joined.push(pattern[i - 1], place);
     });
   }
-  const threads = new LineSegments(new BufferGeometry().setFromPoints(joined), new LineBasicMaterial({ color: '#f6b76b', transparent: true, opacity: 0.14 }));
+  const threads = new LineSegments(new BufferGeometry().setFromPoints(joined), new LineBasicMaterial({ color: '#bf9274', transparent: true, opacity: 0.14 }));
   // Caramel dust close to the camera: it moves the most with the pointer, which gives the depth.
-  const motes = starField(Array.from({ length: 150 }, () => ({ place: anywhere(4, 14), size: 0.03, color: '#ffd18f' })), clock);
+  const motes = starField(Array.from({ length: 150 }, () => ({ place: anywhere(4, 14), size: 0.03, color: '#d1b09a' })), clock);
   scene.add(starField(stars, clock), threads, motes);
 
-  const brass = new MeshBasicMaterial({ color: '#e9b26b', transparent: true, opacity: 0.2 });
+  const brass = new MeshBasicMaterial({ color: '#bb8b6c', transparent: true, opacity: 0.2 });
   const hoops = [[31, 0.35, 0.2], [32, 1.15, -0.5], [33, 1.9, 0.75]].map(([r, x, z]) => {
     const hoop = new Mesh(new TorusGeometry(r, 0.022, 6, 220), brass);
     hoop.rotation.set(x, 0, z);

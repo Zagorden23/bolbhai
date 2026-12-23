@@ -69,7 +69,7 @@ const CAPABILITIES = [
 
 const MODES = [
   { id: 'guide', icon: Eye, name: 'Guide (Show)', line: 'Visual boxes, arrows & step badges without touching controls.', color: '#9fe3e8' },
-  { id: 'act', icon: MousePointerClick, name: 'Act (Do)', line: 'Dedicated AI cursor + live execution with Human-in-the-Loop Guard.', color: '#f6b76b' },
+  { id: 'act', icon: MousePointerClick, name: 'Act (Do)', line: 'Dedicated AI cursor + live execution with Human-in-the-Loop Guard.', color: '#bf9274' },
   { id: 'agent', icon: Zap, name: 'Agent', line: 'All 23 live tools chained autonomously end to end.', color: '#9de8b8' },
   { id: 'research', icon: Compass, name: 'Research', line: 'Multi-source web verification with inline citations.', color: '#aac9f0' },
   { id: 'create', icon: Sparkles, name: 'Create', line: 'Complete interactive HTML apps, charts, SVGs & docs.', color: '#d8bdf5' },
@@ -189,7 +189,7 @@ export default function Landing() {
             </div>
             <div className="hero-proof">
               <div className="proof-avatars" aria-hidden="true">
-                <span style={{ background: '#f6b76b' }}>G</span>
+                <span style={{ background: '#bf9274' }}>G</span>
                 <span style={{ background: '#9de8b8' }}>A</span>
                 <span style={{ background: '#d8bdf5' }}>S</span>
               </div>
@@ -239,15 +239,15 @@ export default function Landing() {
 
               <div
                 className="sd-landing-canvas"
-                style={previewLight ? { background: '#fff6e8', color: '#2a1a0e' } : undefined}
+                style={previewLight ? { background: '#f8f3ef', color: '#2b1912' } : undefined}
               >
-                <div className="sd-landing-app" style={previewLight ? { background: '#fffaf2', borderColor: 'rgba(70,42,24,.16)' } : undefined}>
+                <div className="sd-landing-app" style={previewLight ? { background: '#fbf8f6', borderColor: 'rgba(72,43,30,.16)' } : undefined}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                     <strong>Demo app</strong>
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
-                      style={previewLight ? { color: 'inherit', borderColor: 'rgba(70,42,24,.3)' } : undefined}
+                      style={previewLight ? { color: 'inherit', borderColor: 'rgba(72,43,30,.3)' } : undefined}
                       onClick={() => setPreviewLight((v) => !v)}
                     >
                       {previewLight ? 'Light Mode' : 'Dark Mode'}
@@ -269,14 +269,14 @@ export default function Landing() {
                   <CompanionCursor cursor={preset.cursor} />
                 </div>
 
-                <div className="sd-landing-log" style={{ color: '#fff4e6' }}>
-                  <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#f6b76b', fontWeight: 700 }}>
+                <div className="sd-landing-log" style={{ color: '#f8f1ed' }}>
+                  <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#bf9274', fontWeight: 700 }}>
                     Interactive Preview · {preset.label}
                   </div>
                   <div>
                     <strong>Prompt:</strong> {preset.prompt}
                   </div>
-                  <div style={{ color: '#cdb094' }}>{preset.status}</div>
+                  <div style={{ color: '#c2ad9f' }}>{preset.status}</div>
                   <Link to={user ? '/karjak' : '/signup'} className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start', marginTop: 'auto' }}>
                     Run for real in Karjak Live <ArrowRight size={13} />
                   </Link>

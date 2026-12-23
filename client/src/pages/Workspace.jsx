@@ -47,7 +47,8 @@ import { useApp } from '../context/AppContext.jsx';
 import { api, followRun, newRunId, streamChat } from '../lib/api.js';
 import { screenSharing } from '../lib/deviceControl.js';
 import { modelName } from '../lib/models.js';
-import { micProblem, mustRecord, startDictation } from '../lib/voice.js';
+import { startDictation } from '../lib/voice.js';
+import VoiceWaveform from '../components/VoiceWaveform.jsx';
 import {
   artifactExtension,
   artifactMime,
@@ -68,7 +69,7 @@ const MAX_MESSAGE = 200_000; // the server refuses more (routes/chat.js)
 
 const MODE_META = {
   chat: { label: 'Chat', icon: MessageSquare, blurb: 'Quick, focused answers', color: '#aac9f0' },
-  agent: { label: 'Agent', icon: Zap, blurb: 'Full autonomous toolkit', color: '#f6b76b' },
+  agent: { label: 'Agent', icon: Zap, blurb: 'Full autonomous toolkit', color: '#bf9274' },
   research: { label: 'Research', icon: Compass, blurb: 'Cited deep dives', color: '#9de8b8' },
   create: { label: 'Create', icon: Sparkles, blurb: 'Apps, dashboards & docs', color: '#d8bdf5' },
 };
@@ -267,6 +268,7 @@ export default function Workspace() {
   const [approvals, setApprovals] = useState([]);
   const [runStats, setRunStats] = useState(null);
   const [listening, setListening] = useState(false);
+  const [micStream, setMicStream] = useState(null);
   const [writing, setWriting] = useState(false); // what the user said is being written down
   const [frame, setFrame] = useState(null); // BolBhai's last step on a computer
   const [annotations, setAnnotations] = useState([]);
@@ -295,7 +297,7 @@ export default function Workspace() {
   const stickRef = useRef(true);
   const lastTopRef = useRef(0);
   const recRef = useRef(null);
-  const noSpeechService = useRef(false); // this browser has one, but it does not work
+  const sendRef = useRef(null); // the newest sendMessage, for words that arrive some renders later
 
   useEffect(() => {
     modeRef.current = mode;
@@ -591,79 +593,31 @@ export default function Workspace() {
   /* Voice + Screen                                                      */
   /* ------------------------------------------------------------------ */
 
-  /** For browsers without a working speech service: BolBhai records the voice and writes it down itself. */
-  const recordDictation = () => {
+  /** Speak, pause, and BolBhai starts. Words are only added, not sent, when the box already holds text or a run is going. */
+  const toggleDictation = () => {
+    if (listening) {
+      recRef.current?.stop();
+      return;
+    }
     setListening(true);
     recRef.current = startDictation({
+      open: setMicStream,
       writing: () => {
         setListening(false);
         setWriting(true);
       },
-      text: (said) => setInput((now) => (now.trim() ? `${now.trimEnd()} ${said}` : said)),
+      text: (said) => {
+        const typed = textareaRef.current?.value.trimEnd() || '';
+        if (typed || streamingRef.current || attachmentsRef.current.some((a) => a.uploading)) setInput(typed ? `${typed} ${said}` : said);
+        else sendRef.current(said);
+      },
       end: (message) => {
         setListening(false);
         setWriting(false);
+        setMicStream(null);
         if (message) notify(message, 'warning');
       },
     });
-  };
-
-  const toggleDictation = () => {
-    if (listening) {
-      try {
-        recRef.current?.stop();
-      } catch {
-        /* ignore */
-      }
-      setListening(false);
-      return;
-    }
-    try {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (noSpeechService.current || mustRecord({ hasSpeech: Boolean(SR), agent: navigator.userAgent })) {
-        recordDictation();
-        return;
-      }
-      const rec = new SR();
-      rec.lang = navigator.language || 'en-US';
-      rec.interimResults = true;
-      rec.continuous = false;
-      rec.maxAlternatives = 1;
-      rec._base = input.trim() ? `${input.trimEnd()} ` : '';
-      let finalText = '';
-      rec.onresult = (event) => {
-        let interim = '';
-        for (let i = event.resultIndex; i < event.results.length; i += 1) {
-          const transcript = event.results[i][0]?.transcript || '';
-          if (event.results[i].isFinal) finalText += transcript;
-          else interim += transcript;
-        }
-        setInput(`${rec._base}${finalText}${interim}`);
-      };
-      rec.onerror = (event) => {
-        if (event.error === 'service-not-allowed' || event.error === 'network') {
-          noSpeechService.current = true;
-          rec.onend = null;
-          recordDictation();
-          return;
-        }
-        setListening(false);
-        if (event.error === 'not-allowed') {
-          notify(micProblem({ name: 'NotAllowedError' }), 'warning');
-        } else if (event.error === 'audio-capture') {
-          notify(micProblem({ name: 'NotFoundError' }), 'warning');
-        } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
-          notify(`Voice input stopped: ${event.error}.`, 'warning');
-        }
-      };
-      rec.onend = () => setListening(false);
-      recRef.current = rec;
-      rec.start();
-      setListening(true);
-    } catch {
-      setListening(false);
-      notify('Could not start voice input.', 'warning');
-    }
   };
 
   // Phones and tablets have no screen sharing, so the same button takes a photo with the camera.
@@ -1185,6 +1139,8 @@ export default function Workspace() {
     }
   };
 
+  sendRef.current = sendMessage;
+
   const onSubmit = (e) => {
     e.preventDefault();
     if (streamingRef.current) return;
@@ -1517,7 +1473,7 @@ export default function Workspace() {
                   onPaste={handlePaste}
                   placeholder={
                     listening
-                      ? 'Listening… tap the microphone when you are done'
+                      ? 'Listening… just speak. I start when you pause.'
                       : writing
                         ? 'Writing down what you said…'
                         : PLACEHOLDERS[mode] || 'Ask BolBhai anything…'
@@ -1566,7 +1522,7 @@ export default function Workspace() {
                       className={cn('composer-tool', listening && 'is-listening')}
                       onClick={toggleDictation}
                       disabled={writing}
-                      title={listening ? 'Stop dictating' : 'Dictate with your voice'}
+                      title={listening ? 'Done speaking' : 'Speak to BolBhai: it writes down your words and starts when you pause'}
                       aria-label={listening ? 'Stop voice input' : 'Start voice input'}
                       aria-pressed={listening}
                     >
@@ -1584,6 +1540,7 @@ export default function Workspace() {
                     </button>
                     {listening || writing ? (
                       <span className="composer-listening" role="status">
+                        {listening ? <VoiceWaveform stream={micStream} /> : null}
                         {listening ? 'Listening…' : 'Writing…'}
                       </span>
                     ) : null}

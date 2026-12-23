@@ -22,9 +22,6 @@ export function micProblem(err, agent = navigator.userAgent, it = 'microphone') 
   return MIC_PROBLEMS[err.name]?.(it) || err.message;
 }
 
-/** True where the browser cannot turn speech into text itself. On iPhones they all claim to, but Apple only lets Safari. */
-export const mustRecord = ({ hasSpeech, agent }) => !hasSpeech || /CriOS|FxiOS|EdgiOS/.test(agent);
-
 function toBase64(buffer) {
   let text = '';
   for (const byte of new Uint8Array(buffer)) text += String.fromCharCode(byte);
@@ -70,14 +67,26 @@ export function wavOf(pieces) {
   return wav.buffer;
 }
 
-const LOUD = 0.015; // speech is well above this, a quiet room well below
-const PAUSE_MS = 1800;
+const PAUSE_MS = 1500;
 const NO_SPEECH_MS = 8000;
 const LONGEST_MS = 60_000;
 
 /**
- * Records what the user says and has the server write it down. It stops by itself after a pause. Must be called from
- * a click. Has stop() and abort(), like the browser's own speech service. `on`: writing(), text(words), end(message).
+ * Tells speech from the noise of the room, for loud and quiet microphones alike: speech is clearly louder than the
+ * quietest moment lately. Takes the loudness (0 to 1) of one piece of 40 milliseconds.
+ */
+export function speechSpotter() {
+  let room = 0.005;
+  return (level) => {
+    room = Math.min(level, room * 1.02 + 0.00001);
+    return level > Math.max(0.004, room * 3);
+  };
+}
+
+/**
+ * Records what the user says and has the server write it down, in any language. It stops by itself after a pause.
+ * The browser's own speech service is not used: in Chrome it often hears nothing and does not say so.
+ * Must be called from a click. `on`: open(stream), writing(), text(words), end(message).
  */
 export function startDictation(on) {
   stopSpeaking();
@@ -88,6 +97,7 @@ export function startDictation(on) {
   let heardAt = 0;
   let closed = false; // the microphone is off
   let ended = false;
+  const isSpeech = speechSpotter();
 
   const closeMic = () => {
     closed = true;
@@ -123,7 +133,10 @@ export function startDictation(on) {
     const now = Date.now();
     if (!startedAt) return; // still asking for permission
     if (heardAt ? now - heardAt > PAUSE_MS || now - startedAt > LONGEST_MS : false) stop();
-    else if (!heardAt && now - startedAt > NO_SPEECH_MS) end('I did not hear anything. Tap the microphone and speak.');
+    else if (!heardAt && now - startedAt > NO_SPEECH_MS) {
+      const name = stream.getAudioTracks()[0]?.label;
+      end(`I heard nothing from ${name ? `"${name}"` : 'your microphone'}. Check that it is not muted and is the right one, then tap the microphone and speak.`);
+    }
   }, 200);
 
   audio.resume().catch(() => {});
@@ -135,9 +148,10 @@ export function startDictation(on) {
         return undefined;
       }
       startedAt = Date.now();
+      on.open(stream);
       return readMic(audio, stream, (piece) => {
         const samples = new Int16Array(piece);
-        if (Math.sqrt(samples.reduce((sum, v) => sum + (v / 32768) ** 2, 0) / samples.length) > LOUD) heardAt = Date.now();
+        if (isSpeech(Math.sqrt(samples.reduce((sum, v) => sum + (v / 32768) ** 2, 0) / samples.length))) heardAt = Date.now();
         pieces.push(piece);
       });
     })
@@ -148,7 +162,8 @@ export function startDictation(on) {
 /**
  * Starts one live voice call. The model hears the voice itself, so it can react to tone as well as words, and the
  * user can talk over it at any time. Must be called from a click or key press, or the browser keeps it silent.
- * `on`: state(name, stream), heard(text), said(text), mood(name), task(args), notSaved(), end(message).
+ * `on`: state(name, stream), heard(text), said(text), mood(name), task(args), stopTask(), notSaved(), end(message).
+ * Returns end() and tell(text), which lets the voice know how the work it started is going.
  */
 export function startTalk(on) {
   stopSpeaking();
@@ -237,7 +252,9 @@ export function startTalk(on) {
       response = { ok: true };
     } else if (name === 'start_task') {
       on.task(args);
-      response = { ok: true, started: 'It is now running on screen in Karjak Live.' };
+      response = { ok: true, started: 'It is now running on screen in Karjak Live. You will get a report when it ends or needs the user.' };
+    } else if (name === 'stop_task') {
+      response = await on.stopTask();
     } else {
       on.state('thinking', stream);
       response = await api.post('/voice/tool', { name, args, timezone: localTimezone() }).catch((err) => ({ error: err.message }));
@@ -321,5 +338,8 @@ export function startTalk(on) {
   on.state('connecting', null);
   audio.resume().catch(() => {});
   Promise.all([listen(), connect(0)]).catch((err) => end(micProblem(err) || 'The voice call could not start.'));
-  return { end };
+  const tell = (text) => {
+    if (ready && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ realtimeInput: { text } }));
+  };
+  return { end, tell };
 }

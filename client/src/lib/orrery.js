@@ -37,9 +37,9 @@ import { openStage } from './stage3d.js';
 
 const TURN = Math.PI * 2;
 const MOODS = {
-  idle: { speed: 0.35, glow: 1, color: new Color('#f6b76b') },
+  idle: { speed: 0.35, glow: 1, color: new Color('#bf9274') },
   listening: { speed: 0.8, glow: 1.35, color: new Color('#9fe3e8') },
-  working: { speed: 2.4, glow: 1.6, color: new Color('#ffae7a') },
+  working: { speed: 2.4, glow: 1.6, color: new Color('#d69674') },
 };
 
 function glowTexture() {
@@ -77,7 +77,7 @@ function ring(r, tube, material, flat = 1) {
 }
 
 const wireCage = (r) =>
-  new Mesh(new IcosahedronGeometry(r, 1), new MeshBasicMaterial({ color: '#ffd9a0', wireframe: true, transparent: true, opacity: 0.26 }));
+  new Mesh(new IcosahedronGeometry(r, 1), new MeshBasicMaterial({ color: '#ddc0ac', wireframe: true, transparent: true, opacity: 0.26 }));
 
 const bead = (r, color) =>
   new Mesh(new SphereGeometry(r, 24, 16), new MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.5, roughness: 0.4 }));
@@ -104,7 +104,7 @@ function sphere({ rig, gold, bronze, silver, lit }) {
   }
   const core = new Mesh(new IcosahedronGeometry(0.4, 1), lit);
   const cage = wireCage(0.6);
-  const moons = ['#9de8b8', '#ffe0ad', '#d8bdf5'].map((color, i) => {
+  const moons = ['#9de8b8', '#e4cdbd', '#d8bdf5'].map((color, i) => {
     const arm = new Group();
     const moon = bead(0.075 - i * 0.01, color);
     moon.position.x = 0.82 + i * 0.31;
@@ -190,11 +190,11 @@ function clock({ rig, gold, bronze, silver, lit }) {
 
 /** Library: glowing pages that circle a crystal. */
 function shelf({ rig, gold, silver, lit }) {
-  const glass = new MeshStandardMaterial({ color: '#4a2a18', metalness: 0.7, roughness: 0.22 });
+  const glass = new MeshStandardMaterial({ color: '#4b2c1f', metalness: 0.7, roughness: 0.22 });
   const page = new BoxGeometry(0.62, 0.84, 0.045);
   const edges = new EdgesGeometry(page);
   const line = new BoxGeometry(1, 0.04, 0.012);
-  const pages = ['#f6b76b', '#9de8b8', '#ffe0ad', '#d8bdf5', '#ffae7a', '#9fe3e8', '#ffaac6'].map((color, i, all) => {
+  const pages = ['#bf9274', '#9de8b8', '#e4cdbd', '#d8bdf5', '#d69674', '#9fe3e8', '#ffaac6'].map((color, i, all) => {
     const arm = new Group();
     const sheet = new Group();
     sheet.position.z = 1.42;
@@ -261,23 +261,23 @@ function screenPicture() {
   canvas.height = 320;
   const ctx = canvas.getContext('2d');
   const backdrop = ctx.createLinearGradient(0, 0, 512, 320);
-  backdrop.addColorStop(0, '#2e1a0f');
-  backdrop.addColorStop(1, '#4a2618');
+  backdrop.addColorStop(0, '#2f1b13');
+  backdrop.addColorStop(1, '#4b2c1f');
   ctx.fillStyle = backdrop;
   ctx.fillRect(0, 0, 512, 320);
-  ctx.fillStyle = 'rgba(18,9,5,0.88)';
+  ctx.fillStyle = 'rgba(18,10,7,0.88)';
   ctx.fillRect(56, 44, 330, 214);
-  ['#ff8985', '#ffe08a', '#9de8b8'].forEach((dot, i) => {
+  ['#ff8985', '#e6ceb0', '#9de8b8'].forEach((dot, i) => {
     ctx.fillStyle = dot;
     ctx.beginPath();
     ctx.arc(80 + i * 20, 66, 6, 0, TURN);
     ctx.fill();
   });
-  [['#f6b76b', 150], ['#cdb094', 250], ['#cdb094', 210], ['#9fe3e8', 180], ['#cdb094', 120]].forEach(([color, width], i) => {
+  [['#bf9274', 150], ['#c2ad9f', 250], ['#c2ad9f', 210], ['#9fe3e8', 180], ['#c2ad9f', 120]].forEach(([color, width], i) => {
     ctx.fillStyle = color;
     ctx.fillRect(80, 96 + i * 30, width, 10);
   });
-  ctx.fillStyle = '#f6b76b'; // the pointer BolBhai moves
+  ctx.fillStyle = '#bf9274'; // the pointer BolBhai moves
   ctx.beginPath();
   [[330, 176], [330, 250], [349, 233], [361, 260], [375, 254], [363, 228], [388, 226]].forEach(([x, y]) => ctx.lineTo(x, y));
   ctx.fill();
@@ -288,9 +288,9 @@ function screenPicture() {
 
 /** Karjak's My Computer: a laptop with a beacon circling it. */
 function computer({ rig, gold, silver, lit, lamp, glow }) {
-  const shell = new MeshStandardMaterial({ color: '#8a6a52', metalness: 0.85, roughness: 0.3 });
+  const shell = new MeshStandardMaterial({ color: '#6d5b50', metalness: 0.85, roughness: 0.3 });
   const laptop = new Group();
-  const keys = new InstancedMesh(new BoxGeometry(0.135, 0.03, 0.12), new MeshStandardMaterial({ color: '#2a170e', roughness: 0.6 }), 60);
+  const keys = new InstancedMesh(new BoxGeometry(0.135, 0.03, 0.12), new MeshStandardMaterial({ color: '#2b1912', roughness: 0.6 }), 60);
   const spot = new Object3D();
   for (let i = 0; i < 60; i += 1) {
     spot.position.set(-0.91 + (i % 12) * 0.165, 0.055, -0.5 + Math.floor(i / 12) * 0.155);
@@ -369,24 +369,24 @@ export function mountOrrery(host, shape = 'sphere') {
   room.dispose();
   pmrem.dispose();
 
-  const key = new DirectionalLight('#ffe6c4', 2.4);
+  const key = new DirectionalLight('#edddd3', 2.4);
   key.position.set(3, 4, 5);
-  const rim = new PointLight('#ffae7a', 20);
+  const rim = new PointLight('#d69674', 20);
   rim.position.set(-3.2, -1.6, -2.4);
-  const lamp = new PointLight('#f6b76b', 9);
+  const lamp = new PointLight('#bf9274', 9);
   scene.add(key, rim, lamp);
 
-  const lit = new MeshStandardMaterial({ color: '#3a1e08', emissive: '#f6b76b', emissiveIntensity: 1.6, roughness: 0.35, flatShading: true });
-  const glow = new Sprite(new SpriteMaterial({ map: glowTexture(), color: '#f6b76b', blending: AdditiveBlending, transparent: true, depthWrite: false }));
+  const lit = new MeshStandardMaterial({ color: '#331e15', emissive: '#bf9274', emissiveIntensity: 1.6, roughness: 0.35, flatShading: true });
+  const glow = new Sprite(new SpriteMaterial({ map: glowTexture(), color: '#bf9274', blending: AdditiveBlending, transparent: true, depthWrite: false }));
   const rig = new Group();
   const spin = SHAPES[shape]({
     rig,
     lit,
     lamp,
     glow,
-    gold: new MeshStandardMaterial({ color: '#efb35e', metalness: 1, roughness: 0.22 }),
-    bronze: new MeshStandardMaterial({ color: '#b0703c', metalness: 1, roughness: 0.34 }),
-    silver: new MeshStandardMaterial({ color: '#ffe8cc', metalness: 1, roughness: 0.2 }),
+    gold: new MeshStandardMaterial({ color: '#b98867', metalness: 1, roughness: 0.22 }),
+    bronze: new MeshStandardMaterial({ color: '#815d46', metalness: 1, roughness: 0.34 }),
+    silver: new MeshStandardMaterial({ color: '#f0e3db', metalness: 1, roughness: 0.2 }),
   });
 
   const dust = new Float32Array(220 * 3);
@@ -399,7 +399,7 @@ export function mountOrrery(host, shape = 'sphere') {
   }
   const stars = new Points(
     new BufferGeometry().setAttribute('position', new BufferAttribute(dust, 3)),
-    new PointsMaterial({ color: '#ffe3b8', size: 0.03, transparent: true, opacity: 0.65, blending: AdditiveBlending, depthWrite: false }),
+    new PointsMaterial({ color: '#e8d5c8', size: 0.03, transparent: true, opacity: 0.65, blending: AdditiveBlending, depthWrite: false }),
   );
   scene.add(rig, glow, stars);
 

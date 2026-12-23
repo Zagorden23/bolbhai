@@ -43,7 +43,7 @@ import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { cn, downloadBlob, formatDateTime, initials } from '../lib/utils.js';
 
-const AVATAR_COLORS = ['#f6b76b', '#ffae7a', '#ffe08a', '#9de8b8', '#c97f48', '#aac9f0', '#d8bdf5', '#e6a45c', '#ffaac6', '#ff8985'];
+const AVATAR_COLORS = ['#bf9274', '#d69674', '#e6ceb0', '#9de8b8', '#9b6c4f', '#aac9f0', '#d8bdf5', '#b68260', '#ffaac6', '#ff8985'];
 
 const MODE_META = {
   guide: { icon: Eye, tint: 'blue', label: 'Guide (Show)', blurb: 'Live visual screen overlays' },
@@ -402,7 +402,7 @@ export default function Settings() {
   const mainRef = useRef(null);
 
   // Profile
-  const [profile, setProfile] = useState({ name: user?.name || '', avatarColor: user?.avatarColor || '#f6b76b' });
+  const [profile, setProfile] = useState({ name: user?.name || '', avatarColor: user?.avatarColor || '#bf9274' });
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState('');
   const [profileSaved, setProfileSaved] = useState(false);
@@ -432,13 +432,13 @@ export default function Settings() {
   const [eraseOpen, setEraseOpen] = useState(false);
 
   useEffect(() => {
-    setProfile({ name: user?.name || '', avatarColor: user?.avatarColor || '#f6b76b' });
+    setProfile({ name: user?.name || '', avatarColor: user?.avatarColor || '#bf9274' });
     setPrefs(prefsFromUser(user));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
   const savedPrefs = useMemo(() => prefsFromUser(user), [user]);
-  const profileDirty = profile.name.trim() !== (user?.name || '') || profile.avatarColor !== (user?.avatarColor || '#f6b76b');
+  const profileDirty = profile.name.trim() !== (user?.name || '') || profile.avatarColor !== (user?.avatarColor || '#bf9274');
   const prefsDirty = JSON.stringify(prefs) !== JSON.stringify(savedPrefs);
 
   const loadStatus = useCallback(async () => {
@@ -645,7 +645,7 @@ export default function Settings() {
           </div>
           <div className="page-head-actions">
             <span className="settings-head-user">
-              <span className="avatar avatar-sm" style={{ background: user.avatarColor || '#f6b76b' }}>
+              <span className="avatar avatar-sm" style={{ background: user.avatarColor || '#bf9274' }}>
                 {initials(user.name)}
               </span>
               <span>
@@ -727,7 +727,7 @@ export default function Settings() {
                         <label className="color-swatch color-swatch-custom" title="Custom colour">
                           <input
                             type="color"
-                            value={/^#[0-9a-fA-F]{6}$/.test(profile.avatarColor) ? profile.avatarColor : '#f6b76b'}
+                            value={/^#[0-9a-fA-F]{6}$/.test(profile.avatarColor) ? profile.avatarColor : '#bf9274'}
                             onChange={(e) => setProfile((p) => ({ ...p, avatarColor: e.target.value }))}
                             aria-label="Custom avatar colour"
                           />
@@ -767,7 +767,7 @@ export default function Settings() {
                         type="button"
                         className="btn btn-ghost"
                         onClick={() => {
-                          setProfile({ name: user.name, avatarColor: user.avatarColor || '#f6b76b' });
+                          setProfile({ name: user.name, avatarColor: user.avatarColor || '#bf9274' });
                           setProfileError('');
                         }}
                         disabled={profileBusy}

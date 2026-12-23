@@ -36,6 +36,8 @@ test('a screen action is checked the same way whoever asks for it', () => {
   assert.deepEqual(desktopCommand({ action: 'click', x: 1200, y: -5 }), { action: 'click', label: '', x: 1000, y: 0 });
   assert.deepEqual(desktopCommand({ action: 'scroll' }), { action: 'scroll', label: '', x: 500, y: 500, direction: 'down', amount: 5 });
   assert.deepEqual(desktopCommand({ action: 'type', text: ' a ' }), { action: 'type', label: '', text: ' a ' });
+  assert.equal(desktopCommand({ action: 'type', text_by_user: 'hi', target_label: 'box' }).text, 'hi', 'a free model that names the field wrongly');
+  assert.throws(() => desktopCommand({ action: 'type', target_label: 'box' }), /text is required/);
   assert.throws(() => desktopCommand({ action: 'click' }), /x and y/);
   assert.throws(() => desktopCommand({ action: 'format' }), /Invalid desktop action/);
   assert.throws(() => desktopCommand({ action: 'open', target: 'C:\\Windows\\cmd.exe' }), /plain app name/);

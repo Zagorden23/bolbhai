@@ -1247,7 +1247,8 @@ export function desktopCommand(args = {}) {
     cmd.amount = clampInt(args.amount, 1, 20, 5);
   }
   if (action === 'type') {
-    cmd.text = typeof args.text === 'string' ? args.text : '';
+    // Free models sometimes name the field "text_by_user" or "text_to_type"; asking again costs half a minute.
+    cmd.text = [args.text, ...Object.keys(args).filter((k) => k.startsWith('text_')).map((k) => args[k])].find((t) => t && typeof t === 'string') || '';
     if (!cmd.text) throw new Error('text is required for action=type.');
     if (cmd.text.length > 2000) throw new Error('Type at most 2,000 characters per action.');
   }

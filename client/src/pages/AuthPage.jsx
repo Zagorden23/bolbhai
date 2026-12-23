@@ -30,7 +30,7 @@ const POINTS = [
   { icon: Clock, title: 'Runs on autopilot', text: 'Schedule briefs, monitors and reports — delivered on time.' },
 ];
 
-const AVATAR_TINTS = ['#f6b76b', '#9de8b8', '#aac9f0', '#d8bdf5'];
+const AVATAR_TINTS = ['#bf9274', '#9de8b8', '#aac9f0', '#d8bdf5'];
 
 function passwordProblem(pw) {
   const value = String(pw || '');

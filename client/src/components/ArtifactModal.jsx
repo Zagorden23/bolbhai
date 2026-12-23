@@ -26,13 +26,13 @@ import ConfirmDialog from './ConfirmDialog.jsx';
 import Markdown from './Markdown.jsx';
 
 export const KIND_META = {
-  html: { label: 'HTML App', icon: AppWindow, color: '#f6b76b' },
+  html: { label: 'HTML App', icon: AppWindow, color: '#bf9274' },
   markdown: { label: 'Document', icon: FileText, color: '#aac9f0' },
   code: { label: 'Code', icon: FileCode2, color: '#9de8b8' },
-  svg: { label: 'SVG Graphic', icon: ImageIcon, color: '#ffae7a' },
-  json: { label: 'JSON', icon: Braces, color: '#ffe08a' },
+  svg: { label: 'SVG Graphic', icon: ImageIcon, color: '#d69674' },
+  json: { label: 'JSON', icon: Braces, color: '#e6ceb0' },
   csv: { label: 'Dataset', icon: Table2, color: '#d8bdf5' },
-  text: { label: 'Text', icon: ScrollText, color: '#cdb094' },
+  text: { label: 'Text', icon: ScrollText, color: '#c2ad9f' },
 };
 
 export function KindBadge({ kind }) {

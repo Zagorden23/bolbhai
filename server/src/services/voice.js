@@ -44,6 +44,10 @@ const TOOLS = [
       required: ['task', 'mode'],
     },
   },
+  {
+    name: 'stop_task',
+    description: 'Stop the work that is running on screen or on the computer, at once. Call it whenever the user wants running work to stop: stop, cancel, leave it, wait, not that.',
+  },
 ];
 
 /** The mood heard in the user's last voice talk, while it is still fresh (a day). */
@@ -67,7 +71,7 @@ function instructions({ user, now, memories, habits, mood }) {
     '## How you talk',
     '- Answer at once, like a friend on the phone: one or two short spoken sentences. Go longer only when asked.',
     '- This is speech: no lists, no Markdown, no links read aloud.',
-    '- Speak the language the user speaks and switch with them (English, Hindi, Hinglish, Bengali or any other).',
+    '- Always answer in the language of what the user said last: English gets English, Hindi gets Hindi, Bengali gets Bengali, a mix gets the same mix. An Indian accent or name is no reason to leave English.',
     '',
     '## How you read people',
     '- Listen to how it is said, not only to what is said: pace, loudness, pitch, pauses, sighs, laughter. When words and voice disagree, trust the voice and check gently.',
@@ -78,7 +82,8 @@ function instructions({ user, now, memories, habits, mood }) {
     '',
     '## What you can do',
     '- web_search for anything recent or uncertain. Say a short "let me check" first. Never invent facts, and trust recent results more than your memory.',
-    '- start_task for real work on screen or on the computer. Then say that you started it in Karjak Live. Never claim that something is done unless a tool said so.',
+    '- start_task for real work on screen or on the computer. Then say that you started it in Karjak Live. Never claim that something is done unless a tool or a report said so.',
+    '- stop_task when the user wants running work to stop. Never say that you stop something without calling it.',
     '',
     `It is ${now.toFormat('cccc, d LLLL yyyy, h:mm a')} for the user.`,
     memories.length ? `\n## What you remember about the user\n${memories.map((m) => `- ${m.content}`).join('\n')}` : '',

@@ -1,17 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { micProblem, mustRecord, wavOf } from './voice.js';
+import { micProblem, speechSpotter, wavOf } from './voice.js';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)';
 const CHROME_IPHONE = `${IPHONE} CriOS/143.0.7499.92 Mobile/15E148 Safari/604.1`;
 const SAFARI_IPHONE = `${IPHONE} Version/26.1 Mobile/15E148 Safari/604.1`;
 const CHROME_PC = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
 
-test('Chrome on an iPhone records by itself, because Apple gives its speech service only to Safari', () => {
-  assert.equal(mustRecord({ hasSpeech: true, agent: CHROME_IPHONE }), true);
-  assert.equal(mustRecord({ hasSpeech: true, agent: SAFARI_IPHONE }), false);
-  assert.equal(mustRecord({ hasSpeech: true, agent: CHROME_PC }), false);
-  assert.equal(mustRecord({ hasSpeech: false, agent: CHROME_PC }), true, 'a browser without any speech service, like Firefox');
+test('speech is heard on loud and on quiet microphones, and the noise of a room is not speech', () => {
+  const heard = (levels) => {
+    const isSpeech = speechSpotter();
+    return levels.map((level) => isSpeech(level));
+  };
+  const lasting = (level, pieces) => Array(pieces).fill(level);
+  assert.ok(heard(lasting(0.0008, 250)).every((s) => !s), 'a silent room');
+  assert.equal(heard([...lasting(0.001, 25), 0.008]).at(-1), true, 'a soft voice on a quiet microphone');
+  assert.equal(heard([...lasting(0.002, 25), 0.1]).at(-1), true, 'a normal voice');
+  assert.ok(heard(lasting(0.02, 250)).slice(-100).every((s) => !s), 'a loud fan is the room after a few seconds');
+  assert.equal(heard([...lasting(0.02, 250), 0.12]).at(-1), true, 'and a voice is still heard over it');
 });
 
 test('a blocked microphone is explained for the device in use', () => {

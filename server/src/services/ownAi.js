@@ -11,7 +11,7 @@ import { assertPublicUrl } from './tools.js';
 // free = the company gives keys that cost nothing (checked 2026-12-23).
 export const COMPANIES = [
   { id: 'openai', name: 'OpenAI (ChatGPT)', baseUrl: 'https://api.openai.com/v1', keysUrl: 'https://platform.openai.com/api-keys' },
-  { id: 'anthropic', name: 'Anthropic (Claude)', baseUrl: 'https://api.anthropic.com/v1', keysUrl: 'https://platform.claude.com/settings/keys', query: '?limit=1000' },
+  { id: 'anthropic', name: 'Anthropic (Claude)', baseUrl: 'https://api.anthropic.com/v1', keysUrl: 'https://platform.claude.com/keys/api-keys', query: '?limit=1000', headers: { 'anthropic-version': '2026-10-21' } },
   { id: 'google', name: 'Google (Gemini)', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', keysUrl: 'https://aistudio.google.com/apikey', free: true },
   { id: 'xai', name: 'xAI (Grok)', baseUrl: 'https://api.x.ai/v1', keysUrl: 'https://console.x.ai' },
   { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', keysUrl: 'https://platform.deepseek.com/api_keys' },
@@ -80,17 +80,35 @@ export function chatModels(list) {
     }));
 }
 
+/** What the company itself says about an error, as one short line without the key. */
+function reasonIn(text, key) {
+  let answer;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    return ''; // a web page, not a reason
+  }
+  const said = [].concat(answer)[0];
+  return cleanString(said?.error?.message || said?.message || said?.error || said?.detail, 1000).replaceAll(key, '…').replace(/\s+/g, ' ').slice(0, 220);
+}
+
 async function readModels({ company, name, baseUrl }, key) {
-  const { check, query = '' } = COMPANIES.find((c) => c.id === company) || {};
+  const { check, query = '', headers } = COMPANIES.find((c) => c.id === company) || {};
   const ask = async (path) => {
-    const res = await publicFetch(`${baseUrl}${path}`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000) }).catch((err) => {
+    const res = await publicFetch(`${baseUrl}${path}`, { headers: { ...headers, Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000) }).catch((err) => {
       throw new HttpError(400, /blocked|resolve|supported|credentials/.test(err.message) ? err.message : `${name} could not be reached. Please try again.`);
     });
     const text = await res.text().catch(() => '');
+    if (res.status === 400 && /anthropic-workspace-id/.test(text)) {
+      throw new HttpError(400, `This key is not tied to one workspace. On the ${name} website, create a new key, choose one workspace under "Scope", and add that key here.`);
+    }
     if ([401, 403].includes(res.status) || (res.status === 400 && /key/i.test(text))) {
       throw new HttpError(400, `${name} did not accept this key. Copy the whole key and try again.`);
     }
-    if (!res.ok) throw new HttpError(400, `${name} answered with an error (${res.status}). Check the address, or try again later.`);
+    if (!res.ok) {
+      const reason = reasonIn(text, key);
+      throw new HttpError(400, `${name} answered with an error (${res.status})${reason ? `: ${reason}` : '. Check the address, or try again later.'}`);
+    }
     return text;
   };
   if (check) await ask(check);

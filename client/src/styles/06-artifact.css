@@ -50,7 +50,7 @@
   flex: 0 0 auto;
   padding: 14px 16px 14px 18px;
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(255, 244, 230, 0.03), transparent);
+  background: linear-gradient(180deg, rgba(248, 241, 237, 0.03), transparent);
 }
 
 .artifact-ident {
@@ -69,7 +69,7 @@
   height: 40px;
   border-radius: 12px;
   border: 1px solid var(--line-2);
-  background: rgba(255, 244, 230, 0.045);
+  background: rgba(248, 241, 237, 0.045);
 }
 
 .artifact-ident-text {
@@ -234,13 +234,13 @@
   min-height: 240px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
-  background: #21130c;
+  background: #22140f;
   box-shadow: 0 18px 44px -26px rgba(0, 0, 0, 0.85);
 }
 
 .artifact-frame-svg {
   background:
-    radial-gradient(70% 70% at 50% 40%, #2e1a0f, #170d08 75%);
+    radial-gradient(70% 70% at 50% 40%, #2f1b13, #180e0a 75%);
 }
 
 .artifact-doc {
@@ -249,8 +249,8 @@
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background:
-    linear-gradient(180deg, rgba(255, 244, 230, 0.025), rgba(255, 244, 230, 0.008)),
-    #20120b;
+    linear-gradient(180deg, rgba(248, 241, 237, 0.025), rgba(248, 241, 237, 0.008)),
+    #21130e;
   scrollbar-width: thin;
 }
 
@@ -264,7 +264,7 @@
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
-  background: #170d08;
+  background: #180e0a;
   scrollbar-width: thin;
 }
 
@@ -275,7 +275,7 @@
   font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 1.65;
-  color: #f1e2cf;
+  color: #e9dcd3;
   tab-size: 2;
   white-space: pre;
 }
@@ -292,7 +292,7 @@
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
-  background: #1d100a;
+  background: #1e120c;
   scrollbar-width: thin;
 }
 
@@ -316,7 +316,7 @@
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--amber);
-  background: #2f1c12;
+  background: #301e16;
   border-bottom: 1px solid var(--line-2);
 }
 
@@ -335,7 +335,7 @@
 }
 
 .artifact-table tbody tr:hover td {
-  background: rgba(255, 244, 230, 0.03);
+  background: rgba(248, 241, 237, 0.03);
   color: var(--text);
 }
 
@@ -373,5 +373,5 @@
   tab-size: 2;
   white-space: pre;
   overflow: auto;
-  background: #170d08 !important;
+  background: #180e0a !important;
 }

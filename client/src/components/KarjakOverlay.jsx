@@ -1,7 +1,7 @@
 import { X } from 'lucide-react';
 
 const COLOR_MAP = {
-  amber: { stroke: '#f6b76b', fill: 'rgba(246, 183, 107, 0.14)', text: '#ffe0ad' },
+  amber: { stroke: '#bf9274', fill: 'rgba(191, 146, 116, 0.14)', text: '#e4cdbd' },
   cyan: { stroke: '#9fe3e8', fill: 'rgba(159, 227, 232, 0.14)', text: '#d6f7fa' },
   mint: { stroke: '#9de8b8', fill: 'rgba(157, 232, 184, 0.14)', text: '#d0f7de' },
   violet: { stroke: '#d8bdf5', fill: 'rgba(216, 189, 245, 0.16)', text: '#efe1fc' },
