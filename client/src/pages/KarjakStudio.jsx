@@ -106,7 +106,7 @@ const BUILTIN_SANDBOX_HTML = `<!doctype html>
     const tasks = [
       { id: 1, title: 'Audit API latency under load', priority: 'high', done: false },
       { id: 2, title: 'Publish Q4 investor metrics deck', priority: 'high', done: false },
-      { id: 3, title: 'Verify Brevo transactional email SPF', priority: 'normal', done: true },
+      { id: 3, title: 'Check that the welcome email arrives', priority: 'normal', done: true },
     ];
     function render() {
       const q = document.getElementById('searchTasks').value.trim().toLowerCase();
@@ -1319,8 +1319,8 @@ export default function KarjakStudio() {
                     <Activity size={14} style={{ verticalAlign: -2 }} /> Zero-Retention Visual Stream
                   </strong>
                   <span className="sd-event-detail">
-                    Live frames from your screen or camera (<code>getDisplayMedia</code> / <code>getUserMedia</code>) are sent transiently in memory
-                    directly to the AI that answers you (Gemini first, unless you chose another model) and never written to MongoDB or disk. Toggle Vision Blindfold anytime to freeze frames.
+                    Live frames from your screen or camera go directly to the AI that answers you (Gemini first, unless you chose another model) and are
+                    never stored. Toggle Vision Blindfold anytime to freeze frames.
                   </span>
                 </div>
 

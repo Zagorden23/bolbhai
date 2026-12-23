@@ -57,20 +57,20 @@ const CAPABILITIES = [
     icon: Layers,
     tint: 'mint',
     title: 'Real Working Artifacts & Routines',
-    text: 'Builds self-contained HTML apps, dashboards, SVGs, and reports — auto-mounted straight onto the Karjak Live Stage and saved in MongoDB.',
+    text: 'Builds self-contained HTML apps, dashboards, SVGs, and reports — auto-mounted straight onto the Karjak Live Stage and saved in your Library.',
   },
   {
     icon: Clock,
     tint: 'orange',
     title: '24/7 Autopilot & Flight Recorder',
-    text: 'Schedule recurring briefs with Brevo email delivery, replay saved /run routines, and export Markdown Flight Recorder audit logs.',
+    text: 'Schedule recurring briefs that reach you by email, replay saved /run routines, and download a Flight Recorder log of every step.',
   },
 ];
 
 const MODES = [
   { id: 'guide', icon: Eye, name: 'Guide (Show)', line: 'Visual boxes, arrows & step badges without touching controls.', color: '#9fe3e8' },
   { id: 'act', icon: MousePointerClick, name: 'Act (Do)', line: 'Dedicated AI cursor + live execution with Human-in-the-Loop Guard.', color: '#bf9274' },
-  { id: 'agent', icon: Zap, name: 'Agent', line: 'All 23 live tools chained autonomously end to end.', color: '#9de8b8' },
+  { id: 'agent', icon: Zap, name: 'Agent', line: 'All live tools chained autonomously end to end.', color: '#9de8b8' },
   { id: 'research', icon: Compass, name: 'Research', line: 'Multi-source web verification with inline citations.', color: '#aac9f0' },
   { id: 'create', icon: Sparkles, name: 'Create', line: 'Complete interactive HTML apps, charts, SVGs & docs.', color: '#d8bdf5' },
   { id: 'chat', icon: MessageSquare, name: 'Chat', line: 'Fast direct answers with search and code sandbox.', color: '#ffaac6' },
@@ -176,8 +176,8 @@ export default function Landing() {
               See your screen. Hear your voice. <em>Get it done live.</em>
             </h1>
             <p className="hero-sub">
-              <BrandName /> is a full-stack MERN AI agentic platform built for real-time screen vision, on-screen visual guidance,
-              autonomous cursor execution, human-in-the-loop safety confirmations, sandboxed code, and scheduled autopilot.
+              <BrandName /> is an AI agent that sees your screen, shows you what to press or does it for you, asks before sensitive
+              steps, and keeps working for you on a schedule.
             </p>
             <div className="hero-cta">
               <Link to={user ? '/karjak' : '/signup'} className="btn btn-primary btn-lg">
@@ -194,10 +194,10 @@ export default function Landing() {
                 <span style={{ background: '#d8bdf5' }}>S</span>
               </div>
               <p>
-                <strong>Live backend status:</strong>{' '}
+                <strong>Live status:</strong>{' '}
                 {liveStatus ? (
                   <>
-                    MongoDB {liveStatus.db ? 'connected' : 'offline'} ·{' '}
+                    {liveStatus.db ? 'online' : 'database offline'} ·{' '}
                     {liveStatus.providerConfigured ? `${liveStatus.modelCount || 5} live AI models ready` : 'Bring any free AI account'} · v{liveStatus.version}
                   </>
                 ) : (
@@ -312,13 +312,13 @@ export default function Landing() {
 
         <section id="capabilities" className="section">
           <div className="section-head">
-            <span className="section-kicker">Real Architecture</span>
+            <span className="section-kicker">What it can do</span>
             <h2>
               Real tools, real runs.
               <br />
               <em>Zero fake demos.</em>
             </h2>
-            <p>Every tool, overlay, cursor action, safety confirmation, and schedule executes live through Express, MongoDB, React, and Gemini.</p>
+            <p>Every tool, overlay, cursor action, safety confirmation, and schedule really runs.</p>
           </div>
           <div className="bento">
             {CAPABILITIES.map((cap) => {
@@ -367,7 +367,7 @@ export default function Landing() {
               Save a routine once. <em>Run it anytime.</em>
             </h2>
             <p>
-              Trigger any multi-step workflow with <code>/run</code> from the Karjak Capsule, or schedule it daily/weekly with Brevo email delivery and a full Flight Recorder audit log.
+              Trigger any multi-step workflow with <code>/run</code> from the Karjak Capsule, or schedule it daily or weekly, with the result in your email and every step in the Flight Recorder.
             </p>
             <div className="autopilot-band-cta">
               <Link to={user ? '/karjak' : '/signup'} className="btn btn-primary btn-lg">
@@ -381,7 +381,7 @@ export default function Landing() {
                 <ArrowRight size={17} />
               </Link>
               <span className="autopilot-note">
-                <Check size={14} /> Pure JS/JSX MERN · Render-ready
+                <Check size={14} /> Free AI models included
               </span>
             </div>
           </div>
@@ -392,7 +392,7 @@ export default function Landing() {
         <div className="landing-foot-inner">
           <div className="foot-brand">
             <Logo size={28} />
-            <p>Real-time screen-aware autonomous AI workspace powered by MERN + Gemini Vision + Karjak overlays.</p>
+            <p>The autonomous AI agent that sees your screen and gets things done.</p>
           </div>
           <div className="foot-links">
             <div>

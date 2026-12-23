@@ -1143,7 +1143,7 @@ export default function Settings() {
                     <div className="status-tile-copy">
                       <span className="status-tile-label">Database</span>
                       <strong>{status ? (dbOk ? 'Connected' : 'Disconnected') : '—'}</strong>
-                      <em>{dbOk ? 'MongoDB is storing your workspace' : 'Check the database connection'}</em>
+                      <em>{dbOk ? 'Your workspace is being saved' : 'Check the database connection'}</em>
                     </div>
                     <span className="status-dot" />
                   </div>
