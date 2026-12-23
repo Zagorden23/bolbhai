@@ -1,6 +1,6 @@
 # BolBhai — an autonomous interactive AI agent
 
-BolBhai is an autonomous interactive AI agent platform built on **MERN (MongoDB, Express, React 19, Node.js)** in pure **JavaScript / JSX**, and the AI agentic functional part is in **Python**.
+BolBhai is an autonomous interactive AI agent platform built on **MERN (MongoDB, Express, React 19, Node.js)** in pure **JavaScript / JSX**.
 
 It sees your screen, listens to your voice and gets things done, in your browser and on your own devices.
 
