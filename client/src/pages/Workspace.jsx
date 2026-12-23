@@ -9,6 +9,7 @@ import {
   BookOpen,
   Brain,
   CalendarClock,
+  Camera,
   Clock,
   Compass,
   ExternalLink,
@@ -43,7 +44,7 @@ import { ChatComputer } from '../components/ComputerStage.jsx';
 import CompanionCursor from '../components/CompanionCursor.jsx';
 import KarjakOverlay from '../components/KarjakOverlay.jsx';
 import { useApp } from '../context/AppContext.jsx';
-import { api, streamChat } from '../lib/api.js';
+import { api, followRun, newRunId, streamChat } from '../lib/api.js';
 import { modelName } from '../lib/models.js';
 import { micProblem, mustRecord, startDictation } from '../lib/voice.js';
 import {
@@ -283,10 +284,12 @@ export default function Workspace() {
   routeIdRef.current = id || null;
   const assistantIdRef = useRef(null);
   const abortRef = useRef(null);
+  const runIdRef = useRef(''); // the run on screen, for Stop
   const runSeq = useRef(0);
   const skipLoadRef = useRef(null);
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
+  const cameraInputRef = useRef(null);
   const scrollRef = useRef(null);
   const stickRef = useRef(true);
   const recRef = useRef(null);
@@ -376,6 +379,14 @@ export default function Workspace() {
         stickRef.current = true;
         setShowJump(false);
         setLoading(false);
+        // Still being answered (the phone locked, or another device asked): show it live again.
+        api
+          .get('/chat/active')
+          .then(({ runs }) => {
+            const run = runs.find((r) => r.conversationId === id);
+            if (alive && run && !streamingRef.current) sendMessage('', { resume: run });
+          })
+          .catch(() => {});
       })
       .catch((err) => {
         if (!alive) return;
@@ -491,6 +502,7 @@ export default function Workspace() {
 
   const uploadFiles = async (fileList, fields = {}) => {
     const files = Array.from(fileList || []);
+    let uploaded = 0;
     for (const file of files) {
       if (attachmentsRef.current.length >= 6) {
         notify('You can attach up to 6 files to one message.', 'warning');
@@ -517,6 +529,7 @@ export default function Workspace() {
       setAttachments((prev) => [...prev, optimistic]);
       try {
         const data = await api.upload('/assets', file, fields);
+        uploaded += 1;
         setAttachments((prev) => prev.map((a) => (a.tempId === tempId ? { ...data.asset, preview: preview || undefined } : a)));
       } catch (err) {
         notify(err?.message || `Could not upload ${file.name || 'file'}.`, 'error');
@@ -525,6 +538,7 @@ export default function Workspace() {
         if (preview) setTimeout(() => URL.revokeObjectURL(preview), 120000);
       }
     }
+    return uploaded;
   };
 
   const removeAttachment = (key) => {
@@ -650,10 +664,26 @@ export default function Workspace() {
     }
   };
 
+  // Phones and tablets have no screen sharing, so the same button takes a photo with the camera.
+  const canShareScreen = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
+
+  const capturePhoto = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setCapturing(true);
+    try {
+      const uploaded = await uploadFiles([file], { source: 'screen' });
+      if (uploaded) notify('Photo captured — tell BolBhai what to look for.', 'success');
+    } finally {
+      setCapturing(false);
+    }
+  };
+
   const captureScreen = async () => {
     if (capturing) return;
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      notify('Screen capture is not available in this browser.', 'warning');
+    if (!canShareScreen) {
+      cameraInputRef.current?.click();
       return;
     }
     setCapturing(true);
@@ -693,8 +723,8 @@ export default function Workspace() {
       const file = new File([blob], `screen-${Date.now()}.jpg`, { type: 'image/jpeg' });
       stream.getTracks().forEach((t) => t.stop());
       stream = null;
-      await uploadFiles([file], { source: 'screen' });
-      notify('Screen captured — tell BolBhai what to look for.', 'success');
+      const uploaded = await uploadFiles([file], { source: 'screen' });
+      if (uploaded) notify('Screen captured — tell BolBhai what to look for.', 'success');
     } catch (err) {
       stream?.getTracks?.().forEach((t) => t.stop());
       if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
@@ -749,21 +779,22 @@ export default function Workspace() {
   /* ------------------------------------------------------------------ */
 
   const sendMessage = async (overrideText, overrides = {}) => {
-    if (streamingRef.current || loading) return;
-    const text = String(overrideText !== undefined ? overrideText : input).trim();
-    const current = attachmentsRef.current;
+    const { resume } = overrides; // a run that is already going: only show it
+    if (streamingRef.current || (loading && !resume)) return;
+    const text = resume ? '' : String(overrideText !== undefined ? overrideText : input).trim();
+    const current = resume ? [] : attachmentsRef.current;
     if (current.some((a) => a.uploading)) {
       notify('Hold on — attachments are still uploading.', 'warning');
       return;
     }
     const ready = current.filter((a) => a.id);
-    if (!text && !ready.length) return;
+    if (!resume && !text && !ready.length) return;
     if (text.length > MAX_MESSAGE) {
       notify('Message is too long (max 200,000 characters).', 'warning');
       return;
     }
 
-    const nextMode = overrides.mode || modeRef.current || 'agent';
+    const nextMode = resume?.mode || overrides.mode || modeRef.current || 'agent';
     const nextModel = overrides.model !== undefined ? overrides.model : modelRef.current || '';
     if (overrides.mode && overrides.mode !== modeRef.current) {
       modeRef.current = overrides.mode;
@@ -798,10 +829,12 @@ export default function Workspace() {
       createdAt: new Date().toISOString(),
     };
 
-    setInput('');
-    setAttachments([]);
-    attachmentsRef.current = [];
-    setMessages((prev) => [...prev, optimisticUser, stub]);
+    if (!resume) {
+      setInput('');
+      setAttachments([]);
+      attachmentsRef.current = [];
+    }
+    setMessages((prev) => (resume ? [...prev, stub] : [...prev, optimisticUser, stub]));
     assistantIdRef.current = tempAssistantId;
     streamingRef.current = true;
     setStreaming(true);
@@ -829,6 +862,8 @@ export default function Workspace() {
     const token = (runSeq.current += 1);
     const controller = new AbortController();
     abortRef.current = controller;
+    const runId = resume?.runId || newRunId();
+    runIdRef.current = runId;
 
     const patchAssistant = (pid, updater) => {
       if (!pid) return;
@@ -1038,24 +1073,32 @@ export default function Workspace() {
       }
     };
 
+    const watch = {
+      signal: controller.signal,
+      onEvent: (ev) => {
+        if (runSeq.current === token) handleEvent(ev);
+      },
+    };
     try {
-      await streamChat(
-        {
-          conversationId: convoIdRef.current || undefined,
-          message: text,
-          mode: nextMode,
-          model: nextModel, // '' is Auto
-          effort,
-          attachments: ready.map((a) => a.id),
-          timezone: localTimezone(),
-        },
-        {
-          signal: controller.signal,
-          onEvent: (ev) => {
-            if (runSeq.current === token) handleEvent(ev);
-          },
-        },
-      );
+      try {
+        await (resume
+          ? followRun(runId, watch)
+          : streamChat(
+              {
+                runId,
+                conversationId: convoIdRef.current || undefined,
+                message: text,
+                mode: nextMode,
+                model: nextModel, // '' is Auto
+                effort,
+                attachments: ready.map((a) => a.id),
+                timezone: localTimezone(),
+              },
+              watch,
+            ));
+      } catch (err) {
+        if (err?.code !== 'run_gone') throw err; // it ended while we were away: the saved answer is loaded below
+      }
       if (runSeq.current !== token) return;
       streamingRef.current = false;
       setStreaming(false);
@@ -1132,6 +1175,7 @@ export default function Workspace() {
   const stopRun = () => {
     if (!streamingRef.current) return;
     setStatusNote('Stopping…');
+    api.post('/chat/stop', { runId: runIdRef.current }).catch((err) => notify(err.message, 'error'));
     try {
       abortRef.current?.abort();
     } catch {
@@ -1501,15 +1545,16 @@ export default function Workspace() {
                         e.target.value = '';
                       }}
                     />
+                    <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" hidden onChange={capturePhoto} />
                     <button
                       type="button"
                       className={cn('composer-tool', capturing && 'is-active')}
                       onClick={captureScreen}
                       disabled={capturing}
-                      title="Capture a frame of your screen"
-                      aria-label="Capture a frame of your screen"
+                      title={canShareScreen ? 'Capture a frame of your screen' : 'Take a photo with your camera'}
+                      aria-label={canShareScreen ? 'Capture a frame of your screen' : 'Take a photo with your camera'}
                     >
-                      {capturing ? <Loader2 size={16} className="spin" /> : <MonitorUp size={16} />}
+                      {capturing ? <Loader2 size={16} className="spin" /> : canShareScreen ? <MonitorUp size={16} /> : <Camera size={16} />}
                     </button>
                     <button
                       type="button"

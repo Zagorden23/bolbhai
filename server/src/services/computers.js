@@ -45,6 +45,26 @@ export async function addDevice(user, name) {
   return { token, id: String(device._id) };
 }
 
+/** The id of the user's computer or phone called `name`; without a name, the selected one. */
+export async function deviceId(user, name) {
+  const want = cleanString(name, 40).toLowerCase();
+  if (!want) return activeDevice(user);
+  const devices = await Device.find({ userId: user._id }).lean();
+  const found = devices.find((d) => d.name.toLowerCase() === want) || devices.find((d) => d.name.toLowerCase().includes(want));
+  if (!found) throw new Error(`There is no device called "${name}". The user's devices: ${devices.map((d) => d.name).join(', ') || 'none yet'}.`);
+  return String(found._id);
+}
+
+const KINDS = ['phone', 'tablet', 'computer'];
+const SYSTEMS = ['ios', 'android', 'windows', 'mac', 'linux', 'chromeos'];
+
+/** What the user is holding, as their browser says it; a browser that says nothing is judged by its name. */
+export function heldDevice(said, agent = '') {
+  if (KINDS.includes(said?.kind)) return { kind: said.kind, os: SYSTEMS.includes(said.os) ? said.os : '' };
+  const os = /iPhone|iPad|iPod/.test(agent) ? 'ios' : /Android/.test(agent) ? 'android' : '';
+  return { kind: /iPad/.test(agent) ? 'tablet' : os || /Mobile/.test(agent) ? 'phone' : 'computer', os };
+}
+
 export async function selectDevice(user, id) {
   await setPrefs(user._id, { computerMode: 'physical', deviceId: id });
 }

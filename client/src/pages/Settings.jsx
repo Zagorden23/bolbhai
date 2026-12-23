@@ -899,7 +899,7 @@ export default function Settings() {
                         <strong>Computer for {withBrand('BolBhai')}</strong>
                         <span>Applies at once, on all your devices.</span>
                       </div>
-                      <div className="pref-toggle-row">
+                      <div className="pref-toggle-row pref-computer-row">
                         <span className="pref-toggle-icon tint-cyan">
                           <Laptop size={17} />
                         </span>
@@ -908,7 +908,7 @@ export default function Settings() {
                           <span>
                             {computerMode === 'cloud'
                               ? 'A private computer in the cloud. Nothing to install, and every device you sign in on sees the same one.'
-                              : `Your own PCs, connected with the bridge: ${bridge.devices.length || 'none'} so far. Only the one marked "In use" is operated.`}{' '}
+                              : `Your own devices, connected with the bridge: ${bridge.devices.length || 'none'} so far. Only the one marked "In use" is operated.`}{' '}
                             <Link to="/karjak" state={{ stage: 'desktop' }}>
                               Open My Computer
                             </Link>

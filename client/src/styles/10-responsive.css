@@ -966,6 +966,19 @@
     margin-top: 1px;
   }
 
+  /* The computer row has a two-way switch instead: it gets its own line under the text. */
+  .pref-toggle-row.pref-computer-row {
+    flex-wrap: wrap;
+  }
+
+  .pref-computer-row .pref-toggle-copy {
+    flex-basis: calc(100% - 46px);
+  }
+
+  .pref-computer-row .segmented {
+    margin-left: 46px;
+  }
+
   .autopilot-band-cta {
     flex-direction: column;
     align-items: stretch;

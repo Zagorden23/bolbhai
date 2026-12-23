@@ -14,8 +14,10 @@ import {
   deliverDesktopResult,
   pollForCommand,
   refreshEngines,
+  sendDesktopCommand,
   stopRuns,
 } from '../services/desktopBridge.js';
+import { desktopCommand, screenAnswer } from '../services/tools.js';
 
 export const bridgeRouter = Router();
 
@@ -72,6 +74,32 @@ bridgeRouter.delete(
   asyncHandler(async (req, res) => {
     await removeDevice(req.user, req.params.id);
     res.json({ ok: true });
+  }),
+);
+
+// The user controls one of their own devices from wherever they are signed in. Pictures pass through, unstored.
+bridgeRouter.post(
+  '/devices/:id/control',
+  requireAuth,
+  ownDevice,
+  asyncHandler(async (req, res) => {
+    let command;
+    try {
+      command = desktopCommand(req.body);
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+    if (!bridgeStatus(req.params.id).online) throw new HttpError(409, 'That device is not connected. Start the bridge on it again.');
+    let result;
+    try {
+      // remote: the user's own action. fresh: bridges older than 2.0 do not know "remote".
+      result = await sendDesktopCommand(req.params.id, { ...command, remote: true, fresh: true, runId: 'you' }, { timeoutMs: 30_000 });
+    } catch (err) {
+      throw new HttpError(504, err.message);
+    }
+    if (!result?.ok) throw new HttpError(409, cleanString(result?.error || 'The device could not do that.', 300));
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(screenAnswer(result, req.body.have));
   }),
 );
 

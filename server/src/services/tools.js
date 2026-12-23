@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import { once } from 'node:events';
 import net from 'node:net';
@@ -11,7 +12,7 @@ import { Schedule } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
 import { cloudCommand } from './cloudComputer.js';
-import { activeDevice, computerMode } from './computers.js';
+import { computerMode, deviceId } from './computers.js';
 import { implFiles } from './pcFiles.js';
 import { sendDesktopCommand } from './desktopBridge.js';
 import { computeNextRun, normalizeTimezone, parseTime, describeSchedule } from '../utils/scheduleUtils.js';
@@ -260,7 +261,8 @@ export const TOOL_SPECS = {
           type: 'string',
           enum: ['screenshot', 'click', 'double_click', 'right_click', 'move', 'scroll', 'type', 'key', 'open', 'wait'],
         },
-        computer: { type: 'string', enum: ['own', 'cloud'], description: 'own = the user\'s real computer, cloud = their cloud computer. Left out: the one the user selected.' },
+        computer: { type: 'string', enum: ['own', 'cloud'], description: 'own = one of the user\'s real computers or phones, cloud = their cloud computer. Left out: the one the user selected.' },
+        device: { type: 'string', description: 'With computer "own": the name of the connected computer or phone to use. Left out: the selected one.' },
         x: { type: 'number', description: 'Normalized X (0-1000) for click/move/scroll.' },
         y: { type: 'number', description: 'Normalized Y (0-1000) for click/move/scroll.' },
         text: { type: 'string', description: 'Text to type (action=type).' },
@@ -282,6 +284,7 @@ export const TOOL_SPECS = {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['find', 'list', 'open', 'move', 'delete'] },
+        device: { type: 'string', description: 'Name of the connected computer to use. Left out: the selected one.' },
         query: { type: 'string', description: 'For action=find: one or two words from the name, e.g. "fifa 27". Not the words "file" or "folder".' },
         path: { type: 'string', description: 'Full path, e.g. "D:\\Games\\old.zip". For find: the drive or folder to search, e.g. "D:\\" (left out: all drives).' },
         to: { type: 'string', description: 'For action=move: the new full path, including the name.' },
@@ -1213,30 +1216,30 @@ const DESKTOP_POINT_ACTIONS = ['click', 'double_click', 'right_click', 'move', '
 const DESKTOP_ACTIONS = ['screenshot', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'wait'];
 
 /** Which computer an action is for: the one the AI was asked about, or the one the user selected. */
-function pickComputer(user, wanted) {
+function pickComputer(user, wanted, device) {
   const selected = computerMode(user);
-  if (wanted === 'own') return 'physical';
+  if (wanted === 'own' || (device && wanted !== 'cloud')) return 'physical';
   if (wanted === 'cloud' && selected !== 'cloud') {
     throw new Error('The user chose to use only their own computers. They can switch the cloud computer on in Karjak Live → My Computer.');
   }
   return selected;
 }
 
-async function implDesktop(args, ctx) {
-  if (ctx.unattended) throw new Error('Desktop control is off in unattended Autopilot runs: nobody is there to watch or stop it.');
+/** What a screenshot from a bridge must look like before it is shown or sent on. */
+const SCREEN_IMAGE = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+
+/** A screen action as the bridge takes it, checked: the same for the AI and for the user's remote control. */
+export function desktopCommand(args = {}) {
   const action = DESKTOP_ACTIONS.includes(args.action) ? args.action : null;
   if (!action) throw new Error(`Invalid desktop action. Use one of: ${DESKTOP_ACTIONS.join(', ')}.`);
-  const label = cleanString(args.target_label || '', 120);
-  // runId + fresh let the bridge tell "the user took over" apart from "a new run started" or "the user just approved".
-  const cmd = { action, label, runId: String(ctx.runId || ''), fresh: Boolean(ctx.userApproved) };
-  ctx.userApproved = false;
-  if (action === 'scroll' && args.x == null && args.y == null) Object.assign(args, { x: 500, y: 500 }); // the middle of the screen
+  const cmd = { action, label: cleanString(args.target_label || '', 120) };
+  const at = action === 'scroll' && args.x == null && args.y == null ? { x: 500, y: 500 } : args; // the middle of the screen
   if (DESKTOP_POINT_ACTIONS.includes(action)) {
-    if (!Number.isFinite(Number(args.x)) || !Number.isFinite(Number(args.y))) {
+    if (!Number.isFinite(Number(at.x)) || !Number.isFinite(Number(at.y))) {
       throw new Error('x and y (0-1000, from the latest screenshot) are required for this action.');
     }
-    cmd.x = clampNorm(args.x);
-    cmd.y = clampNorm(args.y);
+    cmd.x = clampNorm(at.x);
+    cmd.y = clampNorm(at.y);
   }
   if (action === 'scroll') {
     cmd.direction = args.direction === 'up' ? 'up' : 'down';
@@ -1258,18 +1261,35 @@ async function implDesktop(args, ctx) {
     }
   }
   if (action === 'wait') cmd.ms = clampInt(args.ms, 200, 10000, 1000);
+  return cmd;
+}
 
-  const cloud = pickComputer(ctx.user, args.computer) === 'cloud';
+/** What the user's remote control gets back. A picture it already has (`tag`) is left out: the host allows 5 GB a month. */
+export function screenAnswer(result, have) {
+  const image = SCREEN_IMAGE.test(result.image) ? result.image : '';
+  const tag = crypto.createHash('sha1').update(image).digest('base64url');
+  return { image: tag === have ? '' : image, tag, width: Number(result.width) || 0, height: Number(result.height) || 0 };
+}
+
+async function implDesktop(args, ctx) {
+  if (ctx.unattended) throw new Error('Desktop control is off in unattended Autopilot runs: nobody is there to watch or stop it.');
+  // runId + fresh let the bridge tell "the user took over" apart from "a new run started" or "the user just approved".
+  const cmd = { ...desktopCommand(args), runId: String(ctx.runId || ''), fresh: Boolean(ctx.userApproved) };
+  ctx.userApproved = false;
+  const { action, label } = cmd;
+
+  const cloud = pickComputer(ctx.user, args.computer, args.device) === 'cloud';
+  const device = cloud ? '' : await deviceId(ctx.user, args.device);
   const result = cloud
     ? await cloudCommand(ctx.user, cmd, { signal: ctx.signal, onStatus: (message) => ctx.emit?.({ type: 'status', message }) })
-    : await sendDesktopCommand(activeDevice(ctx.user), cmd, { signal: ctx.signal });
+    : await sendDesktopCommand(device, cmd, { signal: ctx.signal });
   if (!result?.ok) throw new Error(cleanString(result?.error || 'The desktop action failed.', 300));
-  const image = typeof result.image === 'string' && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(result.image) ? result.image : null;
+  const image = typeof result.image === 'string' && SCREEN_IMAGE.test(result.image) ? result.image : null;
   const width = clampInt(result.width, 1, 10000, 0);
   const height = clampInt(result.height, 1, 10000, 0);
   // The browser already has the cloud computer's live picture, so only the action is sent for that one.
   if (image) ctx.screenShown = true;
-  if (image) ctx.emit?.({ type: 'desktop_frame', cloud, image: cloud ? '' : image, action, x: cmd.x, y: cmd.y, label, width, height });
+  if (image) ctx.emit?.({ type: 'desktop_frame', cloud, device, image: cloud ? '' : image, action, x: cmd.x, y: cmd.y, label, width, height });
   return {
     content: {
       ok: true,

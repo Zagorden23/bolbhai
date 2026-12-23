@@ -139,9 +139,47 @@ export async function createVoicePass({ user, timezone, attempt = 0 }) {
 
 const WAV_BASE64 = /^UklGR[A-Za-z0-9+/]+={0,2}$/;
 
+// Words a speech model would otherwise mishear.
+const VOCABULARY = ['BolBhai', 'Karjak', 'Autopilot'];
+
+/**
+ * Gemini Transcribe 1: Google's dedicated speech-to-text model (free tier, 93 languages, mixes Hindi and English in
+ * one sentence). `store: false` keeps the recording off Google's side as well. Returns '' when nobody speaks.
+ */
+async function viaTranscribeModel(audio) {
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST',
+    headers: { 'x-goog-api-key': GEMINI_API_KEY, 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(45_000),
+    body: JSON.stringify({
+      model: 'gemini-transcribe-1',
+      store: false,
+      input: [{ type: 'audio', data: audio, mime_type: 'audio/wav' }],
+      generation_config: { transcription_config: { custom_vocabulary: VOCABULARY } },
+    }),
+  });
+  if (!res.ok) throw new Error(`transcribe ${res.status}`);
+  const data = await res.json();
+  return (data.steps ?? [])
+    .filter((s) => s.type === 'model_output')
+    .flatMap((s) => s.content ?? [])
+    .filter((c) => c.type === 'text')
+    .map((c) => c.text)
+    .join(' ')
+    .trim();
+}
+
 /** Writes down what is said in a short WAV recording (base64). The recording itself is not stored. */
 export async function transcribe(audio) {
   if (typeof audio !== 'string' || !WAV_BASE64.test(audio)) throw new HttpError(400, 'That is not a voice recording.');
+  if (GEMINI_API_KEY) {
+    // The dedicated model has its own free limit; when it is used up or unavailable, a chat model does the same job.
+    try {
+      return await viaTranscribeModel(audio);
+    } catch {
+      /* fall through to the chat model */
+    }
+  }
   const text = [
     'Write down exactly what the person in this recording says, in the language and script they would write it in themselves, with normal punctuation.',
     'Do not answer it, translate it or add anything. If nobody speaks, reply with exactly [nothing].',

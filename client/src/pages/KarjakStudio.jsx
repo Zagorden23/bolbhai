@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   AppWindow,
   BookmarkPlus,
+  Camera,
   Download,
   Eraser,
   Eye,
@@ -38,7 +39,7 @@ import { EffortPicker } from '../components/ModelPicker.jsx';
 import { BrandName, withBrand } from '../components/Logo.jsx';
 import Orrery from '../components/Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
-import { api, streamChat } from '../lib/api.js';
+import { api, followRun, newRunId, streamChat } from '../lib/api.js';
 import { useComputer } from '../lib/useComputer.js';
 import { EFFORTS } from '../lib/models.js';
 import { cn, formatDuration, localTimezone, speakText, timeAgo } from '../lib/utils.js';
@@ -235,6 +236,7 @@ export default function KarjakStudio() {
   const [stageSource, setStageSource] = useState(location.state?.stage || 'sandbox');
   const [visionHeld, setVisionHeld] = useState(Boolean(location.state?.visionHeld));
   const [screenActive, setScreenActive] = useState(false);
+  const [screenKind, setScreenKind] = useState('screen'); // 'screen' or 'camera'
   const [screenStats, setScreenStats] = useState({ resolution: '', deltaPct: 0, framesSampled: 0 });
 
   // Interactive Sandbox state
@@ -272,6 +274,7 @@ export default function KarjakStudio() {
   const iframeRef = useRef(null);
   const prevPixelsRef = useRef(null);
   const abortRef = useRef(null);
+  const runIdRef = useRef(''); // the run on screen, for Stop
   const feedEndRef = useRef(null);
   const launchHandledRef = useRef(false);
 
@@ -326,6 +329,7 @@ export default function KarjakStudio() {
 
   const onCloud = desktopFrame ? desktopFrame.cloud : desktop.mode === 'cloud'; // the one BolBhai used last
   const desktopReady = onCloud ? desktop.cloud?.state === 'running' : desktop.online;
+  const canShareScreen = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
   /* Listen for live DOM snapshots from the sandbox iframe */
   useEffect(() => {
     const onMsg = (ev) => {
@@ -405,19 +409,23 @@ export default function KarjakStudio() {
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, streaming]);
 
-  /* Live Screen Share start / stop */
-  const startScreenStream = async () => {
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      notify('Live screen sharing requires a modern desktop browser (Chrome, Edge, Firefox).', 'warning');
+  /* Live Screen Share or Camera start / stop. Phones have no screen sharing, so they use the camera. */
+  const startScreenStream = async (kind = 'screen') => {
+    const wantCamera = kind === 'camera' || !canShareScreen;
+    if (!navigator.mediaDevices || (wantCamera ? !navigator.mediaDevices.getUserMedia : !navigator.mediaDevices.getDisplayMedia)) {
+      notify('Live vision needs a camera or screen sharing in this browser.', 'warning');
       return;
     }
     try {
       streamRef.current?.getTracks?.().forEach((t) => t.stop());
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 15, max: 30 } },
-        audio: false,
-      });
+      const stream = wantCamera
+        ? await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+        : await navigator.mediaDevices.getDisplayMedia({
+            video: { frameRate: { ideal: 15, max: 30 } },
+            audio: false,
+          });
       streamRef.current = stream;
+      setScreenKind(wantCamera ? 'camera' : 'screen');
       setStageSource('screen');
       setScreenActive(true);
       setVisionHeld(false);
@@ -435,10 +443,10 @@ export default function KarjakStudio() {
           videoRef.current.play().catch(() => {});
         }
       });
-      notify('Live screen vision connected — zero frame retention active.', 'success');
+      notify(wantCamera ? 'Live camera vision connected — zero frame retention active.' : 'Live screen vision connected — zero frame retention active.', 'success');
     } catch (err) {
       if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
-        notify(err?.message || 'Could not start live screen stream.', 'error');
+        notify(err?.message || (wantCamera ? 'Could not start the camera.' : 'Could not start live screen stream.'), 'error');
       }
     }
   };
@@ -488,8 +496,14 @@ export default function KarjakStudio() {
     }
   };
 
-  const stopRun = () => {
+  // Ending a run is a request to the server; aborting the stream only stops watching it.
+  const endRun = () => {
+    if (abortRef.current) api.post('/chat/stop', { runId: runIdRef.current }).catch(() => {});
     abortRef.current?.abort();
+  };
+
+  const stopRun = () => {
+    endRun();
     setStreaming(false);
     setStatusNote('');
     setApprovals([]);
@@ -498,8 +512,9 @@ export default function KarjakStudio() {
 
   /* Handle real SSE Karjak execution */
   const sendCommand = async (rawText, overrideOpts = {}) => {
-    const trimmed = String(rawText ?? input).trim();
-    if (!trimmed) return;
+    const { resume } = overrideOpts; // a run that is already going: only show it
+    const trimmed = resume ? '' : String(rawText ?? input).trim();
+    if (!trimmed && !resume) return;
 
     // Built-in Karjak slash commands
     if (trimmed.startsWith('/')) {
@@ -561,11 +576,11 @@ export default function KarjakStudio() {
 
     // Mid-task interruption & steering: cleanly abort active stream before launching new instruction
     if (streaming) {
-      abortRef.current?.abort();
+      endRun();
       setApprovals([]);
     }
 
-    const activeMode = overrideOpts.mode || mode;
+    const activeMode = resume?.mode || overrideOpts.mode || mode;
     const activeEffort = overrideOpts.effort || effort;
     const inlineFrame = captureLiveFrameDataUrl();
     const screenContext = {
@@ -578,10 +593,21 @@ export default function KarjakStudio() {
               : 'desktop-not-connected'
           : stageSource === 'screen'
             ? screenActive
-              ? 'live-screen-stream'
+              ? screenKind === 'camera'
+                ? 'live-camera-stream'
+                : 'live-screen-stream'
               : 'screen-idle'
             : 'interactive-sandbox',
-      label: stageSource === 'desktop' ? (onCloud ? 'Cloud computer' : 'User computer via desktop bridge') : stageSource === 'screen' ? 'User Shared Screen' : sandboxTitle,
+      label:
+        stageSource === 'desktop'
+          ? onCloud
+            ? 'Cloud computer'
+            : 'User computer via desktop bridge'
+          : stageSource === 'screen'
+            ? screenKind === 'camera' && screenActive
+              ? 'User Camera'
+              : 'User Shared Screen'
+            : sandboxTitle,
       resolution: stageSource === 'screen' ? screenStats.resolution : 'interactive-iframe',
       visionHeld,
       interactiveElements: stageSource === 'sandbox' ? domElements : [],
@@ -604,7 +630,7 @@ export default function KarjakStudio() {
       createdAt: new Date().toISOString(),
     };
 
-    setInput('');
+    if (!resume) setInput('');
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
     setStreaming(true);
     setStatusNote(inlineFrame ? 'Analyzing live screen frame…' : 'Thinking…');
@@ -612,6 +638,8 @@ export default function KarjakStudio() {
 
     const ac = new AbortController();
     abortRef.current = ac;
+    const runId = resume?.runId || newRunId();
+    runIdRef.current = runId;
     let accumulatedText = '';
 
     const updateAssistant = (updater) => {
@@ -619,23 +647,13 @@ export default function KarjakStudio() {
     };
 
     try {
-      await streamChat(
-        {
-          conversationId,
-          message: trimmed,
-          mode: activeMode,
-          effort: activeEffort,
-          guardMode,
-          timezone: localTimezone(),
-          inlineFrame,
-          screenContext,
-        },
-        {
+      const watch = {
           signal: ac.signal,
           onEvent(ev) {
             if (ev.type === 'meta') {
               if (ev.conversationId) setConversationId(ev.conversationId);
               setLastModel(ev.modelName || '');
+              if (resume) setMessages((prev) => prev.map((m) => (m.id === userMsg.id ? { ...m, content: ev.userMessage?.content || '' } : m)));
               updateAssistant((m) => ({ ...m, model: ev.model, modelName: ev.modelName }));
             } else if (ev.type === 'status') {
               setStatusNote(ev.message || 'Working…');
@@ -728,8 +746,13 @@ export default function KarjakStudio() {
               }
             }
           },
-        },
-      );
+      };
+      await (resume
+        ? followRun(runId, watch)
+        : streamChat(
+            { runId, conversationId, message: trimmed, mode: activeMode, effort: activeEffort, guardMode, timezone: localTimezone(), inlineFrame, screenContext },
+            watch,
+          ));
     } catch (err) {
       if (err?.name === 'AbortError') {
         updateAssistant((m) => ({ ...m, status: 'stopped' }));
@@ -754,6 +777,22 @@ export default function KarjakStudio() {
       window.dispatchEvent(new CustomEvent('bb:conversations-changed'));
     }
   };
+
+  /* A screen run still going (the phone locked, or another device started it) is shown again. */
+  useEffect(() => {
+    let alive = true;
+    api
+      .get('/chat/active')
+      .then(({ runs }) => {
+        const run = runs.find((r) => r.mode === 'guide' || r.mode === 'act');
+        if (alive && run && !abortRef.current) sendCommand('', { resume: run });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* Handle commands dispatched from the Floating Capsule */
   useEffect(() => {
@@ -876,14 +915,23 @@ export default function KarjakStudio() {
         <section className="sd-stage-col">
           <div className="sd-stage-toolbar">
             <div className="sd-stage-sources">
-              <button
-                type="button"
-                className={cn('btn btn-sm', stageSource === 'screen' && screenActive ? 'btn-primary' : 'btn-outline')}
-                onClick={screenActive ? stopScreenStream : startScreenStream}
-              >
-                {screenActive ? <MonitorOff size={14} /> : <MonitorUp size={14} />}
-                {screenActive ? 'Stop Screen Share' : 'Share Live Screen'}
-              </button>
+              {screenActive ? (
+                <button type="button" className="btn btn-sm btn-primary" onClick={stopScreenStream}>
+                  <MonitorOff size={14} />
+                  {screenKind === 'camera' ? 'Stop Camera' : 'Stop Screen Share'}
+                </button>
+              ) : (
+                <>
+                  {canShareScreen ? (
+                    <button type="button" className="btn btn-sm btn-outline" onClick={() => startScreenStream('screen')}>
+                      <MonitorUp size={14} /> Share Live Screen
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn btn-sm btn-outline" onClick={() => startScreenStream('camera')}>
+                    <Camera size={14} /> Share Camera
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
@@ -936,7 +984,7 @@ export default function KarjakStudio() {
               </span>
               {stageSource === 'screen' && screenActive ? (
                 <span className="sd-hud-chip">
-                  {screenStats.resolution || 'Live'} · Δ {screenStats.deltaPct}%
+                  {screenKind === 'camera' ? 'Camera' : 'Screen'} · {screenStats.resolution || 'Live'} · Δ {screenStats.deltaPct}%
                 </span>
               ) : stageSource === 'desktop' ? (
                 <span className={cn('sd-hud-chip', desktopReady && 'is-zero')}>
@@ -969,14 +1017,19 @@ export default function KarjakStudio() {
               ) : (
                 <div className="sd-stage-empty">
                   <Orrery shape="computer" className="orrery-stage" />
-                  <h2>Share any screen, window, or browser tab</h2>
+                  <h2>{canShareScreen ? 'Share any screen, window, or browser tab' : 'Point your camera at anything'}</h2>
                   <p>
-                    <BrandName /> streams transient live frames straight to Gemini Vision (never stored), projects glowing on-screen
-                    annotations in <strong>Guide</strong> mode, and operates with its companion cursor in <strong>Act</strong> mode.
+                    <BrandName /> streams transient live frames from your screen or camera straight to Gemini Vision (never stored), projects glowing
+                    on-screen annotations in <strong>Guide</strong> mode, and operates with its companion cursor in <strong>Act</strong> mode.
                   </p>
                   <div className="sd-stage-empty-actions">
-                    <button type="button" className="btn btn-primary" onClick={startScreenStream}>
-                      <MonitorUp size={15} /> Start Live Screen Vision
+                    {canShareScreen ? (
+                      <button type="button" className="btn btn-primary" onClick={() => startScreenStream('screen')}>
+                        <MonitorUp size={15} /> Start Live Screen Vision
+                      </button>
+                    ) : null}
+                    <button type="button" className={cn('btn', canShareScreen ? 'btn-outline' : 'btn-primary')} onClick={() => startScreenStream('camera')}>
+                      <Camera size={15} /> Use Camera
                     </button>
                     <button type="button" className="btn btn-outline" onClick={() => setStageSource('sandbox')}>
                       <AppWindow size={15} /> Use Interactive App Stage
@@ -1044,7 +1097,7 @@ export default function KarjakStudio() {
                       <strong>Ready for real-time {mode === 'guide' ? 'Visual Guidance' : 'Autonomous Action'}</strong>
                       <span className="sd-event-detail">
                         {stageSource === 'screen'
-                          ? withBrand('Share your screen or switch to the Interactive Stage, then speak (Ctrl+D) or type what you want BolBhai to show or do.')
+                          ? withBrand('Share your screen or camera, or switch to the Interactive Stage, then speak (Ctrl+D) or type what you want BolBhai to show or do.')
                           : withBrand(
                               'BolBhai sees every real button and input on the Interactive Stage and can highlight elements (Guide) or operate them live with its AI cursor (Act).',
                             )}
@@ -1249,7 +1302,8 @@ export default function KarjakStudio() {
                     <Activity size={14} style={{ verticalAlign: -2 }} /> Zero-Retention Visual Stream
                   </strong>
                   <span className="sd-event-detail">
-                    Live frames from <code>getDisplayMedia</code> are sent transiently in memory directly to Gemini Vision and never written to MongoDB or disk. Toggle Vision Blindfold anytime to freeze frames.
+                    Live frames from your screen or camera (<code>getDisplayMedia</code> / <code>getUserMedia</code>) are sent transiently in memory
+                    directly to Gemini Vision and never written to MongoDB or disk. Toggle Vision Blindfold anytime to freeze frames.
                   </span>
                 </div>
 

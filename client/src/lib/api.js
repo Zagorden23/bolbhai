@@ -1,3 +1,5 @@
+import { heldDevice } from './deviceControl.js';
+
 export class ApiError extends Error {
   constructor(message, status = 0, code = '') {
     super(message);
@@ -64,59 +66,70 @@ export const api = {
   },
 };
 
-/**
- * Streams a chat run from the server's SSE endpoint.
- * Calls onEvent for every parsed JSON event.
- */
-export async function streamChat(payload, { signal, onEvent } = {}) {
-  window.dispatchEvent(new Event('bb:activity')); // a request by voice or shortcut counts as activity too
+/* Runs -------------------------------------------------------------------
+   A run goes on at the server when the connection drops (a locked phone, another app, a lost signal), so the
+   browser only has to come back and carry on from the last event it got. */
+
+const SILENCE_MS = 40_000; // the server says something at least every 15 s
+const WOKE_SILENCE_MS = 16_000; // back on screen: a connection this quiet died while the device slept
+
+export const newRunId = () => crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
+const stopped = () => Object.assign(new Error('Stopped'), { name: 'AbortError' });
+
+async function openRun(url, options) {
   let res;
   try {
-    res = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      credentials: 'include',
-      body: JSON.stringify(payload),
-      signal,
-    });
+    res = await fetch(url, { credentials: 'include', ...options, headers: { Accept: 'text/event-stream', ...options.headers } });
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
     throw new ApiError('Cannot reach the BolBhai server. Check your connection and try again.', 0, 'network');
   }
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    let data = null;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      /* ignore */
-    }
+    const data = await res.json().catch(() => null);
     if (res.status === 401) emitUnauthorized('/chat', data?.error);
     throw new ApiError(data?.error || `The run could not start (${res.status}).`, res.status, data?.code || '');
   }
   if (!res.body) throw new ApiError('Streaming is not supported by this browser.', 0, 'no_stream');
+  return res;
+}
 
+/** Reads until the stream closes. A stream that goes quiet is closed here, so that it is opened again. */
+async function readEvents(res, onEvent) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-
+  let heard = Date.now();
+  let timer;
+  const hangUp = () => reader.cancel().catch(() => {});
+  const listening = () => {
+    heard = Date.now();
+    clearTimeout(timer);
+    timer = setTimeout(hangUp, SILENCE_MS);
+  };
+  const onWake = () => {
+    if (document.visibilityState === 'visible' && Date.now() - heard > WOKE_SILENCE_MS) hangUp();
+  };
   const dispatchBlock = (block) => {
     for (const line of block.split('\n')) {
       if (!line.startsWith('data:')) continue;
-      const raw = line.slice(5).trim();
-      if (!raw) continue;
+      let event;
       try {
-        onEvent?.(JSON.parse(raw));
+        event = JSON.parse(line.slice(5));
       } catch {
-        /* ignore malformed event */
+        continue; // ignore a malformed event
       }
+      onEvent(event);
     }
   };
 
+  document.addEventListener('visibilitychange', onWake);
+  listening();
   try {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
+      listening();
       buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
       let idx;
       while ((idx = buffer.indexOf('\n\n')) >= 0) {
@@ -125,14 +138,97 @@ export async function streamChat(payload, { signal, onEvent } = {}) {
         dispatchBlock(block);
       }
     }
-    buffer += decoder.decode();
-    if (buffer.trim()) dispatchBlock(buffer);
-  } catch (err) {
-    if (err?.name === 'AbortError' || signal?.aborted) {
-      const abortErr = new Error('Stopped');
-      abortErr.name = 'AbortError';
-      throw abortErr;
-    }
-    throw new ApiError('The live connection was interrupted. Please try again.', 0, 'stream_interrupted');
+  } finally {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', onWake);
   }
+}
+
+/** Resolves after `ms`, but not before the page is on screen and online again. */
+function untilAwake(ms, signal) {
+  return new Promise((resolve, reject) => {
+    let due = false;
+    const clean = () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('online', check);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    function check() {
+      if (!due || document.visibilityState === 'hidden' || globalThis.navigator?.onLine === false) return;
+      clean();
+      resolve();
+    }
+    function onAbort() {
+      clean();
+      reject(stopped());
+    }
+    const timer = setTimeout(() => {
+      due = true;
+      check();
+    }, ms);
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('online', check);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+  });
+}
+
+/**
+ * Follows a run until its last event, reconnecting as often as needed. `signal` only stops the watching; to end the
+ * run itself, post to /chat/stop. `first` is the already opened stream, `unsent` the error of a message that may
+ * never have arrived.
+ */
+export async function followRun(runId, { signal, onEvent, first = null, unsent = null } = {}) {
+  let res = first;
+  let seen = 0;
+  let done = false;
+  let failures = 0;
+  const take = (event) => {
+    seen += 1;
+    if (event.type === 'done') done = true;
+    onEvent?.(event);
+  };
+
+  while (true) {
+    if (res) {
+      try {
+        await readEvents(res, take);
+      } catch {
+        /* a broken connection: come back below */
+      }
+      if (signal?.aborted) throw stopped();
+      if (done) return;
+      res = null;
+      onEvent?.({ type: 'status', message: 'Reconnecting…' });
+    }
+    await untilAwake(Math.min(8000, 500 * 2 ** failures), signal);
+    try {
+      res = await openRun(`/api/chat/runs/${runId}?after=${seen}`, { signal });
+      failures = 0;
+      onEvent?.({ type: 'status', message: '' });
+    } catch (err) {
+      if (err.name === 'AbortError' || err.status === 401) throw err;
+      if (err.status === 404) throw unsent || new ApiError('That answer is finished. Open the chat again to read it.', 404, 'run_gone');
+      failures += 1;
+      if (failures > (unsent ? 2 : 20)) throw unsent || new ApiError('The live connection was lost. Please try again.', 0, 'stream_interrupted');
+    }
+  }
+}
+
+/**
+ * Starts a chat run and follows it. Calls onEvent for every event.
+ */
+export async function streamChat(payload, { signal, onEvent } = {}) {
+  window.dispatchEvent(new Event('bb:activity')); // a request by voice or shortcut counts as activity too
+  const runId = payload.runId || newRunId();
+  let first = null;
+  let unsent = null;
+  try {
+    first = await openRun('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, runId, device: heldDevice() }), signal });
+  } catch (err) {
+    if (err.code !== 'network') throw err;
+    unsent = err; // the server may have the message all the same: look for the run
+  }
+  await followRun(runId, { signal, onEvent, first, unsent });
 }

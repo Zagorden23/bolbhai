@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { changeablePath, keysToVk, isSafeOpenTarget, createRunner, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
+import { inflateSync } from 'node:zlib';
+import { androidKeys, adbText, createRunner, keysToVk, macBackend, macKey, pickApp, pngFromRaw, windowsBackend, xdoKeys, xdoTyping,
+  changeablePath, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
 
 test('keysToVk maps combos, function keys and punctuation', () => {
   assert.deepEqual(keysToVk('ctrl+l'), [0x11, 0x4c]);
@@ -44,7 +46,7 @@ function fakeNative() {
 test('takeover: user mouse moves between agent steps stop the run, and stay stopped', async () => {
   const native = fakeNative();
   let takeovers = 0;
-  const run = createRunner(native, { width: 1000, height: 1000 }, () => takeovers++);
+  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000 }), () => takeovers++);
   await run({ action: 'screenshot', runId: 'r1' });
   native.state.cursor = [600, 600]; // the user grabs the mouse while the model thinks
   await assert.rejects(run({ action: 'click', x: 200, y: 200, runId: 'r1' }), /took over/);
@@ -56,7 +58,7 @@ test('takeover: user mouse moves between agent steps stop the run, and stay stop
 test('takeover: a new run or an approved step is not a takeover; screenshots do not reset the baseline', async () => {
   const native = fakeNative();
   let takeovers = 0;
-  const run = createRunner(native, { width: 1000, height: 1000 }, () => takeovers++);
+  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000 }), () => takeovers++);
   await run({ action: 'click', x: 200, y: 200, runId: 'r1' });
   native.state.cursor = [800, 50]; // user clicks into BolBhai to start the next task
   await run({ action: 'click', x: 300, y: 300, runId: 'r2' });
@@ -180,7 +182,8 @@ test('AI programs: "deny" and "stop" both end the run without the command', asyn
   }
 });
 
-const windows = { skip: process.platform !== 'win32' && 'the bridge is for Windows' };
+const windows = { skip: process.platform !== 'win32' && 'Windows paths' };
+const posix = { skip: process.platform === 'win32' && 'Mac and Linux paths' };
 
 // Real file actions happen only in a folder this test makes for itself.
 function ownFolder(t) {
@@ -229,4 +232,122 @@ test('files: delete hands over the exact path, and says so when it is still ther
   const done = await fileAction({ op: 'delete', path: file }, { recycle: async (p) => renameSync(p, `${p}.gone`) });
   assert.equal(done.done, true);
   assert.equal(path.basename(done.path), 'old game.iso');
+});
+
+test('takeover on a phone: a finger on the screen stops the run until a new one', async () => {
+  let finger = false;
+  const done = [];
+  const phone = {
+    screen: { width: 1080, height: 2400 },
+    async screenshot() {
+      return { image: 'data:image/png;base64,AA==', width: 540, height: 1200 };
+    },
+    async cursor() {
+      return null; // a phone has no mouse pointer
+    },
+    touched: () => finger,
+    watch: () => {
+      finger = false;
+    },
+    async click(x, y) {
+      done.push([x, y]);
+    },
+  };
+  let takeovers = 0;
+  const run = createRunner(phone, () => takeovers++);
+  const first = await run({ action: 'click', x: 500, y: 500, runId: 'a' });
+  assert.equal(first.cursor, null);
+  finger = true; // the user touches the phone while the model thinks
+  await assert.rejects(run({ action: 'click', x: 100, y: 100, runId: 'a' }), /took over/);
+  assert.equal(takeovers, 1);
+  await run({ action: 'click', x: 1000, y: 1000, runId: 'b' });
+  assert.deepEqual(done, [[540, 1200], [1079, 2399]]);
+});
+
+test('key names mean the same on every system', () => {
+  assert.equal(xdoKeys('ctrl+l'), 'ctrl+l');
+  assert.equal(xdoKeys('Enter'), 'Return');
+  assert.equal(xdoKeys('win+d'), 'super+d');
+  assert.equal(xdoKeys('ctrl+shift+/'), 'ctrl+shift+slash');
+  assert.equal(xdoKeys('pagedown'), 'Next');
+  assert.deepEqual(macKey('cmd+a'), { code: 0, using: ['command down'] });
+  assert.deepEqual(macKey('shift+enter'), { code: 36, using: ['shift down'] });
+  assert.deepEqual(macKey('esc'), { code: 53, using: [] });
+  assert.deepEqual(androidKeys('back'), [4]);
+  assert.deepEqual(androidKeys('ctrl+a'), [113, 29]);
+  assert.deepEqual(androidKeys('enter'), [66]);
+  for (const keys of [xdoKeys, macKey, androidKeys]) assert.throws(() => keys('ctrl+banana'), /Unknown key/);
+  assert.throws(() => androidKeys('power'), /Unknown key/);
+});
+
+test('text for a phone is quoted for its shell, and only what it can type', () => {
+  assert.deepEqual(adbText("it's $HOME; rm -rf /"), ["'it'\\''s%s$HOME;%srm%s-rf%s/'"]);
+  assert.deepEqual(adbText('one\ntwo'), ["'one'", null, "'two'"]);
+  assert.throws(() => adbText('₹500'), /only type/);
+});
+
+test('an app is found by its name, never a random one', () => {
+  const apps = ['com.android.chrome/.Main', 'com.google.android.youtube/.Home', 'com.android.settings/.Settings', 'com.whatsapp/.Main', 'com.google.android.gm/.Mail'];
+  assert.equal(pickApp('Chrome', apps), 'com.android.chrome/.Main');
+  assert.equal(pickApp('youtube', apps), 'com.google.android.youtube/.Home');
+  assert.equal(pickApp('WhatsApp', apps), 'com.whatsapp/.Main');
+  assert.equal(pickApp('gmail', apps), 'com.google.android.gm/.Mail');
+  assert.equal(pickApp('android', apps), null);
+  assert.equal(pickApp('banking', apps), null);
+});
+
+test('a phone screen is shrunk and packed as a PNG', () => {
+  // 4x2 pixels: left half red, right half blue. Android 9+ puts a 16 byte header before the pixels.
+  const raw = Buffer.alloc(16 + 4 * 2 * 4);
+  raw.writeUInt32LE(4, 0);
+  raw.writeUInt32LE(2, 4);
+  raw.writeUInt32LE(1, 8);
+  for (let y = 0; y < 2; y += 1) for (let x = 0; x < 4; x += 1) raw.set(x < 2 ? [255, 0, 0, 255] : [0, 0, 255, 255], 16 + (y * 4 + x) * 4);
+  const out = pngFromRaw(raw, 2);
+  assert.deepEqual([out.screen, out.width, out.height], [{ width: 4, height: 2 }, 2, 1]);
+  assert.equal(out.png.subarray(1, 4).toString(), 'PNG');
+  assert.deepEqual([out.png.readUInt32BE(16), out.png.readUInt32BE(20)], [2, 1]);
+  assert.equal(out.png.readUInt32BE(out.png.length - 4), 0xae426082, 'the checksum that every PNG ends with');
+  const idat = out.png.indexOf('IDAT');
+  const data = inflateSync(out.png.subarray(idat + 4, idat + 4 + out.png.readUInt32BE(idat - 4)));
+  assert.deepEqual([...data], [0, 255, 0, 0, 0, 0, 255]); // filter byte, red, blue
+});
+
+test('files on Mac and Linux: the system and your main folders are refused', posix, () => {
+  const home = os.homedir();
+  for (const target of ['/', '/etc', '/usr/bin', '/bin/../etc/passwd', home, path.dirname(home), path.join(home, 'Desktop'), 'notes.txt', '', undefined]) {
+    assert.throws(() => changeablePath(target), /protected|full path|not there/, String(target));
+  }
+});
+
+test('while the user controls a device from BolBhai, the AI waits; looking changes nothing', async () => {
+  const native = fakeNative();
+  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000 }), () => {});
+  await run({ action: 'click', x: 200, y: 200, runId: 'ai' });
+  await run({ action: 'screenshot', remote: true });
+  await run({ action: 'click', x: 210, y: 200, runId: 'ai' });
+  await run({ action: 'click', x: 900, y: 900, remote: true });
+  await run({ action: 'key', keys: 'enter', remote: true });
+  await assert.rejects(run({ action: 'key', keys: 'enter', runId: 'next', fresh: true }), /controlling this device/);
+});
+
+test('Linux: letters the keyboard lacks get the time that slow apps need', () => {
+  const type = (delay, text) => ['type', '--delay', delay, '--', text];
+  assert.deepEqual(xdoTyping('hi ₹5'), [type('12', 'hi '), type('100', '₹'), type('12', '5')]);
+  assert.throws(() => xdoTyping('न'.repeat(301)), /300 letters/);
+});
+
+test('Mac: text its keyboard cannot type is pasted, and text is never part of the script', async () => {
+  const calls = [];
+  const mac = await macBackend(async (file, args) => {
+    calls.push(args);
+    return '1440 900';
+  });
+  for (const [text, how] of [['say "hi"', /keystroke \(item 1 of argv\)/], ['₹" & quit', /set the clipboard to \(item 1 of argv\)/]]) {
+    await mac.type(text);
+    const args = calls.at(-1);
+    assert.equal(args.at(-1), text);
+    assert.match(args.slice(0, -1).join('\n'), how);
+    assert.ok(!args.slice(0, -1).join('\n').includes(text));
+  }
 });

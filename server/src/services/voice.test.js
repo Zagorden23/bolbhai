@@ -11,10 +11,31 @@ afterEach(() => {
 });
 const WAV = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(80)]).toString('base64');
 const answer = (content) => Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] });
+const transcript = (...texts) => Response.json({ steps: [{ type: 'model_output', content: texts.map((text) => ({ type: 'text', text })) }] });
 
-test('a recording is sent as sound and comes back as text', async () => {
+test('a recording goes to Gemini Transcribe 1 and is not stored', async () => {
+  let url, sent;
+  globalThis.fetch = async (u, init) => {
+    url = u;
+    sent = JSON.parse(init.body);
+    return transcript('  Namaste, BolBhai kaise ho?\n');
+  };
+  assert.equal(await transcribe(WAV), 'Namaste, BolBhai kaise ho?');
+  assert.match(url, /\/v1beta\/interactions$/);
+  assert.equal(sent.model, 'gemini-transcribe-1');
+  assert.equal(sent.store, false, 'the recording must not be kept');
+  assert.deepEqual(sent.input, [{ type: 'audio', data: WAV, mime_type: 'audio/wav' }]);
+});
+
+test('a silent recording gives no text from the transcribe model', async () => {
+  globalThis.fetch = async () => Response.json({ steps: [] });
+  assert.equal(await transcribe(WAV), '');
+});
+
+test('when the transcribe model fails, a chat model writes it down instead', async () => {
   let sent;
   globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith('/interactions')) return new Response('quota', { status: 429 });
     sent = JSON.parse(init.body);
     return answer('  Hello, what is up?\n');
   };
@@ -23,8 +44,8 @@ test('a recording is sent as sound and comes back as text', async () => {
   assert.deepEqual(sent.messages[0].content[1], { type: 'input_audio', input_audio: { data: WAV, format: 'wav' } });
 });
 
-test('a recording without words gives no text', async () => {
-  globalThis.fetch = async () => answer('[nothing]');
+test('a recording without words gives no text from the chat fallback either', async () => {
+  globalThis.fetch = async (url) => (String(url).endsWith('/interactions') ? new Response('', { status: 503 }) : answer('[nothing]'));
   assert.equal(await transcribe(WAV), '');
 });
 

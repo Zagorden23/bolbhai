@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Cloud, Copy, Hand, Keyboard, Laptop, Loader2, Maximize2, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { Cloud, Copy, Hand, Keyboard, Laptop, Loader2, Maximize2, MousePointerClick, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import ConfirmDialog from './ConfirmDialog.jsx';
+import DeviceControl from './DeviceControl.jsx';
 import { BrandName } from './Logo.jsx';
 import Orrery from './Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { openCloudScreen } from '../lib/cloudScreen.js';
+import { connectOptions, defaultTarget, hostPlatform, platformName } from '../lib/deviceControl.js';
 import { useComputer } from '../lib/useComputer.js';
 import { cn, timeAgo } from '../lib/utils.js';
 
@@ -110,6 +112,7 @@ function DeviceRow({ device, reload }) {
   const { notify } = useApp();
   const [name, setName] = useState(null); // null = not renaming
   const [removing, setRemoving] = useState(false);
+  const [controlling, setControlling] = useState(false);
   const run = async (request) => {
     try {
       await request;
@@ -123,7 +126,7 @@ function DeviceRow({ device, reload }) {
     if (name.trim() && name.trim() !== device.name) await run(api.patch(`/bridge/devices/${device.id}`, { name }));
     setName(null);
   };
-  const where = [device.platform, device.screen].filter(Boolean).join(' · ');
+  const where = [platformName(device.platform), device.screen].filter(Boolean).join(' · ');
 
   return (
     <li className={cn('sd-routine-item', device.active && 'is-active')}>
@@ -139,10 +142,15 @@ function DeviceRow({ device, reload }) {
           </div>
         ) : (
           <form className="sd-device-name" onSubmit={rename}>
-            <input className="input" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={rename} aria-label="Computer name" autoFocus />
+            <input className="input" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={rename} aria-label="Device name" autoFocus />
           </form>
         )}
         <div className="sd-routine-actions">
+          {device.online ? (
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setControlling(true)}>
+              <MousePointerClick size={13} /> Control
+            </button>
+          ) : null}
           {device.active ? (
             <span className="sd-hud-chip is-zero">In use</span>
           ) : (
@@ -166,19 +174,22 @@ function DeviceRow({ device, reload }) {
           run(api.delete(`/bridge/devices/${device.id}`));
         }}
         title={`Remove ${device.name}?`}
-        message="Its bridge stops working at once. To use this computer again, you connect it with a new command."
+        message="Its bridge stops working at once. To use this device again, you connect it with a new command."
         confirmLabel="Remove"
       />
+      {controlling ? <DeviceControl device={device} onClose={() => setControlling(false)} /> : null}
     </li>
   );
 }
 
 function OwnComputers({ computer, reload, hasCloud, useCloud }) {
   const { notify } = useApp();
-  const [pair, setPair] = useState(null); // { id, command } of a computer that is being connected
+  const [pair, setPair] = useState(null); // { id, token, host, target } of a device that is being connected
   const [pairing, setPairing] = useState(false);
   const devices = computer.devices || [];
   const connected = pair && devices.some((d) => d.id === pair.id && d.online);
+  const options = pair ? connectOptions({ origin: window.location.origin, token: pair.token, host: pair.host }) : [];
+  const option = options.find((o) => o.id === pair?.target) || options[0];
 
   useEffect(() => {
     if (connected) setPair(null);
@@ -188,8 +199,8 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
     setPairing(true);
     try {
       const { token, id } = await api.post('/bridge/pair', {});
-      const { origin } = window.location;
-      setPair({ id, command: `irm "${origin}/api/bridge/script" -OutFile bolbhai-bridge.mjs; node bolbhai-bridge.mjs --server ${origin} --token ${token}` });
+      const host = hostPlatform();
+      setPair({ id, token, host, target: defaultTarget(host) });
       await reload();
     } catch (err) {
       notify(err.message || 'Could not create a connect command.', 'error');
@@ -197,23 +208,29 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
       setPairing(false);
     }
   };
-  const copy = () =>
+  const copy = () => {
+    if (!option) return;
+    if (!navigator.clipboard) {
+      notify('Copy failed — select the command and copy it manually.', 'error');
+      return;
+    }
     navigator.clipboard
-      ?.writeText(pair.command)
-      .then(() => notify('Command copied. Paste it into PowerShell on the computer you want to connect.', 'success'))
+      .writeText(option.command)
+      .then(() => notify(`Command copied. Paste it into ${option.where} and keep the window open.`, 'success'))
       .catch(() => notify('Copy failed — select the command and copy it manually.', 'error'));
+  };
 
   return (
     <div className="sd-stage-empty">
       <Orrery shape="computer" className="orrery-stage" mood={computer.online ? 'listening' : 'idle'} />
       <h2>
         {computer.online ? (
-          'Your computer is connected'
+          'Your device is connected'
         ) : devices.length ? (
-          'Your computers'
+          'Your devices'
         ) : (
           <>
-            Let <BrandName /> use your own computer
+            Let <BrandName /> use your own device
           </>
         )}
       </h2>
@@ -221,43 +238,60 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
         {computer.online ? (
           <>
             Ask in <strong>Act</strong> mode, e.g. “open Notepad and write a shopping list”. <BrandName /> takes a screenshot, then clicks and types
-            for real, checking a fresh screenshot after every step. Press <code>Esc</code> twice or move your mouse to stop it.
+            for real, checking a fresh screenshot after every step. Press <code>Esc</code> twice or move your mouse to stop it. To use that device
+            yourself from here, press <strong>Control</strong>.
           </>
         ) : (
           <>
-            Run a small bridge on a Windows PC (needs Node.js 18+). It connects out to <BrandName />, so no ports are opened. It sends screenshots
-            only while a task runs, and nothing is stored. You can connect several computers.
+            Run a small bridge on a Windows PC, Mac, Linux computer or Android phone (needs Node.js 18+). It connects out to <BrandName />, so no
+            ports are opened. It sends screenshots only while a task runs or you press Control, and nothing is stored. You can connect several
+            devices. iPhone and iPad can only open <BrandName /> as a remote; Apple does not let apps control them.
           </>
         )}
       </p>
       {devices.length ? (
-        <ul className="sd-device-list" aria-label="Your computers">
+        <ul className="sd-device-list" aria-label="Your devices">
           {devices.map((d) => (
             <DeviceRow key={d.id} device={d} reload={reload} />
           ))}
         </ul>
       ) : null}
-      {pair ? (
+      {pair && option ? (
         <>
-          <code className="sd-pair-command">{pair.command}</code>
+          <div className="sd-seg sd-connect-tabs" role="tablist" aria-label="Which device to connect">
+            {options.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                role="tab"
+                aria-selected={pair.target === o.id}
+                className={cn(pair.target === o.id && 'is-active')}
+                onClick={() => setPair((p) => (p ? { ...p, target: o.id } : p))}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <code className="sd-pair-command">{option.command}</code>
+          <p className="sd-pair-note">{option.note}</p>
           <div className="sd-stage-empty-actions">
             <button type="button" className="btn btn-primary btn-sm" onClick={copy}>
               <Copy size={14} /> Copy command
             </button>
             <span className="sd-hud-chip">
-              <Loader2 size={12} className="spin" /> Waiting for that computer…
+              <Loader2 size={12} className="spin" /> Waiting for that {option.target}…
             </span>
           </div>
           <p>
-            Paste it into PowerShell on the computer you want to connect, and keep that window open. It also lets Chat use the OpenCode and
-            Antigravity models on that PC. The command is private and works for one computer.
+            Run it in {option.where} and keep that window open. The command is private and works for one device. On a phone or tablet, add <BrandName />{' '}
+            to your home screen to open it like an app.
           </p>
         </>
       ) : (
         <div className="sd-stage-empty-actions">
           <button type="button" className={cn('btn', devices.length ? 'btn-outline btn-sm' : 'btn-primary')} onClick={connect} disabled={pairing}>
             {pairing ? <Loader2 size={15} className="spin" /> : devices.length ? <Plus size={15} /> : <Laptop size={15} />}
-            {devices.length ? 'Connect another computer' : 'Connect a computer'}
+            {devices.length ? 'Connect another device' : 'Connect a device'}
           </button>
           {hasCloud && !computer.online ? (
             <button type="button" className={cn('btn btn-ghost', devices.length && 'btn-sm')} onClick={useCloud}>
@@ -269,6 +303,9 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
     </div>
   );
 }
+
+/** The user's device that `frame` shows, else the one BolBhai uses now. */
+const ownDevice = (computer, frame) => (computer.devices || []).find((d) => (frame?.device ? d.id === frame.device : d.active));
 
 /**
  * The "My Computer" stage: the user picks a cloud computer or their own computers, and sees the chosen one. While
@@ -282,10 +319,12 @@ export default function ComputerStage({ computer, reload, frame, onPick, onInput
   const [busy, setBusy] = useState('');
   const [erasing, setErasing] = useState(false);
   const [managing, setManaging] = useState(false);
+  const [controlling, setControlling] = useState(false);
   const screenRef = useRef(null);
   const cloud = computer.cloud || {};
   const onCloud = frame ? frame.cloud : computer.mode === 'cloud';
   const running = onCloud && cloud.state === 'running';
+  const own = ownDevice(computer, frame);
 
   useEffect(() => {
     if (!running) setControl(false);
@@ -306,7 +345,7 @@ export default function ComputerStage({ computer, reload, frame, onPick, onInput
     if (computerMode !== computer.mode) await act('mode', () => api.patch('/account/prefs', { computerMode }));
     onPick();
   };
-  const showFrame = frame?.image && computer.online && !managing;
+  const hasFrame = !onCloud && Boolean(frame?.image && own?.online);
 
   if (!computer.mode) {
     return (
@@ -321,7 +360,7 @@ export default function ComputerStage({ computer, reload, frame, onPick, onInput
       <div className="sd-computer-bar">
         {inChat ? (
           <span className="sd-computer-name">
-            {onCloud ? <Cloud size={13} /> : <Laptop size={13} />} {onCloud ? 'Cloud computer' : 'Your computer'}
+            {onCloud ? <Cloud size={13} /> : <Laptop size={13} />} {onCloud ? 'Cloud computer' : own?.name || 'Your computer'}
             <span className="sd-desktop-dot is-on" aria-hidden="true" />
           </span>
         ) : cloud.available ? (
@@ -362,10 +401,17 @@ export default function ComputerStage({ computer, reload, frame, onPick, onInput
             </button>
           </div>
         ) : null}
-        {!onCloud && !inChat && frame?.image && computer.online ? (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setManaging((v) => !v)}>
-            <Laptop size={14} /> {managing ? 'Show the screen' : 'My computers'}
-          </button>
+        {hasFrame ? (
+          <div className="sd-computer-actions">
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setControlling(true)} title="Use it yourself from here. BolBhai waits while you do.">
+              <Hand size={14} /> Take control
+            </button>
+            {inChat ? null : (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setManaging((v) => !v)}>
+                <Laptop size={14} /> {managing ? 'Show the screen' : 'My computers'}
+              </button>
+            )}
+          </div>
         ) : null}
       </div>
 
@@ -376,7 +422,7 @@ export default function ComputerStage({ computer, reload, frame, onPick, onInput
           </CloudScreen>
         ) : onCloud ? (
           <CloudPanel cloud={cloud} busy={busy === 'start'} start={() => act('start', () => api.post('/cloud/start', {}))} />
-        ) : showFrame ? (
+        ) : hasFrame && !managing ? (
           <div className="sd-screen">
             <div className="sd-screen-fit" style={frame.width && frame.height ? { '--ratio': frame.width / frame.height } : undefined}>
               <img className="sd-video" src={frame.image} alt="Latest screenshot of your computer, taken by BolBhai" />
@@ -399,6 +445,7 @@ export default function ComputerStage({ computer, reload, frame, onPick, onInput
         message="Its files, open pages and signed-in websites are deleted for good. The next start gives you a fresh one."
         confirmLabel="Erase"
       />
+      {controlling && own ? <DeviceControl device={own} onClose={() => setControlling(false)} /> : null}
     </div>
   );
 }
@@ -408,7 +455,7 @@ export function ChatComputer({ frame, latest, children }) {
   const { computer, reload, touched } = useComputer();
   const state = computer.cloud?.state;
   const own = frame ? !frame.cloud : computer.mode === 'physical';
-  const show = own ? Boolean(frame?.image && computer.online) : state === 'running' || state === 'starting' || (latest && state === 'paused');
+  const show = own ? Boolean(frame?.image && ownDevice(computer, frame)?.online) : state === 'running' || state === 'starting' || (latest && state === 'paused');
 
   useEffect(() => {
     if (frame) reload(); // the first step means that the computer is up now

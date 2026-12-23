@@ -6,9 +6,11 @@ BolBhai is an autonomous interactive AI agent platform built on **MERN (MongoDB,
 
 ## Core Real Features
 
-- **Cloud computer or your own (Act mode → My Computer)**: each user chooses. The cloud computer is a private Linux desktop with Chrome that needs nothing installed: watch it live from any phone, tablet or laptop you sign in on, and take control at any time. Or connect several PCs of your own. With both, BolBhai uses the one you talk about ("my laptop" is always your own), and its screen shows up right in the chat. How it works: [docs/cloud-computers.md](docs/cloud-computers.md).
-- **Real desktop control of your own PC**: a small JS bridge you run on your Windows PC (`bridge/bolbhai-bridge.mjs`, no npm install) lets the agent's `desktop` tool take real screenshots, click, type, press keys, scroll and open apps or URLs. It checks a fresh screenshot after every step. The bridge connects out over HTTPS (no open ports) using one pairing token per computer, stored only as a hash. Press `Esc` twice or move your mouse to stop a run instantly. Sensitive steps pause for your approval, screenshots are never stored, and scheduled Autopilot runs can never use the desktop.
-- **Files on your own PC**: through the same bridge (version 1.2 or newer) BolBhai finds, lists, opens, moves and deletes files. Every change first asks you with the exact path and size, "delete" only ever means the Recycle Bin, and drives, Windows, program folders and your main personal folders are refused.
+- **Works on every device**: BolBhai runs in any modern browser on phones, tablets, laptops and desktops (Windows, macOS, Linux, iOS/iPadOS, Android). Install it from the browser menu ("Add to Home Screen" / "Install app") for a full-screen app icon. On phones, the screen button in Chat takes a photo with the camera, and Karjak Live can share the camera live where screen sharing is not offered. In Guide and Act modes, live screen or camera frames are never stored.
+- **Cloud computer or your own (Act mode → My Computer)**: each user chooses. The cloud computer is a private Linux desktop with Chrome that needs nothing installed: watch it live from any phone, tablet or laptop you sign in on, and take control at any time. Or connect several devices of your own (Windows PCs, Macs, Linux computers and Android phones over ADB). With both, BolBhai uses the one you talk about ("my laptop" is always your own), and its screen shows up right in the chat. How it works: [docs/cloud-computers.md](docs/cloud-computers.md).
+- **Real desktop control of your own device**: a small JS bridge you run on that device (`bridge/bolbhai-bridge.mjs`, no npm install) lets the agent's `desktop` tool take real screenshots, click, type, press keys, scroll and open apps or URLs. It checks a fresh screenshot after every step. The bridge connects out over HTTPS (no open ports) using one pairing token per device, stored only as a hash. Press `Esc` twice or move your mouse (or a finger on Android) to stop a run instantly. Sensitive steps pause for your approval, screenshots are never stored, and scheduled Autopilot runs can never use the desktop.
+- **Control any of your connected devices yourself**: press **Control** next to a connected device in Karjak Live → My Computer from any signed-in phone, tablet or laptop to see its live screen, tap or click, scroll, type and press keys. You can also run BolBhai on an iPhone or iPad as a remote; Apple does not let apps control them.
+- **Files on your own computer**: through the same bridge (version 2.0 or newer) BolBhai finds, lists, opens, moves and deletes files on Windows, macOS and Linux. Every change first asks you with the exact path and size, "delete" only ever means the Recycle Bin (Trash on macOS/Linux), and drives, system, program folders and your main personal folders are refused. Android devices do not have the files tool.
 - **Dictation that also works in Chrome, Edge and Firefox on an iPhone**: Apple lets only Safari turn speech into text, so there BolBhai records your voice and writes it down itself. The recording is not stored.
 - **Karjak Live (`/karjak`)**:
   - **Real Live Screen Vision (`getDisplayMedia`)**: streams transient screen/window/tab frames directly to Gemini Vision with a live change-gated pixel-delta HUD, **Zero-Retention** memory-only processing (frames are never written to MongoDB or disk), and a 1-click **Vision Blindfold** privacy shield.
@@ -37,13 +39,13 @@ npm run dev
 - React client: `http://localhost:5173`
 - Tests: `npm test` (bridge, desktop relay, cloud and own computers, live screen input, model choice, effort levels and PC models). `node scripts/api-test.mjs` runs an end-to-end check against a local server.
 
-## Connect your computer
+## Connect your device
 
-1. Open **Karjak Live → My Computer → My own computers → Connect a computer**.
-2. Paste the shown command into PowerShell and keep the window open. It needs Node.js 18+ and downloads `bolbhai-bridge.mjs` from your BolBhai server.
-3. Ask in **Act** mode, e.g. "open Notepad and write a shopping list".
+1. Open **Karjak Live → My Computer → My own computers → Connect a device** and pick **Windows**, **Mac**, **Linux** or **Android**.
+2. Run the shown command on that device and keep the window open. It needs Node.js 18+ (Android: Termux with Node, or from a PC over USB/wireless debugging with `adb`; the Android tab shows the exact command) and downloads `bolbhai-bridge.mjs` from your BolBhai server.
+3. Ask in **Act** mode, e.g. "open Notepad and write a shopping list", or press **Control** next to the device to use it yourself from wherever you are signed in.
 
-You can connect up to 10 computers; BolBhai operates the one marked **In use**. Removing a computer from the list revokes its token. The bridge drives Windows only for now, and the primary monitor only.
+You can connect up to 10 devices; BolBhai operates the one marked **In use**, and the `device` tool argument picks another one by name. Removing a device from the list revokes its token. Linux control needs X11 (Wayland does not let a bridge move the pointer), macOS asks once for Accessibility and Screen Recording permission, and Android needs Developer options with USB or wireless debugging on. iOS and iPadOS cannot be controlled by any app; they can sign in as a remote.
 
 ### Use OpenCode and Antigravity models
 

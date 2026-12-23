@@ -1,21 +1,26 @@
 #!/usr/bin/env node
-// BolBhai desktop bridge: lets your own BolBhai account see and operate THIS computer,
-// and chat with the AI programs installed on it (OpenCode, Google Antigravity).
+// BolBhai device bridge: lets your own BolBhai account see and operate a device you choose, and chat with the AI
+// programs installed on it (OpenCode, Google Antigravity).
 //   node bolbhai-bridge.mjs --server https://your-bolbhai-host --token <pairing token from BolBhai>
-// Stop any time: press Esc twice quickly, move your mouse while BolBhai is acting, or press Ctrl+C here.
-// No npm install needed (Node 18+). Windows only for now.
-import { spawn, spawnSync } from 'node:child_process';
+// Works on Windows, macOS and Linux (X11). Add --android to control an Android phone or tablet over adb instead,
+// from a computer or from the phone itself (Termux). One run of this program is one device.
+// Stop any time: move the mouse or touch the phone while BolBhai is acting (Windows also: Esc twice), or press Ctrl+C.
+// No npm install needed (Node 18 or newer).
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
-import { readdir, rename, stat } from 'node:fs/promises';
+import { readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import readline from 'node:readline';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
-const VERSION = '1.2.0';
+const VERSION = '2.0.0';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
+const WINDOWS = process.platform === 'win32';
+const USER_HOLD_MS = 30_000; // the AI waits this long after you last controlled the device yourself
 
 const argv = process.argv.slice(2);
 const flag = (name) => {
@@ -26,7 +31,7 @@ const SERVER = String(flag('server') || process.env.BOLBHAI_SERVER || '').replac
 const TOKEN = String(flag('token') || process.env.BOLBHAI_BRIDGE_TOKEN || '');
 
 /* ------------------------------------------------------------------ */
-/* Native helper: one long-lived PowerShell process running C#         */
+/* Windows: one long-lived PowerShell process running C#               */
 /* ------------------------------------------------------------------ */
 
 const CSHARP = String.raw`
@@ -230,15 +235,23 @@ const VK = {
   '[': 0xdb, '\\': 0xdc, ']': 0xdd, "'": 0xde,
 };
 
-export function keysToVk(combo) {
+function keyNames(combo) {
   const names = String(combo || '').toLowerCase().split('+').map((s) => s.trim()).filter(Boolean);
   if (!names.length || names.length > 5) throw new Error(`Invalid key combo "${combo}".`);
-  return names.map((n) => {
+  return names;
+}
+
+const unknownKey = (name) => {
+  throw new Error(`Unknown key "${name}".`);
+};
+
+export function keysToVk(combo) {
+  return keyNames(combo).map((n) => {
     if (VK[n] != null) return VK[n];
     if (/^[a-z0-9]$/.test(n)) return n.toUpperCase().charCodeAt(0);
     const f = /^f([1-9]|1[0-9]|2[0-4])$/.exec(n);
     if (f) return 0x6f + Number(f[1]);
-    throw new Error(`Unknown key "${n}".`);
+    return unknownKey(n);
   });
 }
 
@@ -249,48 +262,55 @@ export function isSafeOpenTarget(target) {
 const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function createRunner(native, screen, onTakeover) {
+/**
+ * Carries out BolBhai's actions on one device. A backend has screen {width, height}, screenshot(), cursor() (null
+ * without a mouse pointer), move, click, scroll, type, key, open, openPath and stop. A phone has watch() and
+ * touched() instead of a pointer to notice that its user took over.
+ */
+export function createRunner(backend, onTakeover) {
   // Where the agent last left (or first saw) the cursor in the current run. Any move away from it
   // before the agent's next input means the user took over. A new run, or a step the user just
   // approved in the browser (cmd.fresh), starts a new baseline, because the user moved the mouse on purpose.
   let runId = null;
   let baseline = null;
   let stoppedRun = null;
+  let heldAt = -USER_HOLD_MS; // when the user last acted on this device from BolBhai
   const px = (n, size) => Math.max(0, Math.min(size - 1, Math.round((Number(n) / 1000) * size)));
-  const parsePos = (s) => s.split(' ').map(Number);
 
   async function screenshot() {
-    const [w, h, data] = (await native.call(`shot ${MAX_SHOT_WIDTH}`)).split(' ');
-    const [cx, cy] = parsePos(await native.call('pos'));
-    if (!baseline) baseline = [cx, cy];
-    return {
-      image: `data:image/jpeg;base64,${data}`,
-      width: Number(w),
-      height: Number(h),
-      cursor: { x: Math.round((cx / screen.width) * 1000), y: Math.round((cy / screen.height) * 1000) },
-    };
+    const shot = await backend.screenshot();
+    const at = await backend.cursor();
+    if (at && !baseline) baseline = at;
+    const { width, height } = backend.screen;
+    return { ...shot, cursor: at ? { x: Math.round((at[0] / width) * 1000), y: Math.round((at[1] / height) * 1000) } : null };
   }
 
   return async function run(cmd) {
     const a = cmd.action;
-    if (cmd.runId !== runId || cmd.fresh) {
+    const acting = a !== 'screenshot' && a !== 'wait';
+    // cmd.remote is the user themselves, from another of their devices: the takeover rules are not for them.
+    if (cmd.remote) {
+      if (acting) heldAt = performance.now();
+    } else if (cmd.runId !== runId || cmd.fresh) {
       runId = cmd.runId;
       baseline = null;
       stoppedRun = null;
+      await backend.watch?.();
     }
-    if (a !== 'screenshot' && a !== 'wait') {
+    if (acting && !cmd.remote) {
+      if (performance.now() - heldAt < USER_HOLD_MS) throw new Error('The user is controlling this device themselves right now. Stop and ask how to continue.');
       if (stoppedRun === runId) throw new Error('The user took over this run. Stop and ask how to continue.');
-      const [cx, cy] = parsePos(await native.call('pos'));
-      if (baseline && Math.hypot(cx - baseline[0], cy - baseline[1]) > TAKEOVER_PX) {
+      const at = await backend.cursor();
+      const moved = at && baseline && Math.hypot(at[0] - baseline[0], at[1] - baseline[1]) > TAKEOVER_PX;
+      if (moved || backend.touched?.()) {
         stoppedRun = runId;
         onTakeover();
-        throw new Error('The user moved the mouse and took over. Stop and ask how to continue.');
+        throw new Error(`The user ${moved ? 'moved the mouse' : 'touched the screen'} and took over. Stop and ask how to continue.`);
       }
     }
-    const x = px(cmd.x, screen.width);
-    const y = px(cmd.y, screen.height);
+    const x = px(cmd.x, backend.screen.width);
+    const y = px(cmd.y, backend.screen.height);
     let settle = 450;
-    let pos;
     switch (a) {
       case 'screenshot':
         settle = 0;
@@ -299,39 +319,468 @@ export function createRunner(native, screen, onTakeover) {
         settle = Math.max(200, Math.min(10000, Number(cmd.ms) || 1000));
         break;
       case 'move':
-        pos = await native.call(`move ${x} ${y}`);
+        await backend.move(x, y);
         break;
       case 'click':
       case 'double_click':
       case 'right_click':
-        pos = await native.call(`click ${x} ${y} ${a === 'right_click' ? 'right' : 'left'} ${a === 'double_click' ? 2 : 1}`);
+        await backend.click(x, y, a === 'right_click' ? 'right' : 'left', a === 'double_click' ? 2 : 1);
         settle = 700;
         break;
       case 'scroll': {
         const n = Math.max(1, Math.min(20, Number(cmd.amount) || 5));
-        pos = await native.call(`scroll ${x} ${y} ${cmd.direction === 'up' ? n : -n}`);
+        await backend.scroll(x, y, cmd.direction === 'up' ? n : -n);
         break;
       }
       case 'type':
         if (!cmd.text) throw new Error('Nothing to type.');
-        pos = await native.call(`type ${b64(String(cmd.text).slice(0, 2000))}`);
+        await backend.type(String(cmd.text).slice(0, 2000));
         break;
       case 'key':
-        pos = await native.call(`keys ${keysToVk(cmd.keys).join(',')}`);
+        await backend.key(cmd.keys);
         settle = 600;
         break;
       case 'open':
         if (!isSafeOpenTarget(String(cmd.target || ''))) throw new Error('Open only accepts an http(s) URL or a plain app name.');
-        pos = await native.call(`open ${b64(cmd.target)}`);
+        await backend.open(String(cmd.target));
         settle = 1800;
         break;
       default:
         throw new Error(`Unsupported action "${a}".`);
     }
-    if (pos) baseline = parsePos(pos);
+    if (acting && !cmd.remote) baseline = (await backend.cursor()) || baseline;
     if (settle) await sleep(settle);
     return { ok: true, ...(await screenshot()) };
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* One backend per system                                              */
+/* ------------------------------------------------------------------ */
+
+export function windowsBackend(native, screen) {
+  return {
+    platform: 'win32',
+    screen,
+    async screenshot() {
+      const [w, h, data] = (await native.call(`shot ${MAX_SHOT_WIDTH}`)).split(' ');
+      return { image: `data:image/jpeg;base64,${data}`, width: Number(w), height: Number(h) };
+    },
+    cursor: async () => (await native.call('pos')).split(' ').map(Number),
+    move: (x, y) => native.call(`move ${x} ${y}`),
+    click: (x, y, button, count) => native.call(`click ${x} ${y} ${button} ${count}`),
+    scroll: (x, y, notches) => native.call(`scroll ${x} ${y} ${notches}`),
+    type: (text) => native.call(`type ${b64(text)}`),
+    key: (combo) => native.call(`keys ${keysToVk(combo).join(',')}`),
+    open: (target) => native.call(`open ${b64(target)}`),
+    openPath: (full) => native.call(`open ${b64(full)}`),
+    stop: () => native.kill(),
+  };
+}
+
+const onPath = (name) => spawnSync(WINDOWS ? 'where.exe' : 'which', [name], { windowsHide: true }).status === 0;
+
+/** Runs a program without a shell and returns what it printed. */
+const exec = (file, args, options = {}) =>
+  new Promise((resolve, reject) => {
+    execFile(file, args, { maxBuffer: 64 * 1024 * 1024, timeout: 30_000, windowsHide: true, ...options }, (err, stdout, stderr) => {
+      if (err) reject(new Error(String(stderr || err.message).trim().split('\n')[0].slice(0, 300)));
+      else resolve(stdout);
+    });
+  });
+
+/** Starts a program that goes on by itself, e.g. a browser. */
+const launch = (file, args) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(file, args, { detached: true, stdio: 'ignore' });
+    child.once('error', (err) => reject(new Error(`It could not be opened (${err.message}).`)));
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+
+const shot = (type, data, width, height) => ({ image: `data:image/${type};base64,${data.toString('base64')}`, width, height });
+
+/* macOS: what ships with it (screencapture, sips, osascript). ------- */
+
+const MAC_CODES = {
+  a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9, b: 11, q: 12, w: 13, e: 14, r: 15, y: 16, t: 17,
+  1: 18, 2: 19, 3: 20, 4: 21, 6: 22, 5: 23, '=': 24, plus: 24, 9: 25, 7: 26, '-': 27, minus: 27, 8: 28, 0: 29, ']': 30, o: 31, u: 32,
+  '[': 33, i: 34, p: 35, enter: 36, return: 36, l: 37, j: 38, "'": 39, k: 40, ';': 41, '\\': 42, ',': 43, '/': 44, n: 45, m: 46, '.': 47,
+  tab: 48, space: 49, '`': 50, backspace: 51, esc: 53, escape: 53, f5: 96, f6: 97, f7: 98, f3: 99, f8: 100, f9: 101, f11: 103, f10: 109,
+  f12: 111, insert: 114, home: 115, pageup: 116, delete: 117, del: 117, f4: 118, end: 119, f2: 120, pagedown: 121, f1: 122,
+  left: 123, right: 124, down: 125, up: 126,
+};
+const MAC_MODS = {
+  cmd: 'command down', command: 'command down', meta: 'command down', win: 'command down', ctrl: 'control down', control: 'control down',
+  alt: 'option down', option: 'option down', shift: 'shift down',
+};
+
+export function macKey(combo) {
+  const names = keyNames(combo);
+  const key = names.pop();
+  return { code: Object.hasOwn(MAC_CODES, key) ? MAC_CODES[key] : unknownKey(key), using: names.map((n) => MAC_MODS[n] || unknownKey(n)) };
+}
+
+const MAC_MOUSE = `
+ObjC.import('CoreGraphics');
+function run(argv) {
+  const op = argv[0];
+  if (op === 'pos') { const p = $.CGEventGetLocation($.CGEventCreate($())); return Math.round(p.x) + ' ' + Math.round(p.y); }
+  if (op === 'size') { const b = $.CGDisplayBounds($.CGMainDisplayID()); return Math.round(b.size.width) + ' ' + Math.round(b.size.height); }
+  const at = $.CGPointMake(Number(argv[1]), Number(argv[2]));
+  const post = (type, button, clicks) => {
+    const e = $.CGEventCreateMouseEvent($(), type, at, button);
+    if (clicks) $.CGEventSetIntegerValueField(e, $.kCGMouseEventClickState, clicks);
+    $.CGEventPost($.kCGHIDEventTap, e);
+  };
+  post($.kCGEventMouseMoved, $.kCGMouseButtonLeft);
+  if (op === 'click') {
+    const right = argv[3] === 'right';
+    const button = right ? $.kCGMouseButtonRight : $.kCGMouseButtonLeft;
+    for (let i = 1; i <= Number(argv[4]); i += 1) {
+      post(right ? $.kCGEventRightMouseDown : $.kCGEventLeftMouseDown, button, i);
+      post(right ? $.kCGEventRightMouseUp : $.kCGEventLeftMouseUp, button, i);
+      delay(0.06);
+    }
+  }
+  if (op === 'scroll') $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateScrollWheelEvent2($(), $.kCGScrollEventUnitLine, 1, Number(argv[3]) * 3, 0, 0));
+  return '';
+}`;
+
+// The keystroke command only knows the letters on the current keyboard, so other text goes through the clipboard,
+// which gets back what it held.
+const MAC_PASTE = `
+set old to missing value
+try
+  set old to the clipboard as record
+end try
+set the clipboard to (item 1 of argv)
+tell application "System Events" to keystroke "v" using command down
+delay 0.5
+if old is not missing value then set the clipboard to old`;
+
+export async function macBackend(run = exec) {
+  const mouse = async (...args) => String(await run('osascript', ['-l', 'JavaScript', '-e', MAC_MOUSE, ...args.map(String)])).trim();
+  const script = (body, ...args) => run('osascript', ['-e', 'on run argv', '-e', body, '-e', 'end run', ...args]);
+  const [width, height] = (await mouse('size')).split(' ').map(Number); // in points, as the mouse counts
+  const screen = { width, height };
+  const file = path.join(os.tmpdir(), `bolbhai-screen-${process.pid}.jpg`);
+  return {
+    platform: 'darwin',
+    screen,
+    async screenshot() {
+      await run('screencapture', ['-x', '-C', '-m', '-t', 'jpg', file]);
+      const w = Math.min(MAX_SHOT_WIDTH, screen.width);
+      const h = Math.round((screen.height * w) / screen.width);
+      await run('sips', ['--resampleHeightWidth', String(h), String(w), file]);
+      const data = await readFile(file);
+      await rm(file, { force: true });
+      return shot('jpeg', data, w, h);
+    },
+    cursor: async () => (await mouse('pos')).split(' ').map(Number),
+    move: (x, y) => mouse('move', x, y),
+    click: (x, y, button, count) => mouse('click', x, y, button, count),
+    scroll: (x, y, notches) => mouse('scroll', x, y, notches),
+    type: (text) => script(/^[\x00-\x7f]*$/.test(text) ? 'tell application "System Events" to keystroke (item 1 of argv)' : MAC_PASTE, text),
+    key: (combo) => {
+      const { code, using } = macKey(combo);
+      return script(`tell application "System Events" to key code ${code}${using.length ? ` using {${using.join(', ')}}` : ''}`);
+    },
+    open: (target) => run('open', /^https?:/i.test(target) ? [target] : ['-a', target]),
+    openPath: (full) => run('open', [full]),
+    stop() {},
+  };
+}
+
+/* Linux on X11: xdotool and ImageMagick. ----------------------------- */
+
+const XDO_KEYS = {
+  enter: 'Return', return: 'Return', tab: 'Tab', esc: 'Escape', escape: 'Escape', space: 'space', backspace: 'BackSpace',
+  delete: 'Delete', del: 'Delete', insert: 'Insert', home: 'Home', end: 'End', pageup: 'Prior', pagedown: 'Next', up: 'Up', down: 'Down',
+  left: 'Left', right: 'Right', capslock: 'Caps_Lock', printscreen: 'Print', ctrl: 'ctrl', control: 'ctrl', alt: 'alt', shift: 'shift',
+  win: 'super', windows: 'super', meta: 'super', super: 'super', cmd: 'super', ';': 'semicolon', '=': 'equal', plus: 'plus', ',': 'comma',
+  '-': 'minus', minus: 'minus', '.': 'period', '/': 'slash', '`': 'grave', '[': 'bracketleft', '\\': 'backslash', ']': 'bracketright',
+  "'": 'apostrophe',
+};
+
+export function xdoKeys(combo) {
+  return keyNames(combo)
+    .map((n) => {
+      if (Object.hasOwn(XDO_KEYS, n)) return XDO_KEYS[n];
+      if (/^[a-z0-9]$/.test(n)) return n;
+      return /^f([1-9]|1[0-9]|2[0-4])$/.test(n) ? n.toUpperCase() : unknownKey(n);
+    })
+    .join('+');
+}
+
+/**
+ * The xdotool calls that type `text`. A letter the keyboard lacks borrows a spare key for a moment, and apps miss it
+ * when that moment is short (at 12 ms none of 8 test lines arrived whole, from 50 ms all did).
+ */
+export function xdoTyping(text) {
+  if (text.replace(/[\x00-\x7f]/g, '').length > 300) throw new Error('Type at most 300 letters of this alphabet at a time.'); // 30 s
+  return text.match(/[\x00-\x7f]+|[^\x00-\x7f]+/g).map((part) => ['type', '--delay', part.charCodeAt(0) < 128 ? '12' : '100', '--', part]);
+}
+
+/** The id of an installed app, so that "open" can only start apps and never a command such as shutdown. */
+async function desktopEntry(name) {
+  const want = name.toLowerCase();
+  const folders = [
+    path.join(os.homedir(), '.local/share/applications'), '/usr/local/share/applications', '/usr/share/applications',
+    '/var/lib/snapd/desktop/applications', '/var/lib/flatpak/exports/share/applications',
+  ];
+  let close = '';
+  for (const folder of folders) {
+    for (const file of await readdir(folder).catch(() => [])) {
+      if (!file.endsWith('.desktop')) continue;
+      const id = file.slice(0, -8);
+      const title = /^Name=(.*)$/m.exec(await readFile(path.join(folder, file), 'utf8').catch(() => ''))?.[1].toLowerCase() || '';
+      if (title === want || id.toLowerCase() === want || id.toLowerCase().endsWith(`.${want}`)) return id;
+      if (!close && (title.includes(want) || id.toLowerCase().includes(want))) close = id;
+    }
+  }
+  return close;
+}
+
+export async function linuxBackend(run = exec) {
+  if (process.env.XDG_SESSION_TYPE === 'wayland') {
+    throw new Error('This is a Wayland session, which does not let programs control the screen. Log out, and on the sign-in screen pick the "Xorg" or "X11" session.');
+  }
+  if (!onPath('xdotool') || !onPath('import')) throw new Error('Install two tools first:  sudo apt install xdotool imagemagick   (Fedora: sudo dnf install xdotool ImageMagick)');
+  const xdo = (...args) => run('xdotool', args.map(String));
+  const size = async () => {
+    const [width, height] = String(await xdo('getdisplaygeometry')).trim().split(/\s+/).map(Number);
+    return { width, height };
+  };
+  const screen = await size();
+  return {
+    platform: 'linux',
+    screen,
+    async screenshot() {
+      Object.assign(screen, await size()); // a monitor may have been plugged in or turned
+      const w = Math.min(MAX_SHOT_WIDTH, screen.width);
+      const data = await run('import', ['-window', 'root', '-resize', `${w}x`, '-quality', '70', 'jpg:-'], { encoding: 'buffer' });
+      return shot('jpeg', data, w, Math.round((screen.height * w) / screen.width));
+    },
+    async cursor() {
+      const out = String(await xdo('getmouselocation', '--shell'));
+      return [Number(/X=(\d+)/.exec(out)[1]), Number(/Y=(\d+)/.exec(out)[1])];
+    },
+    move: (x, y) => xdo('mousemove', x, y),
+    click: (x, y, button, count) => xdo('mousemove', x, y, 'click', '--repeat', count, '--delay', 60, button === 'right' ? 3 : 1),
+    scroll: (x, y, notches) => xdo('mousemove', x, y, 'click', '--repeat', Math.abs(notches), '--delay', 30, notches > 0 ? 4 : 5),
+    async type(text) {
+      for (const args of xdoTyping(text)) await xdo(...args);
+    },
+    key: (combo) => xdo('key', '--', xdoKeys(combo)),
+    async open(target) {
+      if (/^https?:/i.test(target)) return launch('xdg-open', [target]);
+      const id = await desktopEntry(target);
+      if (!id) throw new Error(`There is no app called "${target}" on this computer.`);
+      return launch('gtk-launch', [id]);
+    },
+    openPath: (full) => launch('xdg-open', [full]),
+    stop() {},
+  };
+}
+
+/* Android, over adb: from a computer, or from Termux on the phone. ---- */
+
+const ANDROID_KEYS = {
+  enter: 66, return: 66, tab: 61, esc: 111, escape: 111, space: 62, backspace: 67, delete: 112, del: 112, up: 19, down: 20, left: 21,
+  right: 22, home: 3, back: 4, recents: 187, appswitch: 187, menu: 82, search: 84, volumeup: 24, volumedown: 25, pageup: 92,
+  pagedown: 93, end: 123, ctrl: 113, control: 113, cmd: 113, shift: 59, alt: 57, win: 117, meta: 117,
+};
+
+export function androidKeys(combo) {
+  return keyNames(combo).map((n) => {
+    if (Object.hasOwn(ANDROID_KEYS, n)) return ANDROID_KEYS[n];
+    if (/^[a-z]$/.test(n)) return 29 + n.charCodeAt(0) - 97;
+    return /^[0-9]$/.test(n) ? 7 + Number(n) : unknownKey(n);
+  });
+}
+
+/** Text as `input text` takes it: quoted for the phone's shell, with a null where Enter goes. */
+export function adbText(text) {
+  if (!/^[\x20-\x7e\r\n\t]*$/.test(text)) throw new Error('A phone can only type plain English letters, digits and symbols this way.');
+  const parts = [];
+  for (const [i, line] of text.replace(/\r/g, '').replace(/\t/g, ' ').split('\n').entries()) {
+    if (i) parts.push(null);
+    if (line) parts.push(`'${line.replace(/'/g, "'\\''").replace(/ /g, '%s')}'`);
+  }
+  return parts;
+}
+
+const APP_ALIASES = { gmail: 'gm', 'play store': 'vending', playstore: 'vending', phone: 'dialer', messages: 'messaging', browser: 'chrome' };
+
+/** The launchable app ("package/activity") that a plain name means, or null. */
+export function pickApp(name, components) {
+  const want = name.toLowerCase().trim();
+  const key = APP_ALIASES[want] || want.replace(/[^a-z0-9]/g, '');
+  if (!key || key === 'com' || key === 'android' || key === 'google') return null;
+  const parts = (c) => c.split('/')[0].toLowerCase().split('.');
+  const last = (c) => parts(c).at(-1);
+  return (
+    components.find((c) => last(c) === key) ||
+    components.find((c) => parts(c).slice(1).includes(key)) ||
+    components.find((c) => key.length > 3 && last(c).includes(key)) ||
+    null
+  );
+}
+
+/** The checksum in a PNG. (zlib.crc32 needs Node 20.15; Linux often comes with 18.) */
+function crc32(data) {
+  let c = ~0;
+  for (const byte of data) {
+    c ^= byte;
+    for (let k = 0; k < 8; k += 1) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return ~c >>> 0;
+}
+
+/** The screen as `screencap` sends it (size, format, pixels), shrunk by a whole number and packed as a PNG. */
+export function pngFromRaw(raw, max = MAX_SHOT_WIDTH) {
+  const width = raw.readUInt32LE(0);
+  const height = raw.readUInt32LE(4);
+  const head = raw.length - width * height * 4;
+  if (head !== 12 && head !== 16) throw new Error('This device sends its screen in a form BolBhai cannot read.');
+  const step = Math.max(1, Math.ceil(Math.max(width, height) / max));
+  const w = Math.floor(width / step);
+  const h = Math.floor(height / step);
+  const rows = Buffer.alloc(h * (1 + w * 3)); // each row starts with its filter byte, 0 = none
+  for (let y = 0; y < h; y += 1) {
+    let out = y * (1 + w * 3) + 1;
+    for (let x = 0; x < w; x += 1) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let dy = 0; dy < step; dy += 1) {
+        for (let dx = 0, i = head + ((y * step + dy) * width + x * step) * 4; dx < step; dx += 1, i += 4) {
+          r += raw[i];
+          g += raw[i + 1];
+          b += raw[i + 2];
+        }
+      }
+      const n = step * step;
+      rows[out] = r / n;
+      rows[out + 1] = g / n;
+      rows[out + 2] = b / n;
+      out += 3;
+    }
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const framed = Buffer.alloc(body.length + 8);
+    framed.writeUInt32BE(data.length, 0);
+    body.copy(framed, 4);
+    framed.writeUInt32BE(crc32(body), body.length + 4);
+    return framed;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(w, 0);
+  header.writeUInt32BE(h, 4);
+  header.set([8, 2], 8); // 8 bits per channel, red green blue
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    chunk('IDAT', zlib.deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+  return { png, width: w, height: h, screen: { width, height } };
+}
+
+function findAdb() {
+  if (process.env.BOLBHAI_ADB) return process.env.BOLBHAI_ADB;
+  if (onPath('adb')) return 'adb';
+  const sdks = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Android', 'Sdk')];
+  return sdks.filter(Boolean).map((sdk) => path.join(sdk, 'platform-tools', WINDOWS ? 'adb.exe' : 'adb')).find(existsSync) || '';
+}
+
+export async function androidBackend(serial, run = exec) {
+  const adb = findAdb();
+  if (!adb) {
+    throw new Error('adb was not found. Get "platform-tools" from developer.android.com/tools/releases/platform-tools (in Termux: pkg install android-tools).');
+  }
+  const devices = String(await run(adb, ['devices']))
+    .split('\n')
+    .slice(1)
+    .map((line) => line.trim().split(/\s+/))
+    .filter((p) => p[1] === 'device')
+    .map((p) => p[0]);
+  if (!serial && devices.length > 1) throw new Error(`Several Android devices are connected. Say which one, e.g. --android ${devices[0]}  (${devices.join(', ')})`);
+  if (serial ? !devices.includes(serial) : !devices.length) {
+    throw new Error('No Android device is ready. Turn on USB debugging (Settings → Developer options) and allow this computer on the phone, or connect it with wireless debugging ("adb pair", then "adb connect").');
+  }
+  const id = serial || devices[0];
+  const on = (args, options) => run(adb, ['-s', id, ...args], options);
+  const shell = async (command) => String(await on(['shell', command]));
+  const model = (await shell('getprop ro.product.model')).trim();
+  const screen = { width: 1, height: 1 };
+
+  // Real touches and buttons show up here; the ones BolBhai sends with `input` do not.
+  let watcher = null;
+  let touched = false;
+  const watch = () => {
+    touched = false;
+    if (watcher) return;
+    watcher = spawn(adb, ['-s', id, 'shell', '-t', '-t', 'getevent', '-q'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    watcher.stdout.on('data', (data) => {
+      if (/ 000[13] [0-9a-f]{4} /.test(data)) touched = true; // a key or a finger
+    });
+    watcher.on('exit', () => {
+      watcher = null;
+    });
+    watcher.on('error', () => {});
+  };
+
+  const backend = {
+    platform: 'android',
+    model,
+    screen,
+    async screenshot() {
+      const out = pngFromRaw(await on(['exec-out', 'screencap'], { encoding: 'buffer' }));
+      Object.assign(screen, out.screen); // turned sideways, width and height swap
+      return shot('png', out.png, out.width, out.height);
+    },
+    cursor: async () => null,
+    watch,
+    touched: () => touched,
+    move: async () => {},
+    async click(x, y, button, count) {
+      if (button === 'right') return shell(`input swipe ${x} ${y} ${x} ${y} 700`); // press and hold
+      for (let i = 0; i < count; i += 1) await shell(`input tap ${x} ${y}`);
+      return undefined;
+    },
+    scroll(x, y, notches) {
+      const far = Math.round(Math.sign(notches) * Math.min(0.6, Math.abs(notches) * 0.07) * screen.height);
+      const from = Math.max(1, Math.min(screen.height - 1, Math.round(y - far / 2)));
+      const to = Math.max(1, Math.min(screen.height - 1, from + far));
+      return shell(`input swipe ${x} ${from} ${x} ${to} 300`);
+    },
+    async type(text) {
+      for (const part of adbText(text)) await shell(part === null ? 'input keyevent 66' : `input text ${part}`);
+    },
+    key(combo) {
+      const codes = androidKeys(combo);
+      return shell(`input ${codes.length > 1 ? 'keycombination' : 'keyevent'} ${codes.join(' ')}`);
+    },
+    async open(target) {
+      if (/^https?:/i.test(target)) return shell(`am start -a android.intent.action.VIEW -d '${target.replace(/'/g, '%27')}'`);
+      const list = await shell('cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER');
+      const app = pickApp(target, list.split('\n').map((l) => l.trim()).filter((l) => /^[\w.]+\/[\w.$]+$/.test(l)));
+      if (!app) throw new Error(`There is no app called "${target}" on this device. Look for it on the screen instead.`);
+      return shell(`am start -n '${app}'`);
+    },
+    openPath: async () => {
+      throw new Error('Files on a phone cannot be handled this way. Use the screen.');
+    },
+    stop: () => watcher?.kill(),
+  };
+  await shell('input keyevent KEYCODE_WAKEUP');
+  await backend.screenshot(); // the size of the screen
+  return backend;
 }
 
 /* ------------------------------------------------------------------ */
@@ -347,10 +796,15 @@ const RECYCLE_WAIT_MS = 30_000;
 const NOT_SEARCHED = /^(\$.*|system volume information|windows|node_modules|\.git)$/i;
 
 const lower = (p) => path.resolve(p).toLowerCase();
-const inside = (p, folder) => lower(p) === lower(folder) || lower(p).startsWith(`${lower(folder)}\\`);
+const inside = (p, folder) => lower(p) === lower(folder) || lower(p).startsWith(`${lower(folder)}${path.sep}`);
 
-/** A path as Windows really knows it: no "..", short names or trailing dots. Throws when it is not a plain local path. */
+/** A path as the system really knows it: no "..", short names or trailing dots. Throws when it is not a plain local path. */
 function localPath(value) {
+  if (!WINDOWS) {
+    const text = String(value || '').trim();
+    if (!text.startsWith('/') || /[\u0000-\u001f]/.test(text)) throw new Error('Give one full path on this computer, like /home/you/Downloads/old.zip.');
+    return path.resolve(text);
+  }
   const text = String(value || '').trim().replace(/\//g, '\\');
   if (!/^[a-z]:\\/i.test(text) || /[*?"<>|\u0000-\u001f]/.test(text) || text.indexOf(':', 2) > 0) {
     throw new Error('Give one full path on this computer, like D:\\Games\\old.zip.');
@@ -360,21 +814,28 @@ function localPath(value) {
 
 /**
  * The exact path that may be deleted or moved, or an error that says why not. It only looks and never changes anything.
- * Refused: drives, Windows and program folders, and your main personal folders (what is in the personal ones is fine).
+ * Refused: drives, system and program folders, and your main personal folders (what is in the personal ones is fine).
  */
 export function changeablePath(value) {
   const full = localPath(value);
   if (!lstatSync(full, { throwIfNoEntry: false })) throw new Error(`${full} is not there.`);
   const exact = full === path.parse(full).root ? full : path.join(realpathSync.native(path.dirname(full)), path.basename(full));
   const home = os.homedir();
-  const system = [process.env.SystemRoot || 'C:\\Windows', process.env.ProgramData].filter(Boolean);
+  const system = WINDOWS
+    ? [process.env.SystemRoot || 'C:\\Windows', process.env.ProgramData].filter(Boolean)
+    : [
+        ...['/bin', '/boot', '/dev', '/etc', '/lib', '/lib64', '/proc', '/root', '/run', '/sbin', '/sys', '/usr', '/var', '/opt', '/System', '/Library', '/Applications', '/private'].filter((d) => !inside(home, d)),
+        path.join(home, '.ssh'),
+        path.join(home, 'Library'),
+      ];
+  const temporary = WINDOWS ? null : realpathSync.native(os.tmpdir()); // on a Mac it lies inside /private
   const keep = [
     ...system, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], home,
-    ...['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos', 'AppData', 'AppData\\Local', 'AppData\\Roaming', 'OneDrive'].map((f) => path.join(home, f)),
+    ...['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos', 'Movies', 'AppData', 'AppData/Local', 'AppData/Roaming', 'OneDrive', '.config'].map((f) => path.join(home, f)),
   ].filter(Boolean);
   for (const p of [exact, realpathSync.native(full)]) {
-    if (p === path.parse(p).root || system.some((f) => inside(p, f)) || keep.some((f) => inside(f, p))) {
-      throw new Error(`${p} is protected: BolBhai never moves or deletes drives, Windows and program folders, or your main personal folders.`);
+    if (p === path.parse(p).root || system.some((f) => inside(p, f) && !(temporary && inside(p, temporary))) || keep.some((f) => inside(f, p))) {
+      throw new Error(`${p} is protected: BolBhai never moves or deletes drives, system and program folders, or your main personal folders.`);
     }
   }
   return exact;
@@ -409,12 +870,14 @@ async function walk(folders, ms, visit) {
 async function findFiles(query, folder) {
   const wanted = String(query || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   if (!wanted.length) throw new Error('Say what to look for: a word or two from the name.');
-  const drives = [...'CDEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => `${l}:\\`).filter((d) => existsSync(d));
+  // Windows: every drive. Elsewhere: the home folder and whatever is plugged in; the rest is the system.
+  const places = WINDOWS ? [...'CDEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => `${l}:\\`) : [os.homedir(), '/media', '/mnt', '/Volumes'];
+  const drives = places.filter((d) => existsSync(d));
   const hits = [];
   let enough = Infinity;
   const complete = await walk(folder ? [localPath(folder)] : drives, FIND_MS, (dir, entry) => {
     if (Date.now() > enough) return 'stop';
-    if (NOT_SEARCHED.test(entry.name)) return 'skip';
+    if (NOT_SEARCHED.test(entry.name) || (!WINDOWS && /^(library|\.cache)$/i.test(entry.name))) return 'skip';
     const name = entry.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
     if (!wanted.every((w) => name.includes(w))) return '';
     if (!hits.length) enough = Date.now() + FIND_MORE_MS;
@@ -442,7 +905,15 @@ public static class Bin {
 '@
 [Bin]::Recycle($env:BOLBHAI_RECYCLE)`;
 
+/** To the Recycle Bin or Trash, never deleted for good. */
 function recycle(full) {
+  if (process.platform === 'darwin') {
+    return exec('osascript', ['-e', 'on run argv', '-e', 'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)', '-e', 'end run', full]);
+  }
+  if (!WINDOWS) {
+    if (!onPath('gio')) return Promise.reject(new Error('This computer has no "gio" tool to reach the Trash, so nothing was deleted.'));
+    return exec('gio', ['trash', '--', full]);
+  }
   const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(RECYCLE_PS, 'utf16le').toString('base64')], {
     env: { ...process.env, BOLBHAI_RECYCLE: full },
     stdio: 'ignore',
@@ -512,15 +983,16 @@ const AGENT_DIR = path.join(os.homedir(), 'BolBhai');
 const AGENT_IDLE_MS = 10 * 60_000;
 const AGENT_ACTIONS = new Set(['models', 'agent', 'agent_cancel', 'agent_permission']);
 
-const onPath = (name) => spawnSync('where.exe', [name], { windowsHide: true }).status === 0;
-const AGY = process.env.BOLBHAI_ANTIGRAVITY_BIN || path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe');
+const AGY =
+  process.env.BOLBHAI_ANTIGRAVITY_BIN ||
+  (WINDOWS ? path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe') : path.join(os.homedir(), '.local', 'bin', 'agy'));
 const OPENCODE_BIN = process.env.BOLBHAI_OPENCODE_BIN || '';
 
 const ENGINES = {
   opencode: {
     name: 'OpenCode',
     installed: () => (OPENCODE_BIN ? existsSync(OPENCODE_BIN) : onPath('opencode')),
-    command: OPENCODE_BIN ? [OPENCODE_BIN, ['acp']] : ['cmd.exe', ['/d', '/s', '/c', 'opencode acp']],
+    command: OPENCODE_BIN ? [OPENCODE_BIN, ['acp']] : WINDOWS ? ['cmd.exe', ['/d', '/s', '/c', 'opencode acp']] : ['opencode', ['acp']],
     env: {
       OPENCODE_DISABLE_CLAUDE_CODE: '1',
       // Reading is free; commands, edits and anything outside the folder ask you first.
@@ -539,7 +1011,7 @@ const ENGINES = {
   agy: {
     name: 'Google Antigravity',
     installed: () => existsSync(AGY) || onPath('agy'),
-    command: [existsSync(AGY) ? AGY : 'agy.exe', ['acp', '--include-default-customizations=false']],
+    command: [existsSync(AGY) ? AGY : 'agy', ['acp', '--include-default-customizations=false']],
     env: {},
     keep: () => true,
     free: () => false,
@@ -634,7 +1106,9 @@ export function createAgentRunner({ sendEvents, specs = ENGINES, dir = AGENT_DIR
     clearTimeout(e.idle);
     e.child.stdin.end();
     // cmd.exe starts OpenCode as its own child, so close the whole tree we started.
-    if (e.child.pid && e.child.exitCode === null) spawnSync('taskkill', ['/PID', String(e.child.pid), '/T', '/F'], { windowsHide: true });
+    if (!e.child.pid || e.child.exitCode !== null) return;
+    if (WINDOWS) spawnSync('taskkill', ['/PID', String(e.child.pid), '/T', '/F'], { windowsHide: true });
+    else e.child.kill();
   }
 
   function touch(id) {
@@ -834,11 +1308,7 @@ export function eventQueue(id, send, delayMs = 200) {
 async function main() {
   if (!SERVER || !TOKEN) {
     console.error('Usage: node bolbhai-bridge.mjs --server https://your-bolbhai-host --token <pairing token>');
-    console.error('Get the exact command from BolBhai: Karjak Live → My Computer → "Connect this computer".');
-    process.exit(1);
-  }
-  if (process.platform !== 'win32') {
-    console.error('This bridge drives Windows only for now.');
+    console.error('Get the exact command from BolBhai: Karjak Live → My Computer → "Connect a device".');
     process.exit(1);
   }
   const auth = { Authorization: `Bridge ${TOKEN}` };
@@ -869,40 +1339,56 @@ async function main() {
     fetch(`${SERVER}/api/bridge/stop`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) }).catch(() => {});
   };
 
-  let lastEsc = 0;
-  const native = startNative(
-    () => {
+  const lost = () => {
+    if (stopping) return;
+    agents.stop();
+    console.error('The screen/input helper stopped unexpectedly. Run the bridge command again.');
+    process.exit(1);
+  };
+  const android = argv.includes('--android') || process.platform === 'android';
+  let backend;
+  if (android) {
+    const serial = flag('android');
+    backend = await androidBackend(serial && !serial.startsWith('--') ? serial : '');
+  } else if (WINDOWS) {
+    let lastEsc = 0;
+    const native = startNative(() => {
       const now = Date.now();
       if (now - lastEsc < 800) sendStop('Esc pressed twice');
       lastEsc = now;
-    },
-    () => {
-      if (stopping) return;
-      agents.stop();
-      console.error('The screen/input helper stopped unexpectedly. Run the bridge command again.');
-      process.exit(1);
-    },
-  );
-  const screen = await native.ready;
-  const run = createRunner(native, screen, () => sendStop('You moved the mouse'));
+    }, lost);
+    backend = windowsBackend(native, await native.ready);
+  } else if (process.platform === 'darwin') {
+    backend = await macBackend();
+  } else {
+    backend = await linuxBackend();
+  }
+  const run = createRunner(backend, () => sendStop(android ? 'You touched the screen' : 'You moved the mouse'));
 
   const shutdown = () => {
     stopping = true;
     agents.stop();
-    native.kill();
+    backend.stop();
     process.exit(0);
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
-  console.log(`BolBhai desktop bridge ${VERSION}`);
-  console.log(`Server: ${SERVER}   Screen: ${screen.width}x${screen.height}`);
-  console.log('BolBhai can now see this screen and use the mouse and keyboard when you ask it to.');
-  console.log('It can also find files for you. It asks you in the browser before it opens, moves or deletes one.');
-  console.log(`Chat can also use OpenCode and Google Antigravity if they are installed here. They work in ${AGENT_DIR}.`);
-  console.log('Stop: press Esc twice, move your mouse while it acts, or press Ctrl+C here.\n');
+  const { screen } = backend;
+  console.log(`BolBhai device bridge ${VERSION}`);
+  console.log(`Server: ${SERVER}   ${android ? backend.model : 'Screen'}: ${screen.width}x${screen.height}`);
+  console.log(`BolBhai can now see this screen and ${android ? 'tap and type on it' : 'use the mouse and keyboard'} when you ask it to, and you can control it from BolBhai on your other devices.`);
+  if (!android) {
+    console.log('It can also find files for you. It asks you in the browser before it opens, moves or deletes one.');
+    console.log(`Chat can also use OpenCode and Google Antigravity if they are installed here. They work in ${AGENT_DIR}.`);
+  }
+  if (process.platform === 'darwin') {
+    console.log('On a Mac, allow this terminal under System Settings → Privacy & Security → Screen Recording and Accessibility, then run the command again.');
+  }
+  const takeover = android ? "touch the phone's screen while it acts" : WINDOWS ? 'press Esc twice, move your mouse while it acts' : 'move your mouse while it acts';
+  console.log(`Stop: ${takeover}, or press Ctrl+C here.\n`);
 
-  const query = `screen=${screen.width}x${screen.height}&platform=${process.platform}&version=${VERSION}&agents=1&files=1&boot=${crypto.randomUUID()}`;
+  const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&boot=${crypto.randomUUID()}`;
   let backoff = 1000;
   let announced = false;
   while (!stopping) {
@@ -925,13 +1411,14 @@ async function main() {
       if (AGENT_ACTIONS.has(cmd.action) || cmd.action === 'files') {
         if (cmd.action === 'agent' || cmd.action === 'files') console.log(`→ ${label}`);
         // Runs beside the poll loop, so stop and approve commands still get through.
-        (cmd.action === 'files' ? fileAction(cmd, { open: (file) => native.call(`open ${b64(file)}`) }) : agents.handle(cmd))
+        (cmd.action === 'files' ? fileAction(cmd, { open: (file) => backend.openPath(file) }) : agents.handle(cmd))
           .catch((err) => ({ ok: false, error: err.message }))
           .then((out) => post('result', { id: cmd.id, ...out }))
           .catch((err) => console.log(`  ✗ could not report back (${err.message})`));
         continue;
       }
-      console.log(`→ ${cmd.action}${label ? ` — ${label}` : ''}`);
+      // Your own remote control asks for a picture every few seconds, which would bury everything else here.
+      if (!cmd.remote || cmd.action !== 'screenshot') console.log(`→ ${cmd.action}${cmd.remote ? ' (you, from BolBhai)' : ''}${label ? ` — ${label}` : ''}`);
       let result;
       try {
         result = await run(cmd);

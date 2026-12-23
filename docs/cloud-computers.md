@@ -4,11 +4,12 @@ In Act mode, BolBhai's `desktop` tool works on one computer at a time. Each user
 
 | | Cloud computer | My own computers |
 |---|---|---|
-| What it is | A private Linux desktop with Chrome, one per user | The user's Windows PCs, up to 10 |
-| To install | Nothing | `bridge/bolbhai-bridge.mjs` (needs Node.js 18+) |
-| Works from | Any phone, tablet or laptop with a browser | Any browser; the PC must be on |
-| The user can take control from BolBhai | Yes, from any signed-in device | They use the PC itself |
-| OpenCode and Antigravity models | No | Yes, if installed on that PC |
+| What it is | A private Linux desktop with Chrome, one per user | The user's own Windows PCs, Macs, Linux computers and Android phones, up to 10 |
+| To install | Nothing | `bridge/bolbhai-bridge.mjs` (needs Node.js 18+; Android uses `adb` from a PC or Termux) |
+| Works from | Any phone, tablet or laptop with a browser | Any browser; the device must be on |
+| The user can take control from BolBhai | Yes, from any signed-in device | Yes, press Control next to a connected device, from any signed-in device |
+| OpenCode and Antigravity models | No | Yes, if installed on that computer |
+| Files tool | Yes | Yes on Windows, macOS and Linux; no files tool on Android |
 
 The cloud computer is the starting choice, because it needs nothing installed. If the server has no cloud set up, only own computers are offered. Chat, Research, Create and Guide need no computer at all.
 
@@ -35,8 +36,10 @@ The cloud computer is the starting choice, because it needs nothing installed. I
 | Azure calls | `server/src/services/azureSandbox.js` |
 | Sign-in to Azure without a password | `server/src/services/cloudIdentity.js` |
 | Input format of the cloud desktop | `server/src/services/cloudInput.js` |
-| Own PCs | `server/src/services/desktopBridge.js`, `bridge/bolbhai-bridge.mjs` |
+| Own devices, any OS | `server/src/services/desktopBridge.js`, `bridge/bolbhai-bridge.mjs` |
+| Remote control of an own device | `server/src/routes/bridge.js`, `client/src/components/DeviceControl.jsx`, `client/src/lib/deviceControl.js` |
 | Live screen in the browser | `client/src/lib/cloudScreen.js`, `client/src/components/ComputerStage.jsx` |
+| Installable app assets | `client/public/manifest.webmanifest`, `client/public/icon-*.png` |
 | Disk image of the cloud computer | `cloud/image-setup.sh`, `cloud/build-image.mjs` |
 
 ## Limits
@@ -54,7 +57,7 @@ Azure also pauses and erases by its own timers, so nothing keeps running if the 
 - Each user has their own isolated sandbox. The key of its desktop is stored encrypted (AES-256-GCM) and never sent to a browser; browsers only get passes for watching or for control.
 - The sandbox can reach only web ports 80 and 443. Azure's traffic inspection is off, so encrypted pages stay private.
 - The server stores no Azure password. It signs a five-minute note with its own key, and Azure checks it against the public key at `/.well-known/openid-configuration`. That identity can manage only this one sandbox group.
-- Bridge tokens are stored only as hashes. Each PC has its own, and removing a PC stops its bridge at once.
+- Bridge tokens are stored only as hashes. Each device has its own, and removing a device stops its bridge at once. Remote-control screenshots pass through the server unstored.
 - Deleting an account also erases its cloud computer and its list of PCs.
 - The cloud computer runs in the BolBhai owner's Azure account, so the app tells users to do banking and other very private things on their own device.
 
@@ -78,6 +81,7 @@ Two traps: Azure silently ignores lifecycle settings with the wrong names (see `
 
 ## Known limits
 
-- One server instance only: the bridge queue and the passes are kept in memory.
-- Phones and tablets can watch and control, but cannot be controlled. The bridge is for Windows.
+- One server instance only: the bridge queue, the passes and the run buffer are kept in memory. An open chat run survives a dropped connection for up to 10 minutes without a listener.
+- Any signed-in browser can watch and control. iPhone and iPad can only be the remote: iOS and iPadOS let no app control their screen.
+- The bridge drives Windows, macOS, X11 Linux and Android (over ADB). Wayland does not allow a bridge to move the pointer, and Android has no `files` tool.
 - Autopilot does not use a computer, because nobody is there to watch or stop it.
