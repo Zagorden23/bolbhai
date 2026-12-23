@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addCommand, connectOptions, defaultTarget, heldDevice, hostPlatform, pictureWait, platformName, pressAction, remotePoint, screenSharing } from './deviceControl.js';
+import { addCommand, connectOptions, heldDevice, hostPlatform, pictureWait, platformName, pressAction, remotePoint, screenSharing } from './deviceControl.js';
 
 test('a tap on the picture lands on the same spot of the device screen (0-1000)', () => {
   const rect = { left: 100, top: 50, width: 200, height: 100 };
@@ -74,23 +74,22 @@ test('platform names read like words', () => {
   assert.equal(platformName(''), '');
 });
 
-test('the connect tab starts on what the user is holding, but an iPhone connects a computer', () => {
-  assert.equal(defaultTarget(hostPlatform({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'Win32' })), 'windows');
-  assert.equal(defaultTarget(hostPlatform({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)', platform: 'MacIntel' })), 'mac');
-  assert.equal(defaultTarget(hostPlatform({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64' })), 'linux');
-  assert.equal(defaultTarget(hostPlatform({ userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9)', platform: 'Linux armv8l' })), 'android');
+test('the connect tab starts on what the user is holding', () => {
+  assert.equal(hostPlatform({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'Win32' }), 'windows');
+  assert.equal(hostPlatform({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)', platform: 'MacIntel' }), 'mac');
+  assert.equal(hostPlatform({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64' }), 'linux');
+  assert.equal(hostPlatform({ userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9)', platform: 'Linux armv8l' }), 'android');
   assert.equal(hostPlatform({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone' }), 'ios');
-  assert.equal(defaultTarget('ios'), 'windows');
   const chromebook = hostPlatform({ userAgent: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/140.0', platform: 'Linux x86_64' });
   assert.equal(chromebook, 'chromeos', 'its Linux cannot reach the screen of the Chromebook');
-  assert.equal(defaultTarget(chromebook), 'windows');
+  const tabs = connectOptions({ origin: 'https://bolbhai.example', token: 'tok123' }).map((o) => o.id);
+  assert.deepEqual(tabs, ['windows', 'mac', 'linux', 'android', 'chromeos', 'ios'], 'every system has its tab');
 });
 
 test('every OS gets a command that downloads the bridge and pairs this device', () => {
   const origin = 'https://bolbhai.example';
   const win = connectOptions({ origin, token: 'tok123', host: 'windows' });
   const byId = Object.fromEntries(win.map((o) => [o.id, o]));
-  assert.deepEqual(Object.keys(byId), ['windows', 'mac', 'linux', 'android']);
   assert.match(byId.windows.command, /^irm "https:\/\/bolbhai\.example\/api\/bridge\/script" -OutFile bolbhai-bridge\.mjs; node bolbhai-bridge\.mjs --server https:\/\/bolbhai\.example --token tok123$/);
   assert.match(byId.mac.command, /^curl -fsSL "https:\/\/bolbhai\.example\/api\/bridge\/script" -o bolbhai-bridge\.mjs && node bolbhai-bridge\.mjs --server https:\/\/bolbhai\.example --token tok123$/);
   assert.equal(byId.linux.command, byId.mac.command);
@@ -105,8 +104,8 @@ test('every OS gets a command that downloads the bridge and pairs this device', 
 
 test('the steps fit the system to connect and the device they are read on', () => {
   const steps = (host, id) => connectOptions({ origin: 'https://bolbhai.example', token: 'tok123', host }).find((o) => o.id === id).steps;
-  for (const id of ['windows', 'mac', 'linux', 'android']) {
-    for (const host of ['windows', 'mac', 'linux', 'android', 'ios', 'chromeos']) assert.match(steps(host, id), /^1\. .*\n2\. /s, `${id} read on ${host}`);
+  for (const id of ['windows', 'mac', 'linux', 'android', 'chromeos', 'ios']) {
+    for (const host of ['windows', 'mac', 'linux', 'android', 'ios', 'chromeos']) assert.match(steps(host, id), /1\. .*\n2\. /s, `${id} read on ${host}`);
   }
   assert.match(steps('mac', 'mac'), /Screen Recording.*Accessibility/s);
   assert.match(steps('linux', 'linux'), /apt install.*xdotool imagemagick.*X11/s);
@@ -122,6 +121,14 @@ test('the steps fit the system to connect and the device they are read on', () =
   assert.match(steps('ios', 'windows'), /^1\. .*open BolBhai on that PC/i);
   assert.match(steps('android', 'mac'), /^1\. .*open BolBhai on that Mac/i);
   assert.doesNotMatch(steps('windows', 'windows'), /open BolBhai/i);
+
+  // A Chromebook loads a file into Chrome; an iPhone has neither a command nor a file, only what Apple allows.
+  assert.match(steps('ios', 'chromeos'), /^1\. Open BolBhai on that Chromebook/);
+  assert.match(steps('chromeos', 'chromeos'), /^1\. Press \*\*Download.*chrome:\/\/extensions.*Load unpacked/s);
+  const [chrome, iphone] = ['chromeos', 'ios'].map((id) => connectOptions({ origin: 'https://bolbhai.example', token: 'tok123' }).find((o) => o.id === id));
+  assert.deepEqual([chrome.command, chrome.file, chrome.label], [undefined, 'bolbhai-chrome.zip', platformName('chromeos')]);
+  assert.deepEqual([iphone.command, iphone.file, iphone.target], [undefined, undefined, undefined]);
+  assert.match(iphone.steps, /Apple lets no app control an iPhone.*iPhone Mirroring/s);
 });
 
 test('a screen in motion and a screen left alone get fewer pictures', () => {

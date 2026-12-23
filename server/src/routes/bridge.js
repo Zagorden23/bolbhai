@@ -6,8 +6,9 @@ import { Device } from '../models/Device.js';
 import { requireAuth } from '../middleware/auth.js';
 import { HttpError, asyncHandler, cleanString } from '../utils/validate.js';
 import { cancelApprovalsForUser } from '../services/safetyGate.js';
+import { chromeBridge } from '../services/chromeBridge.js';
 import { cloudStatus } from '../services/cloudComputer.js';
-import { activeDevice, addDevice, computerMode, deviceByToken, deviceStarted, listDevices, removeDevice, renewDevice, selectDevice } from '../services/computers.js';
+import { BRIDGE_VERSION, activeDevice, addDevice, computerMode, deviceByToken, deviceStarted, listDevices, removeDevice, renewDevice, selectDevice } from '../services/computers.js';
 import {
   bridgeStatus,
   deliverDesktopEvents,
@@ -77,6 +78,13 @@ bridgeRouter.post(
     res.json(await renewDevice(req.params.id));
   }),
 );
+
+// BolBhai for Chrome as a ZIP file, with the token that the browser has just got for a device.
+bridgeRouter.post('/chrome', requireAuth, (req, res) => {
+  const { server, token } = req.body || {};
+  if (!/^https?:\/\/[\w.-]+(:\d+)?$/.test(server) || !/^bb_[\w-]{20,60}$/.test(token)) throw new HttpError(400, 'Press Connect a device again, then download it.');
+  res.json({ zip: chromeBridge({ server, token, version: BRIDGE_VERSION }).toString('base64') });
+});
 
 bridgeRouter.delete(
   '/devices/:id',

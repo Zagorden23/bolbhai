@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Cloud, Copy, Hand, Keyboard, Laptop, Loader2, Maximize2, MousePointerClick, Pause, Pencil, Play, Plug, Plus, Trash2 } from 'lucide-react';
+import { Cloud, Copy, Download, Hand, Keyboard, Laptop, Loader2, Maximize2, MousePointerClick, Pause, Pencil, Play, Plug, Plus, Trash2 } from 'lucide-react';
 import ConfirmDialog from './ConfirmDialog.jsx';
 import DeviceControl from './DeviceControl.jsx';
 import { BrandName } from './Logo.jsx';
@@ -8,9 +8,9 @@ import Orrery from './Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { openCloudScreen } from '../lib/cloudScreen.js';
-import { connectOptions, defaultTarget, hostPlatform, platformName } from '../lib/deviceControl.js';
+import { connectOptions, hostPlatform, platformName } from '../lib/deviceControl.js';
 import { useComputer } from '../lib/useComputer.js';
-import { cn, timeAgo } from '../lib/utils.js';
+import { cn, downloadBlob, timeAgo } from '../lib/utils.js';
 
 const touchDevice = () => window.matchMedia('(pointer: coarse)').matches;
 const intoView = (el) => el?.scrollIntoView({ block: 'center' });
@@ -210,12 +210,20 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
       const { token } = await api.post(device ? `/bridge/devices/${device.id}/renew` : '/bridge/pair', {});
       const host = hostPlatform();
       const itsTab = device && connectOptions({ origin: '', token: '' }).find((o) => o.label === platformName(device.platform));
-      setPair({ token, host, target: itsTab?.id || defaultTarget(host), online: devices.filter((d) => d.online).map((d) => d.id) });
+      setPair({ token, host, target: itsTab?.id || host, online: devices.filter((d) => d.online).map((d) => d.id) });
       await reload();
     } catch (err) {
       notify(err.message || 'Could not create a connect command.', 'error');
     } finally {
       setPairing(false);
+    }
+  };
+  const download = async () => {
+    try {
+      const { zip } = await api.post('/bridge/chrome', { server: window.location.origin, token: pair.token });
+      downloadBlob(option.file, new Blob([Uint8Array.from(atob(zip), (c) => c.charCodeAt(0))], { type: 'application/zip' }));
+    } catch (err) {
+      notify(err.message, 'error');
     }
   };
   const copy = () => {
@@ -253,9 +261,9 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
           </>
         ) : (
           <>
-            Run a small bridge on a Windows PC, Mac, Linux computer, Android phone or tablet (needs Node.js 18+). It connects out to <BrandName />, so
-            no ports are opened. It sends screenshots only while a task runs or you press Control, and nothing is stored. You can connect several
-            devices. An iPhone, iPad or Chromebook can only be the remote: their systems let no app control them.
+            Run a small bridge on a Windows PC, Mac, Linux computer, Android phone or tablet, or load it into Chrome on a Chromebook. It connects out
+            to <BrandName />, so no ports are opened. It sends screenshots only while a task runs or you press Control, and nothing is stored. You can
+            connect several devices. An iPhone is used through a Mac, because Apple lets no app control it directly.
           </>
         )}
       </p>
@@ -282,20 +290,29 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
             ))}
           </div>
           <Markdown className="sd-pair-steps">{option.steps}</Markdown>
-          <code className="sd-pair-command" ref={intoView}>
-            {option.command}
-          </code>
-          <div className="sd-stage-empty-actions">
-            <button type="button" className="btn btn-primary btn-sm" onClick={copy}>
-              <Copy size={14} /> Copy command
-            </button>
-            <span className="sd-hud-chip">
-              <Loader2 size={12} className="spin" /> Waiting for that {option.target}…
-            </span>
-          </div>
-          <p>
-            The command is private and works for one device. On a phone or tablet, add <BrandName /> to your home screen to open it like an app.
-          </p>
+          {option.command ? <code className="sd-pair-command">{option.command}</code> : null}
+          {option.target ? (
+            <>
+              <div className="sd-stage-empty-actions" ref={intoView}>
+                {option.file ? (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={download}>
+                    <Download size={14} /> Download
+                  </button>
+                ) : (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={copy}>
+                    <Copy size={14} /> Copy command
+                  </button>
+                )}
+                <span className="sd-hud-chip">
+                  <Loader2 size={12} className="spin" /> Waiting for that {option.target}…
+                </span>
+              </div>
+              <p>
+                {option.file ? 'The file' : 'The command'} is private and works for one device. On a phone or tablet, add <BrandName /> to your home screen
+                to open it like an app.
+              </p>
+            </>
+          ) : null}
         </>
       ) : (
         <div className="sd-stage-empty-actions">

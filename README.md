@@ -10,7 +10,7 @@ It sees your screen, listens to your voice and gets things done, in your browser
 
 - **Chat** by text or voice, with web search, files and pictures.
 - **Karjak Live**: share your screen or camera, and BolBhai shows you what to press or does it for you.
-- **Your devices**: it works on your Windows PC, Mac, Linux computer or Android phone, or on a private cloud computer. It asks before sensitive steps, and you can stop it at any time.
+- **Your devices**: it works on your Windows PC, Mac, Linux computer, Android phone or Chromebook, on an iPhone through your Mac, or on a private cloud computer. It asks before sensitive steps, and you can stop it at any time.
 - **Create and automate**: apps, charts and documents, and tasks that run on a schedule.
 - **Free AI models for everyone.** Adding your own AI key is optional.
 

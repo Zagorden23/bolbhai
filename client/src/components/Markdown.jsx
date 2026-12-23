@@ -1,5 +1,5 @@
 import { Children, isValidElement, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import { Check, Copy } from 'lucide-react';
@@ -43,9 +43,13 @@ function PreBlock({ children }) {
   );
 }
 
+// Links that start something on a phone. The phone asks its user before it calls or sends anything.
+const PHONE_LINK = /^(tel:|sms:|facetime:|shortcuts:\/\/run-shortcut\?)/i;
+const allowedUrl = (url) => (PHONE_LINK.test(url) ? url : defaultUrlTransform(url));
+
 const components = {
   pre: PreBlock,
-  a: ({ node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+  a: ({ node, ...props }) => <a {...props} target={PHONE_LINK.test(props.href) ? undefined : '_blank'} rel="noopener noreferrer" />,
   table: ({ node, ...props }) => (
     <div className="table-wrap">
       <table {...props} />
@@ -63,7 +67,7 @@ const brandify = (text) =>
 export default function Markdown({ children, className = '' }) {
   return (
     <div className={`markdown ${className}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeHighlight, { ignoreMissing: true, detect: false }]]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeHighlight, { ignoreMissing: true, detect: false }]]} components={components} urlTransform={allowedUrl}>
         {brandify(String(children || ''))}
       </ReactMarkdown>
     </div>

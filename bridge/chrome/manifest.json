@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "BolBhai",
+  "description": "Lets your own BolBhai account see and use the web pages in this browser when you ask it to.",
+  "minimum_chrome_version": "121",
+  "icons": { "128": "icon.png" },
+  "action": { "default_icon": "icon.png", "default_title": "BolBhai" },
+  "background": { "service_worker": "worker.js" },
+  "permissions": ["debugger", "tabs", "alarms", "storage"]
+}

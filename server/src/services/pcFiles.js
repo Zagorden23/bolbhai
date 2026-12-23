@@ -19,7 +19,7 @@ const sizeText = (bytes) => {
 async function send(user, args, command, signal) {
   const device = await deviceId(user, args.device);
   const { online, info } = bridgeStatus(device);
-  if (online && info?.platform === 'android') throw new Error('Files on a phone or tablet cannot be handled this way. Use the `desktop` tool on its screen.');
+  if (online && ['android', 'chromeos'].includes(info?.platform)) throw new Error('Files on a phone, tablet or Chromebook cannot be handled this way. Use the `desktop` tool on its screen.');
   if (online && !info?.files) {
     throw new Error(
       "The bridge running on the user's computer is an older version that cannot work with files. Ask them to go to the window where it runs, press Ctrl+C, then the up arrow and Enter. That starts the new version with the same command.",

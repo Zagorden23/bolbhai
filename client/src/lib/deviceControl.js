@@ -62,9 +62,7 @@ const PLATFORMS = {
   macos: 'macOS',
   linux: 'Linux',
   android: 'Android',
-  ios: 'iPhone / iPad',
-  ipados: 'iPhone / iPad',
-  chromeos: 'ChromeOS',
+  chromeos: 'ChromeOS / Chrome',
 };
 
 /** A bridge's platform name in words: win32 -> Windows, darwin -> macOS. */
@@ -76,7 +74,7 @@ export function platformName(platform) {
 /** Touch is the main way to point here. On a laptop with a touch screen that is still its touchpad. */
 const touchFirst = () => Boolean(globalThis.matchMedia?.('(pointer: coarse)').matches);
 
-/** The OS this browser is running on: one of the connect tabs' ids, or 'ios' or 'chromeos', which can only be the remote. */
+/** The OS this browser is running on: the id of its connect tab. */
 export function hostPlatform(nav = typeof navigator === 'undefined' ? null : navigator, touch = touchFirst()) {
   const ua = String(nav?.userAgent || '');
   const platform = String(nav?.platform || '');
@@ -103,11 +101,6 @@ export function screenSharing(nav = typeof navigator === 'undefined' ? null : na
   return Boolean(nav?.mediaDevices?.getDisplayMedia) && hostPlatform(nav, touch) !== 'android';
 }
 
-/** Which connect tab to open first: what the user is on, unless that can only be the remote. */
-export function defaultTarget(host) {
-  return ['windows', 'mac', 'linux', 'android'].includes(host) ? host : 'windows';
-}
-
 const NODE = '[Node.js](https://nodejs.org/en/download) 18 or newer';
 const DEVELOPER = 'open **Settings → About phone** (or **About tablet**) and tap **Build number** seven times. Then turn on';
 const paste = (where) => `Open **${where}**, paste the command below and press Enter. Keep that window open.`;
@@ -117,7 +110,8 @@ const list = (steps) => steps.map((step, i) => `${i + 1}. ${step}`).join('\n');
 /**
  * How to connect each system: the command that downloads the one bridge file from this server and starts it, and the
  * steps around it, in Markdown. `host` is the system they are read on. An Android phone is connected to the computer
- * they are read on, or runs the bridge itself in Termux when they are read on a phone.
+ * they are read on, or runs the bridge itself in Termux when they are read on a phone. A Chromebook gets a `file` to
+ * load into Chrome instead of a command, and an iPhone neither.
  */
 export function connectOptions({ origin, token, host = 'windows' }) {
   const script = `${origin}/api/bridge/script`;
@@ -188,6 +182,27 @@ export function connectOptions({ origin, token, host = 'windows' }) {
             'Connect the phone to this computer with a USB cable and tap **Allow** on the phone.',
             paste(shellHere),
           ])}\n\nTo do without a computer, open BolBhai on the phone itself and press **Connect a device** there.`,
+    },
+    {
+      id: 'chromeos',
+      label: PLATFORMS.chromeos,
+      target: 'Chrome',
+      file: 'bolbhai-chrome.zip',
+      steps: `${list([
+        ...(inTermux ? ['Open BolBhai on that Chromebook, sign in and press **Connect a device** there.'] : []),
+        'Press **Download** below. Open **bolbhai-chrome.zip** in your Downloads folder: right-click it and choose **Extract all**.',
+        'Type `chrome://extensions` in the address bar of a new tab and press Enter. Turn on **Developer mode** at the top right.',
+        'Press **Load unpacked** and choose the folder **bolbhai-chrome** that you have just extracted.',
+      ])}\n\nBolBhai can then see and use the web pages in that Chrome when you ask it to, but no other apps and no system settings, because Chrome does not let it. To stop it, press **Cancel** in the bar that Chrome shows, or click the BolBhai icon. It works the same in Chrome and Edge on Windows, Mac and Linux, without Node.js. A school or work Chromebook may not allow it.`,
+    },
+    {
+      id: 'ios',
+      label: 'iPhone / iPad',
+      steps: `Apple lets no app control an iPhone or iPad directly. This is what works:\n\n${list([
+        '**BolBhai on the iPhone itself**: in Safari tap **Share → Add to Home Screen**. You get chat, voice, the camera and the control of your other devices.',
+        '**One tap instead of many**: ask for what you need, such as “tell Asha on WhatsApp that I am late”. BolBhai prepares it and you tap the link. Calls, text messages and your own shortcuts from the **Shortcuts** app work the same way.',
+        '**An iPhone through a Mac**: connect the Mac under **macOS**, and set up Apple’s app **iPhone Mirroring** there once (macOS 15 and iOS 18 or newer, the same Apple Account on both). Then ask, for example, “open Notes on my iPhone”. BolBhai taps and types on it through the Mac.',
+      ])}`,
     },
   ];
 }

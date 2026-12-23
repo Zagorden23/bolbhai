@@ -96,7 +96,7 @@ function formatArtifacts(artifacts) {
   return artifacts.map((a) => `- "${a.title}" (${a.kind}, id: ${a._id})`).join('\n');
 }
 
-const SYSTEM_NAMES = { win32: 'Windows PC', darwin: 'Mac', linux: 'Linux computer', android: 'Android phone or tablet' };
+const SYSTEM_NAMES = { win32: 'Windows PC', darwin: 'Mac', linux: 'Linux computer', android: 'Android phone or tablet', chromeos: 'Chrome browser, on a Chromebook or another computer' };
 
 /** Which computers, phones and tablets there are right now, and how to pick between them. */
 export function computerLines(user, devices = []) {
@@ -115,7 +115,11 @@ export function computerLines(user, devices = []) {
     cloud && online.length > 0 && '- Use the one the request is about. Only when it could be either, use "cloud".',
     has('android') &&
       '- On an Android device: "click" is a tap, "right_click" is press and hold, "scroll" swipes, and the keys "back", "home" and "recents" move around. "open" takes an app name or a URL. Typing works in plain English letters only. It has no `files` tool.',
+    has('chromeos') &&
+      '- On a "Chrome browser" device you see and use only web pages: not the tab strip, the address bar, other apps, system settings or files. "open" takes a web address, never an app name (YouTube is https://www.youtube.com). "alt+left" goes back, "ctrl+tab" shows the next page, "ctrl+w" closes one.',
     has('darwin') && '- On a Mac, shortcuts use "cmd" where Windows uses "ctrl" (cmd+c, cmd+v, cmd+l).',
+    has('darwin') &&
+      '- The user\'s iPhone can be used through their Mac: open the app "iPhone Mirroring" there (the iPhone has to be locked and near the Mac). In its window "click" is a tap and "scroll" swipes; "cmd+1" is Home, "cmd+2" the open apps, "cmd+3" the search, where you type an app\'s name. If it asks for a passcode or a first setup, stop and let the user do that.',
     '- From your first `desktop` action on, the user sees that screen live right here in the app, next to this conversation, with the marks you draw on it. If they say they cannot see it, take a new `desktop` screenshot, which brings it back, and never tell them that it is invisible or somewhere else.',
   ].filter(Boolean);
 }
@@ -127,11 +131,11 @@ function deviceLine(held, devices) {
   if (held.kind === 'computer') return '- The user is on a computer right now.';
   const control =
     held.os === 'ios'
-      ? 'Apple lets no app control an iPhone or iPad, so you cannot open or tap things on it. Say so in one sentence'
+      ? `Apple lets no app control an iPhone or iPad directly, so you cannot open or tap things on it yourself${devices.some((d) => d.online && d.platform === 'darwin') ? ' (an iPhone only through iPhone Mirroring on their Mac, see above)' : ''}. Say so in one sentence`
       : devices.some((d) => d.online && d.platform === 'android')
         ? 'You can operate it only if it is one of the connected devices above. When it is not, say so in one sentence'
         : 'You cannot operate it until they connect it (Karjak Live → My Computer → My own computers → Connect a device → Android). Say so in one sentence';
-  return `- The user is holding ${HELD[held.os]?.[held.kind] || `a ${held.kind}`} right now. ${control} and give the closest real help: a link that opens the app when they tap it, e.g. WhatsApp \`https://wa.me/?text=Hi\`, or doing it on another of their devices. A QR code shown on this screen cannot be scanned by the same device: use the website's other way in, e.g. "Log in with phone number" on WhatsApp Web, where the user types the number themselves after "Take control".`;
+  return `- The user is holding ${HELD[held.os]?.[held.kind] || `a ${held.kind}`} right now. ${control} and give the closest real help: a link that opens the app when they tap it, e.g. WhatsApp \`https://wa.me/?text=Hi\`, a call \`[Call Asha](tel:NUMBER)\`, a text message \`sms:NUMBER\`${held.os === 'ios' ? ', a video call \`facetime:NUMBER\`, or one of their own shortcuts, which can do nearly anything on it, \`shortcuts://run-shortcut?name=NAME\`' : ''}, or doing it on another of their devices. A QR code shown on this screen cannot be scanned by the same device: use the website's other way in, e.g. "Log in with phone number" on WhatsApp Web, where the user types the number themselves after "Take control".`;
 }
 
 function formatRoutines(routines) {

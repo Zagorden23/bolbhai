@@ -10,7 +10,7 @@ import { bridgeStatus, forgetBridge, hashBridgeToken, newBridgeToken } from './d
 // Which computer the AI may operate for a user: their cloud computer, or one of their own (the "physical" mode).
 export const COMPUTER_MODES = ['cloud', 'physical'];
 const MAX_DEVICES = 10;
-const BRIDGE_VERSION = /^const VERSION = '([^']+)'/m.exec(readFileSync(path.join(ROOT_DIR, 'bridge', 'bolbhai-bridge.mjs'), 'utf8'))?.[1];
+export const BRIDGE_VERSION = /^const VERSION = '([^']+)'/m.exec(readFileSync(path.join(ROOT_DIR, 'bridge', 'bolbhai-bridge.mjs'), 'utf8'))?.[1];
 
 /** The user's own choice. Before they choose: the cloud one, because it needs nothing installed. */
 export const computerMode = (user) => (cloudAvailable() && user.prefs?.computerMode !== 'physical' ? 'cloud' : 'physical');
