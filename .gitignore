@@ -26,6 +26,7 @@ vendor/
 app/
 bolbhai/
 tests/BolBhai.SelfTest/
+tests/__init__.py
 bolbhai.cmd
 .omni/
 .agents/
