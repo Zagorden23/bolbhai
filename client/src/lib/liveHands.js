@@ -1,4 +1,5 @@
 import { newRunId } from './api.js';
+import { matchInstant } from './instantCommands.js';
 
 // The hands of a live talk: when the voice gets to see a picture, what it does on the screen, and what needs the user's
 // own yes. No page and no timers here: the microphone drives it with tick(), because browsers slow the timers of a
@@ -28,6 +29,14 @@ const only = (text, kind) => {
 export const saidYes = (text) => only(text, YES);
 export const saidNo = (text) => wordsOf(text).length <= 8 && wordsOf(text).some((w) => NO.has(w));
 export const saidStop = (text) => only(text, STOP);
+// A change of mind while steps run: "no wait, the other one". It takes the old steps back at once,
+/ a newer request cancels the queued ones; a plain answer to the voice is not one.
+const REDIRECT = set('instead actually change changed different other');
+/** The user is steering away from what is running, in their own words. */
+export const saidRedirect = (text) => {
+  const words = wordsOf(text);
+  return words.length >= 3 && words.length <= 14 && words.some((w) => REDIRECT.has(w) || w === 'no' || w === 'not') && !saidStop(text);
+};
 
 // The voice slips into Hindi when an English sentence has Indian names in it, so it is told which language it was.
 const MIXED = /\b(hai|hain|hoon|ka|ki|ke|ko|kar|karo|kardo|karna|kya|kyun|nahi|nahin|mein|mera|meri|mujhe|aur|yeh|woh|raha|rahi|gaya|dikhao|batao|kholo|chahiye|theek|accha|abhi)\b/i;
@@ -68,6 +77,9 @@ export function liveHands({ screen, say, on }) {
   let watching = null; // { what, until, at, gap }
   let moved = false; // the last steps were not done because the screen had changed
   let nudged = false;
+  let lastInstant = null; // the last scroll the user asked for in plain words: { direction, amount, at }
+  let redirectArmed = false; // the sentence now coming began while steps were running, so a change of mind takes them back
+  const dryRunOn = () => (typeof on.dryRun === 'function' ? on.dryRun() : Boolean(on.dryRun)); // the user only wants to see the plan
 
   const working = () => active || Boolean(busy || news || held || watching);
   const tell = (text, more) => {
@@ -88,9 +100,10 @@ export function liveHands({ screen, say, on }) {
     on.work(null);
   };
 
-  const report = ({ did, error, failed, left, held: question, stopped, rejected }, cloud) => {
+  const report = ({ did, error, failed, left, held: question, stopped, rejected, dryRun, wouldDo }, cloud) => {
     if (did) order.did += `${order.did && '; '}${did}`;
     if (stopped) rest();
+    else if (dryRun) tell(`Nothing was done, because this is a dry run. You would have done: ${wouldDo || 'the steps'}. Tell the user in one short sentence what would have happened, and ask whether to do it for real.`);
     else if (question) {
       ask({ ...question, cloud, expiresAt: now + QUESTION_MS, said: '' });
       tell(`This is the screen now. The next step has not happened, because it needs the yes of the user: ${question.title}. Ask them in one short question whether to do it, and wait for their answer.`);
@@ -170,7 +183,7 @@ export function liveHands({ screen, say, on }) {
       }
       moved = Boolean(place) && !moved && (await screen.moved(place));
       if (moved) return { look: 'The screen has changed since your last picture. This is how it looks now.' };
-      return screen.act({ run, steps: list });
+      return screen.act({ run, steps: list, ...(dryRunOn() ? { dryRun: true } : {}) });
     });
   };
 
@@ -248,7 +261,12 @@ export function liveHands({ screen, say, on }) {
     else order.said += `${isNew && order.said ? ' … ' : ''}${piece}`;
     wordsAt = now;
     fresh = true;
+    if (isNew) redirectArmed = Boolean(busy) && !held;
     if (working() && !held && saidStop(latest)) {
+      halt();
+      on.stop();
+    } else if (redirectArmed && busy && !held && saidRedirect(latest)) {
+      redirectArmed = false;
       halt();
       on.stop();
     }
