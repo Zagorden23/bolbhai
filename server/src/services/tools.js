@@ -1,10 +1,4 @@
 import crypto from 'node:crypto';
-import dns from 'node:dns/promises';
-import { once } from 'node:events';
-import net from 'node:net';
-import { Worker } from 'node:worker_threads';
-import * as cheerio from 'cheerio';
-import { XMLParser } from 'fast-xml-parser';
 import { DateTime } from 'luxon';
 import { Artifact } from '../models/Artifact.js';
 import { Memory } from '../models/Memory.js';
@@ -13,11 +7,20 @@ import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
 import { cloudCommand } from './cloudComputer.js';
 import { computerMode, deviceId } from './computers.js';
+import { isDocument, MAX_DOCUMENT, readDocument } from './docText.js';
+import { readHtml } from './pageText.js';
+import { implFindPapers } from './papers.js';
 import { implFiles } from './pcFiles.js';
+import { requestApproval } from './safetyGate.js';
 import { sendDesktopCommand } from './desktopBridge.js';
+import { implWebSearch, readElsewhere } from './search.js';
 import { NO_PICTURES, picturesAllowed } from './traffic.js';
+import { implPlayVideo } from './videos.js';
+import { implFindFile } from './webFiles.js';
+import { runInThread } from '../utils/thread.js';
 import { computeNextRun, normalizeTimezone, parseTime, describeSchedule } from '../utils/scheduleUtils.js';
 import { truncate, clampInt, cleanString, escapeRegex } from '../utils/validate.js';
+import { domainOf, readBytes, readLimited, safeFetch, workingUrl } from '../utils/web.js';
 
 const MAX_TOOL_RESULT = 60_000;
 const READ_CHARS = 50_000; // the most text one tool hands to the AI
@@ -29,8 +32,10 @@ const READ_CHARS = 50_000; // the most text one tool hands to the AI
 const webSearchSchema = {
   type: 'object',
   properties: {
-    query: { type: 'string', description: 'A focused web search query.' },
-    max_results: { type: 'integer', description: 'How many results to return (1-8). Default 5.' },
+    query: { type: 'string', description: 'What to look for, in a few plain words.' },
+    site: { type: 'string', description: 'Only results from this website, e.g. "ncert.nic.in".' },
+    since: { type: 'string', description: 'Only pages published after this date (YYYY-MM-DD). For news.' },
+    max_results: { type: 'integer', description: 'How many results to return (1-10). Default 6.' },
   },
   required: ['query'],
 };
@@ -63,13 +68,52 @@ const artifactSchema = {
 export const TOOL_SPECS = {
   web_search: {
     description:
-      'Search the live web. Returns ranked results with titles, URLs and snippets. Use for current events, facts you are unsure about, prices, people, companies, products, and research. Follow up with read_url on the best sources.',
+      'Search the live web. Returns the best pages with title, address and the part of the text that fits. Use it for official websites and any other link the user wants, current events, prices, people, companies, products and facts you are unsure about. One or two good searches are enough. Open a page with read_url only when its text here does not answer the question. For research papers, files and videos there are better tools: find_papers, find_file, play_video.',
     parameters: webSearchSchema,
   },
   read_url: {
     description:
-      'Open a public webpage and extract its readable text and title. Use after web_search to verify facts, read articles, documentation or reports, and gather details for citations.',
+      'Read the text of a public web page, or of a PDF, Word, PowerPoint or Excel file at a web address. Use after web_search to verify facts, read articles, documentation or reports, and gather details for citations.',
     parameters: readUrlSchema,
+  },
+  find_papers: {
+    description:
+      'Find research papers (journal and conference articles) from the big publishers: IEEE, ScienceDirect/Elsevier, Springer, Nature, Wiley, Taylor & Francis and others. Returns the most used papers of the asked years with checked links to the publisher, citations, free PDFs and a short summary. Always use this, never web_search, for papers, studies, journals or literature. One call gives the whole list.',
+    parameters: {
+      type: 'object',
+      properties: {
+        topic: { type: 'string', description: 'Only the subject in English, 2-6 words, e.g. "sustainable development goals". No years, no "top", no "papers".' },
+        count: { type: 'integer', description: 'Exactly as many papers as the user asks for, in any language: 10 for "8-10 papers", 5 for "৫টা পেপার" or "paanch papers". 10 when they name no number. At most 20.' },
+        from_year: { type: 'integer', description: 'First year of publication. Left out: the last 3 years.' },
+        to_year: { type: 'integer', description: 'Last year of publication. Left out: this year.' },
+        sites: { type: 'array', items: { type: 'string' }, description: 'The publishers or sites the user named, e.g. ["ieee", "sciencedirect", "scopus"]. Left out: all big publishers.' },
+        free_pdf: { type: 'boolean', description: 'true: only papers that everybody can read for free.' },
+      },
+      required: ['topic', 'count'],
+    },
+  },
+  find_file: {
+    description:
+      'Find a document on the web and give it to the user to download: PDF, PowerPoint, Word or Excel. Looks for the file itself, checks that it is there and shows a download button. Use it for every wish for a PDF, PPT, slides, book, form, syllabus, question paper, notes or report to download. With `url` it takes the files from that one page.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'What the file is about, in a few exact words, e.g. "NCERT class 10 science chapter 1".' },
+        type: { type: 'string', enum: ['pdf', 'ppt', 'word', 'excel', 'any'], description: 'The kind of file. Default any.' },
+        site: { type: 'string', description: 'Only files from this website, e.g. "ncert.nic.in". For official documents.' },
+        url: { type: 'string', description: 'The address of a file, or of a page that links to it.' },
+      },
+      required: ['query'],
+    },
+  },
+  play_video: {
+    description:
+      'Find a song, film clip, lesson or any other video on YouTube and show it to the user ready to play, with a button that opens it in the YouTube app of their phone. Use it whenever the user wants to play, watch or listen to something, on any device. Never send them to a search page.',
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string', description: 'Name of the song or video, with singer, film or channel if known, e.g. "Kesariya Arijit Singh".' } },
+      required: ['query'],
+    },
   },
   run_javascript: {
     description:
@@ -260,17 +304,19 @@ export const TOOL_SPECS = {
       properties: {
         action: {
           type: 'string',
-          enum: ['screenshot', 'click', 'double_click', 'right_click', 'move', 'scroll', 'type', 'key', 'open', 'wait'],
+          enum: ['screenshot', 'click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'open', 'monitor', 'wait'],
         },
         computer: { type: 'string', enum: ['own', 'cloud'], description: 'own = one of the user\'s real computers or phones, cloud = their cloud computer. Left out: the one the user selected.' },
         device: { type: 'string', description: 'With computer "own": the name of the connected computer or phone to use. Left out: the selected one.' },
-        x: { type: 'number', description: 'Normalized X (0-1000) for click/move/scroll.' },
-        y: { type: 'number', description: 'Normalized Y (0-1000) for click/move/scroll.' },
+        x: { type: 'number', description: 'Normalized X (0-1000) for click/move/drag/scroll.' },
+        y: { type: 'number', description: 'Normalized Y (0-1000) for click/move/drag/scroll.' },
+        to_x: { type: 'number', description: 'For action=drag: where to let go, X (0-1000).' },
+        to_y: { type: 'number', description: 'For action=drag: where to let go, Y (0-1000).' },
         text: { type: 'string', description: 'Text to type (action=type).' },
         keys: { type: 'string', description: 'Key combo for action=key, e.g. "enter", "ctrl+l", "alt+tab", "win+d".' },
         target: { type: 'string', description: 'For action=open: an http(s) URL or a plain app name such as "notepad" or "msedge" (cloud computer: "browser", "files", "editor", "terminal").' },
         direction: { type: 'string', enum: ['up', 'down'], description: 'Scroll direction.' },
-        amount: { type: 'integer', description: 'Scroll notches (1-20). Default 5.' },
+        amount: { type: 'integer', description: 'Scroll notches (1-20, default 5). For action=monitor: which screen of a computer with several, 1 is the main one.' },
         ms: { type: 'integer', description: 'For action=wait: milliseconds (200-10000).' },
         target_label: { type: 'string', description: 'Short description of what you are acting on, shown to the user.' },
         risk_level: { type: 'string', enum: ['safe', 'sensitive'] },
@@ -278,17 +324,33 @@ export const TOOL_SPECS = {
       required: ['action'],
     },
   },
-  files: {
+  ask_sign_in: {
     description:
-      'Work with files and folders on the user\'s OWN connected computer (never the cloud one): find by name, list a folder, open, move or rename, or delete to the Recycle Bin. Exact and fast, so use it instead of clicking through a file manager. The app itself asks the user, with the exact path, before anything is opened, moved or deleted, so do not ask first yourself. Never guess a path: find it first. When several things fit, ask which one is meant before changing any.',
+      'Let the user do the one part only they may do on a website: sign in or sign up, type a one-time code, pass a "not a robot" check, or pay. It opens the page, asks them, and waits until they are done; then you go on with the work by yourself. Use it whenever an order needs an account of the user and the website asks for a sign-in, instead of saying that you cannot log in.',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['find', 'list', 'open', 'move', 'delete'] },
+        site: { type: 'string', description: 'Name of the website, e.g. "IRCTC".' },
+        url: { type: 'string', description: 'The https address of the page the work goes on with after the sign-in, e.g. "https://mail.google.com". It asks for the sign-in by itself.' },
+        step: { type: 'string', enum: ['sign_in', 'code', 'robot_check', 'payment'], description: 'What the user has to do there. Left out: sign_in.' },
+        computer: { type: 'string', enum: ['own', 'cloud'], description: 'The same as for `desktop`: where you do the work.' },
+        device: { type: 'string', description: 'The same as for `desktop`.' },
+      },
+      required: ['site', 'url'],
+    },
+  },
+  files: {
+    description:
+      'Work with files and folders on the user\'s OWN connected computer (never the cloud one): find by name, list a folder, open, move or rename, delete to the Recycle Bin, or save a document from the web in its Downloads folder. Exact and fast, so use it instead of clicking through a file manager. The app itself asks the user, with the exact path, before anything is opened, moved, deleted or saved, so do not ask first yourself. Never guess a path: find it first. When several things fit, ask which one is meant before changing any.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['find', 'list', 'open', 'move', 'delete', 'download'] },
         device: { type: 'string', description: 'Name of the connected computer to use. Left out: the selected one.' },
         query: { type: 'string', description: 'For action=find: one or two words from the name, e.g. "fifa 27". Not the words "file" or "folder".' },
         path: { type: 'string', description: 'Full path, e.g. "D:\\Games\\old.zip". For find: the drive or folder to search, e.g. "D:\\" (left out: all drives).' },
         to: { type: 'string', description: 'For action=move: the new full path, including the name.' },
+        url: { type: 'string', description: 'For action=download: the link of the document, from find_file or find_papers.' },
       },
       required: ['action'],
     },
@@ -333,14 +395,15 @@ export const TOOL_SPECS = {
   },
 };
 
+const EVERYWHERE = ['web_search', 'find_papers', 'find_file', 'play_video', 'ask_sign_in'];
 const MODE_TOOLS = {
-  chat: ['web_search', 'read_url', 'run_javascript', 'save_memory', 'search_memories'],
+  chat: [...EVERYWHERE, 'read_url', 'run_javascript', 'save_memory', 'search_memories'],
   agent: Object.keys(TOOL_SPECS),
   guide: [
     'annotate_screen',
     'clear_annotations',
     'web_inspect_dom',
-    'web_search',
+    ...EVERYWHERE,
     'read_url',
     'run_javascript',
     'save_memory',
@@ -349,7 +412,7 @@ const MODE_TOOLS = {
   ],
   act: Object.keys(TOOL_SPECS),
   research: [
-    'web_search',
+    ...EVERYWHERE,
     'read_url',
     'web_inspect_dom',
     'run_javascript',
@@ -361,7 +424,7 @@ const MODE_TOOLS = {
     'search_memories',
   ],
   create: [
-    'web_search',
+    ...EVERYWHERE,
     'read_url',
     'web_inspect_dom',
     'run_javascript',
@@ -390,350 +453,31 @@ export function isToolAllowed(mode, name) {
 }
 
 /* ------------------------------------------------------------------ */
-/* SSRF-safe, size-limited fetcher                                     */
-/* ------------------------------------------------------------------ */
-
-function isPrivateIPv4(ip) {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return true;
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 192 && b === 0) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  if (a >= 224) return true;
-  if ((a === 198 && b === 51) || (a === 203 && b === 0)) return true;
-  return false;
-}
-
-function isPrivateIp(ip) {
-  const addr = String(ip || '').toLowerCase().split('%')[0];
-  if (net.isIPv4(addr)) return isPrivateIPv4(addr);
-  if (net.isIPv6(addr)) {
-    if (addr === '::' || addr === '::1') return true;
-    if (addr.startsWith('fc') || addr.startsWith('fd') || addr.startsWith('fe8') || addr.startsWith('fe9') || addr.startsWith('fea') || addr.startsWith('feb')) return true;
-    if (addr.startsWith('ff')) return true;
-    const mapped = addr.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateIPv4(mapped[1]);
-    return false;
-  }
-  return true;
-}
-
-export async function assertPublicUrl(urlObj) {
-  if (!['http:', 'https:'].includes(urlObj.protocol)) throw new Error('Only http and https URLs are supported.');
-  if (urlObj.username || urlObj.password) throw new Error('URLs with embedded credentials are not allowed.');
-  const host = urlObj.hostname.toLowerCase().replace(/\.$/, '');
-  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
-    throw new Error('Local and private network addresses are blocked.');
-  }
-  let records;
-  try {
-    records = await dns.lookup(host, { all: true, verbatim: true });
-  } catch {
-    throw new Error(`Could not resolve host: ${host}`);
-  }
-  if (!records.length) throw new Error(`Could not resolve host: ${host}`);
-  for (const rec of records) {
-    if (isPrivateIp(rec.address)) throw new Error('Local and private network addresses are blocked.');
-  }
-}
-
-function combineSignal(signal, timeoutMs) {
-  const timeout = AbortSignal.timeout(timeoutMs);
-  if (!signal) return timeout;
-  if (typeof AbortSignal.any === 'function') return AbortSignal.any([signal, timeout]);
-  return timeout;
-}
-
-async function readLimited(res, maxBytes) {
-  const len = Number(res.headers.get('content-length') || 0);
-  if (len && len > maxBytes) {
-    throw new Error(`Page is too large (${Math.round(len / 1024)} KB).`);
-  }
-  if (!res.body) return '';
-  const reader = res.body.getReader();
-  const chunks = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => {});
-      throw new Error('Page is too large to read.');
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-const BROWSER_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 BolBhai/1.0';
-
-async function safeFetch(url, { signal, timeoutMs = 16000, headers = {}, maxRedirects = 3 } = {}) {
-  let current;
-  try {
-    current = new URL(url);
-  } catch {
-    throw new Error('That does not look like a valid URL.');
-  }
-  for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    await assertPublicUrl(current);
-    let res;
-    try {
-      res = await fetch(current, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: combineSignal(signal, timeoutMs),
-        headers: {
-          'User-Agent': BROWSER_UA,
-          Accept: 'text/html,application/xhtml+xml,application/json,text/plain,application/xml;q=0.9,*/*;q=0.5',
-          'Accept-Language': 'en-US,en;q=0.9',
-          ...headers,
-        },
-      });
-    } catch (err) {
-      if (signal?.aborted) throw err;
-      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') throw new Error('The website took too long to respond.');
-      throw new Error('Could not reach that website.');
-    }
-    if ([301, 302, 303, 307, 308].includes(res.status)) {
-      const loc = res.headers.get('location');
-      if (!loc) return { res, finalUrl: current };
-      if (hop === maxRedirects) throw new Error('Too many redirects.');
-      current = new URL(loc, current);
-      continue;
-    }
-    return { res, finalUrl: current };
-  }
-  throw new Error('Too many redirects.');
-}
-
-/* ------------------------------------------------------------------ */
-/* Search                                                              */
-/* ------------------------------------------------------------------ */
-
-const xmlParser = new XMLParser({ ignoreAttributes: false, processEntities: true, trimValues: true });
-
-function decodeEntities(str) {
-  const s = String(str || '');
-  if (!s) return '';
-  try {
-    return cheerio.load(`<div>${s}</div>`)('div').text().replace(/\s+/g, ' ').trim();
-  } catch {
-    return s.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-  }
-}
-
-function cleanUrl(raw) {
-  try {
-    const u = new URL(String(raw || '').trim());
-    for (const key of [...u.searchParams.keys()]) {
-      if (/^(utm_|fbclid|gclid|mc_|ref_|ref$)/i.test(key)) u.searchParams.delete(key);
-    }
-    return u.toString();
-  } catch {
-    return String(raw || '').trim();
-  }
-}
-
-function domainOf(url) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    return '';
-  }
-}
-
-function asArray(v) {
-  if (!v) return [];
-  return Array.isArray(v) ? v : [v];
-}
-
-const SEARCH_FILLER = new Set(
-  'the and for how who what when where why which are was were can does did best way new with from into about between this that you your current currently now today latest'.split(' '),
-);
-
-function searchWords(text) {
-  const all = String(text).toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [];
-  const key = all.filter((w) => w.length > 2 && !SEARCH_FILLER.has(w));
-  return key.length ? key : all;
-}
-
-/** Keeps the pages that share enough words with the question. One word is not enough: "current" also finds electricity. */
-function onTopic(results, words) {
-  const need = Math.max(1, Math.round(words.length / 2.5));
-  return results.filter((r) => {
-    const text = `${r.title} ${r.snippet} ${r.url}`.toLowerCase();
-    const tokens = new Set(text.match(/[\p{L}\p{M}\p{N}]+/gu));
-    return words.filter((w) => (w.length > 3 ? text.includes(w) : tokens.has(w))).length >= need;
-  });
-}
-
-/** 'hi' or 'bn' when the text is written in that script, else 'en'. */
-function searchLanguage(text) {
-  if (/\p{Script=Devanagari}/u.test(text)) return 'hi';
-  if (/\p{Script=Bengali}/u.test(text)) return 'bn';
-  return 'en';
-}
-
-async function searchBing(query, limit, signal) {
-  const url = `https://www.bing.com/search?format=rss&count=${Math.min(10, limit + 2)}&q=${encodeURIComponent(query)}`;
-  const { res } = await safeFetch(url, { signal, timeoutMs: 12000 });
-  if (!res.ok) throw new Error(`Bing returned ${res.status}`);
-  const xml = await readLimited(res, 1_200_000);
-  const parsed = xmlParser.parse(xml);
-  const items = asArray(parsed?.rss?.channel?.item);
-  return items.slice(0, limit).map((it) => ({
-    title: decodeEntities(it.title),
-    url: cleanUrl(it.link),
-    snippet: decodeEntities(it.description),
-    source: domainOf(it.link),
-    published: it.pubDate ? String(it.pubDate) : undefined,
-  }));
-}
-
-async function searchGoogleNews(query, limit, signal, timezone) {
-  const lang = searchLanguage(query);
-  const india = lang !== 'en' || /^Asia\/(Kolkata|Calcutta)$/.test(timezone || '');
-  const edition = india ? `hl=${lang === 'en' ? 'en-IN' : lang}&gl=IN&ceid=IN:${lang}` : 'hl=en-US&gl=US&ceid=US:en';
-  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${edition}`;
-  const { res } = await safeFetch(url, { signal, timeoutMs: 12000 });
-  if (!res.ok) throw new Error(`Google News returned ${res.status}`);
-  const xml = await readLimited(res, 1_500_000);
-  const parsed = xmlParser.parse(xml);
-  const items = asArray(parsed?.rss?.channel?.item);
-  return items.slice(0, limit).map((it) => {
-    const title = decodeEntities(it.title);
-    return {
-      title,
-      url: cleanUrl(it.link),
-      snippet: decodeEntities(it.description).slice(0, 300),
-      source: it.source ? decodeEntities(typeof it.source === 'string' ? it.source : it.source['#text'] || '') || domainOf(it.link) : domainOf(it.link),
-      published: it.pubDate ? String(it.pubDate) : undefined,
-    };
-  });
-}
-
-/** Who holds an office now, from the fact box of its article. Empty when the page is not about an office. */
-function currentHolder(page) {
-  const { timestamp = '', slots } = page.revisions?.[0] || {};
-  const field = (name) => {
-    const raw = new RegExp(`^\\s*\\|\\s*${name}\\s*=[ \\t]*([^|\\s].*)$`, 'm').exec(slots?.main?.content || '')?.[1] || '';
-    const text = raw.replace(/<ref.*?(<\/ref>|\/>)/g, '').replace(/\{\{.*?\}\}/g, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1');
-    return decodeEntities(text).slice(0, 160);
-  };
-  const who = field('incumbent');
-  const since = field('incumbent_?since');
-  return who ? `Current holder: ${who}${since ? `, since ${since}` : ''} (page updated ${timestamp.slice(0, 10)}). ` : '';
-}
-
-async function searchWikipedia(query, limit, signal) {
-  const host = `${searchLanguage(query)}.wikipedia.org`;
-  // The introduction of each article says who, what and until when; the plain search only returns scraps of text.
-  const url = `https://${host}/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchWords(query).join(' '))}&gsrlimit=${limit}&prop=extracts%7Crevisions&rvprop=content%7Ctimestamp&rvslots=main&rvsection=0&exintro=1&explaintext=1&exchars=600&exlimit=max&format=json&formatversion=2`;
-  const { res } = await safeFetch(url, { signal, timeoutMs: 6000, headers: { Accept: 'application/json', 'User-Agent': 'AssistantWebSearch/2.0 (server-side; low volume)' } });
-  if (!res.ok) throw new Error(`Wikipedia returned ${res.status}`);
-  const j = await res.json();
-  return asArray(j?.query?.pages)
-    .sort((a, b) => a.index - b.index)
-    .map((it) => ({
-      title: it.title,
-      url: `https://${host}/wiki/${encodeURIComponent(String(it.title).replace(/ /g, '_'))}`,
-      snippet: currentHolder(it) + cleanString(it.extract, 600).replace(/\s+/g, ' '),
-      source: host,
-    }));
-}
-
-/** Bing's free feed answers some wordings with random pages. The key words alone, or in reverse, usually work. */
-async function searchWebPages(query, limit, signal) {
-  const words = searchWords(query);
-  const pages = [];
-  const look = async (wording) => pages.push(...onTopic(await searchBing(wording, limit, signal), words));
-  await look(query);
-  if (pages.length < Math.min(3, limit)) await Promise.all([words.join(' '), [...words].reverse().join(' ')].map(look));
-  return pages;
-}
-
-async function implWebSearch(args, ctx) {
-  const query = cleanString(args.query, 300);
-  if (!query) throw new Error('A search query is required.');
-  const limit = clampInt(args.max_results, 1, 8, 5);
-  const errors = [];
-  const ask = (name, job) =>
-    job.catch((e) => {
-      if (ctx.signal?.aborted) throw e;
-      errors.push(`${name}: ${e.message}`);
-      return [];
-    });
-  const fresh =
-    /news|latest|today|this week|breaking|202[5-9]|update|launch|released|market|stock|price|score|election|weather|current|right now|who is|who's|who won|result/i.test(query);
-  const [web, wiki, news] = await Promise.all([
-    ask('web index', searchWebPages(query, limit, ctx.signal)),
-    ask('encyclopedia', searchWikipedia(query, 2, ctx.signal)),
-    ask('news index', searchGoogleNews(fresh ? `${query} when:30d` : query, fresh ? 4 : 1, ctx.signal, ctx.timezone)),
-  ]);
-
-  // Each source gets a place before the remaining web pages fill up the list.
-  const first = Math.max(1, limit - 2);
-  const results = [...new Map([...web.slice(0, first), ...wiki, ...news, ...web.slice(first)].map((r) => [r.url, r])).values()];
-  const final = results.slice(0, limit + (fresh ? 2 : 0));
-  if (!final.length) {
-    throw new Error(`Web search returned no results${errors.length ? ` (${errors.join('; ')})` : ''}.`);
-  }
-  return {
-    content: {
-      query,
-      note: `Today is ${new Date().toISOString().slice(0, 10)}. Where these results disagree with what you remember, the results are right.`,
-      results: final,
-      ...(errors.length ? { warnings: errors } : {}),
-    },
-    display: {
-      query,
-      count: final.length,
-      sources: final.slice(0, 6).map((r) => ({ title: r.title, url: r.url, source: r.source })),
-    },
-  };
-}
-
-/* ------------------------------------------------------------------ */
 /* URL reader                                                          */
 /* ------------------------------------------------------------------ */
 
-function extractReadable(html) {
-  const $ = cheerio.load(html);
-  $('script, style, noscript, svg, iframe, canvas, template, form, button, input, select, textarea, nav, footer, aside, [aria-hidden="true"]').remove();
-  const title =
-    cleanString($('meta[property="og:title"]').attr('content') || '', 200) ||
-    cleanString($('title').first().text(), 200) ||
-    cleanString($('h1').first().text(), 200);
-  const description =
-    cleanString($('meta[name="description"]').attr('content') || $('meta[property="og:description"]').attr('content') || '', 400);
-  const siteName = cleanString($('meta[property="og:site_name"]').attr('content') || '', 100);
+const noText = () => Object.assign(new Error('That URL is not a readable text or HTML page.'), { final: true });
 
-  let root = $('article').first();
-  if (!root.length || root.text().trim().length < 200) {
-    const main = $('main').first();
-    root = main.length && main.text().trim().length > 200 ? main : $('body');
+async function readPage(address, maxChars, { user, signal }) {
+  const { res, finalUrl } = await safeFetch(address, { signal, timeoutMs: 18000, maxRedirects: 5 });
+  const url = finalUrl.toString();
+  if (!res.ok) {
+    const blocked = res.status === 403 || res.status === 429;
+    throw Object.assign(new Error(`The page returned HTTP ${res.status}${blocked ? ' (it may block automated readers)' : ''}.`), { final: res.status === 404 || res.status === 410 });
   }
-  root.find('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,tr,section,div,br').each((_, el) => {
-    $(el).append('\n');
-  });
-  const raw = root.text().replace(/\r/g, '');
-  const lines = raw
-    .split('\n')
-    .map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim())
-    .filter(Boolean);
-  // Deduplicate consecutive identical lines.
-  const deduped = [];
-  for (const l of lines) {
-    if (deduped[deduped.length - 1] !== l) deduped.push(l);
+  const type = (res.headers.get('content-type') || '').toLowerCase();
+  if (/image\/|video\/|audio\//.test(type)) throw noText();
+  const bytes = await readBytes(res, /html|json|text\//.test(type) ? 2_000_000 : MAX_DOCUMENT);
+  if (isDocument(bytes, type)) {
+    const { text, pages, unit } = await readDocument(bytes, { maxChars, user: user?._id, signal });
+    const name = decodeURIComponent(finalUrl.pathname.split('/').pop()) || domainOf(url);
+    return { url, title: name, description: pages ? `A document with ${pages} ${unit}${pages === 1 ? '' : 's'}.` : '', text };
   }
-  return { title, description, siteName, text: deduped.join('\n') };
+  if (bytes.subarray(0, 4000).includes(0)) throw noText();
+  const body = bytes.toString('utf8');
+  if (type.includes('html') || /^\s*<(!doctype|html)/i.test(body)) return { url, ...(await readHtml('readable', body, { user: user?._id, signal })) };
+  const title = type.includes('json') ? finalUrl.pathname.split('/').filter(Boolean).pop() || 'JSON' : finalUrl.hostname;
+  return { url, title, text: body.replace(/\n{3,}/g, '\n\n') };
 }
 
 async function implReadUrl(args, ctx) {
@@ -743,36 +487,23 @@ async function implReadUrl(args, ctx) {
   if (!/^https?:\/\//i.test(normalized)) normalized = `https://${normalized}`;
   const maxChars = clampInt(args.max_chars, 1000, READ_CHARS, 12_000);
 
-  const { res, finalUrl } = await safeFetch(normalized, { signal: ctx.signal, timeoutMs: 18000 });
-  if (!res.ok) {
-    throw new Error(`The page returned HTTP ${res.status}${res.status === 403 || res.status === 429 ? ' (it may block automated readers)' : ''}.`);
+  let page;
+  try {
+    page = await readPage(normalized, maxChars, ctx);
+  } catch (err) {
+    if (ctx.signal?.aborted || err.final) throw err;
+    // Many websites answer only a browser. Another reader may still get the text.
+    page = await readElsewhere(normalized, ctx.signal).catch(() => null);
+    if (!page) throw err;
   }
-  const contentType = (res.headers.get('content-type') || '').toLowerCase();
-  if (/application\/pdf|application\/octet-stream|image\/|video\/|audio\/|application\/zip/.test(contentType)) {
-    throw new Error('That URL is not a readable text or HTML page.');
-  }
-  const body = await readLimited(res, 2_000_000);
-  let title = '';
-  let text = '';
-  let description = '';
-  if (contentType.includes('html') || /^\s*<(!doctype|html)/i.test(body)) {
-    const ex = extractReadable(body);
-    title = ex.title;
-    description = ex.description;
-    text = ex.text;
-  } else if (contentType.includes('json')) {
-    title = finalUrl.pathname.split('/').filter(Boolean).pop() || 'JSON';
-    text = body;
-  } else {
-    title = finalUrl.hostname;
-    text = body;
-  }
-  text = text.replace(/\n{3,}/g, '\n\n').trim();
+  const { title = '', description = '' } = page;
+  const address = page.url || normalized;
+  const text = page.text.trim();
   if (!text) throw new Error('No readable text was found on that page.');
   const truncated = text.length > maxChars;
   return {
     content: {
-      url: finalUrl.toString(),
+      url: address,
       title,
       description,
       text: truncated ? `${text.slice(0, maxChars)}\n\n[Content truncated]` : text,
@@ -780,9 +511,9 @@ async function implReadUrl(args, ctx) {
       truncated,
     },
     display: {
-      url: finalUrl.toString(),
-      title: title || domainOf(finalUrl.toString()),
-      source: domainOf(finalUrl.toString()),
+      url: address,
+      title: title || domainOf(address),
+      source: domainOf(address),
       chars: Math.min(text.length, maxChars),
       truncated,
     },
@@ -793,40 +524,20 @@ async function implReadUrl(args, ctx) {
 /* Isolated JavaScript sandbox                                         */
 /* ------------------------------------------------------------------ */
 
-const SANDBOX_KILL_MS = 15_000; // a program stops itself after 4 seconds; this ends the ones that cannot
-
-let sandboxLine = Promise.resolve();
-/** One program at a time, because each may need 64 MB and more. */
-function runSandboxedJs(code, signal) {
-  const run = sandboxLine.then(() => runInThread(code, signal));
-  sandboxLine = run.catch(() => {});
-  return run;
-}
-
-// In a thread of its own, so a program that hangs cannot hold up the server for everyone else.
-async function runInThread(code, signal) {
-  const tooLong = AbortSignal.timeout(SANDBOX_KILL_MS);
-  const worker = new Worker(new URL('./sandboxWorker.js', import.meta.url), {
-    workerData: code,
-    env: {}, // no keys or passwords in there
-    resourceLimits: { maxOldGenerationSizeMb: 128 },
+const runSandboxedJs = (code, { user, signal }) =>
+  runInThread(new URL('./sandboxWorker.js', import.meta.url), code, {
+    user: user?._id,
+    signal,
+    ms: 15_000, // a program stops itself after 4 seconds; this ends the ones that cannot
+    memoryMb: 128,
+    tooLong: { error: 'Execution timed out. Check for infinite loops.', logs: [] },
   });
-  worker.on('error', () => {}); // reported below while we wait; one that comes later must not stop the server
-  try {
-    const [out] = await once(worker, 'message', { signal: signal ? AbortSignal.any([signal, tooLong]) : tooLong });
-    return out;
-  } catch (err) {
-    if (tooLong.aborted && !signal?.aborted) return { error: 'Execution timed out. Check for infinite loops.', logs: [] };
-    throw err;
-  } finally {
-    await worker.terminate();
-  }
-}
+
 async function implRunJavascript(args, ctx) {
   const code = String(args.code || '');
   if (!code.trim()) throw new Error('No code provided.');
   if (code.length > 60_000) throw new Error('Code is too long (max 60,000 characters).');
-  const out = await runSandboxedJs(code, ctx.signal);
+  const out = await runSandboxedJs(code, ctx);
   if (out.error) {
     return {
       content: { error: out.error, logs: out.logs },
@@ -1035,13 +746,14 @@ async function implCreateSchedule(args, ctx) {
       throw new Error(`Unknown timezone: ${args.timezone}`);
     }
   }
-  const time = cleanString(args.time, 5) || '09:00';
+  const time = cleanString(args.time, 50) || '09:00';
   if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('time must use 24-hour HH:mm format, e.g. 08:30.');
   let runAt = null;
   if (type === 'once') {
     if (!args.run_at) throw new Error('run_at is required for a one-time schedule.');
-    runAt = new Date(args.run_at);
-    if (Number.isNaN(runAt.getTime())) throw new Error('run_at is not a valid ISO date.');
+    const parsed = DateTime.fromISO(args.run_at, { zone: timezone });
+    if (!parsed.isValid) throw new Error('run_at is not a valid ISO date.');
+    runAt = parsed.toUTC().toJSDate();
     if (runAt.getTime() <= Date.now()) throw new Error('run_at must be in the future.');
   }
   const weekday = Number.isInteger(Number(args.weekday)) ? Math.min(6, Math.max(0, Number(args.weekday))) : 1;
@@ -1152,14 +864,9 @@ function clampNorm(v, fallback = 500) {
   return Math.max(0, Math.min(1000, Math.round(n)));
 }
 
-async function implAnnotateScreen(args, ctx) {
-  const rawList = Array.isArray(args.annotations) ? args.annotations.slice(0, 8) : [];
-  if (!rawList.length) throw new Error('Provide at least one annotation.');
-  if (ctx.noStage && !ctx.screenShown) {
-    throw new Error('There is no screen in this chat to mark yet, so the user would see nothing. Take a `desktop` screenshot first: its screen then appears in the chat, with your marks on it.');
-  }
-  const clearPrevious = args.clear_previous !== false;
-  const annotations = rawList.map((a, idx) => {
+/** What an AI wants to draw on a screen, checked: at most 8 marks with coordinates from 0 to 1000. */
+export function screenMarks(list) {
+  return (Array.isArray(list) ? list.slice(0, 8) : []).map((a, idx) => {
     const kind = OVERLAY_KINDS.has(a?.kind) ? a.kind : 'box';
     const color = OVERLAY_COLORS.has(a?.color) ? a.color : kind === 'step' ? 'cyan' : 'amber';
     return {
@@ -1176,6 +883,15 @@ async function implAnnotateScreen(args, ctx) {
       color,
     };
   });
+}
+
+async function implAnnotateScreen(args, ctx) {
+  const annotations = screenMarks(args.annotations);
+  if (!annotations.length) throw new Error('Provide at least one annotation.');
+  if (ctx.noStage && !ctx.screenShown) {
+    throw new Error('There is no screen in this chat to mark yet, so the user would see nothing. Take a `desktop` screenshot first: its screen then appears in the chat, with your marks on it.');
+  }
+  const clearPrevious = args.clear_previous !== false;
   ctx.emit?.({ type: 'overlay', clearPrevious, annotations });
   return {
     content: { ok: true, count: annotations.length, annotations },
@@ -1213,11 +929,11 @@ async function implKarjakCursorAction(args, ctx) {
   };
 }
 
-const DESKTOP_POINT_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'scroll'];
-const DESKTOP_ACTIONS = ['screenshot', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'wait'];
+const DESKTOP_POINT_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll'];
+const DESKTOP_ACTIONS = ['screenshot', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'monitor', 'wait'];
 
 /** Which computer an action is for: the one the AI was asked about, or the one the user selected. */
-function pickComputer(user, wanted, device) {
+export function pickComputer(user, wanted, device) {
   const selected = computerMode(user);
   if (wanted === 'own' || (device && wanted !== 'cloud')) return 'physical';
   if (wanted === 'cloud' && selected !== 'cloud') {
@@ -1227,7 +943,7 @@ function pickComputer(user, wanted, device) {
 }
 
 /** What a screenshot from a bridge must look like before it is shown or sent on. */
-const SCREEN_IMAGE = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+export const SCREEN_IMAGE = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 
 /** A screen action as the bridge takes it, checked: the same for the AI and for the user's remote control. */
 export function desktopCommand(args = {}) {
@@ -1242,6 +958,12 @@ export function desktopCommand(args = {}) {
     cmd.x = clampNorm(at.x);
     cmd.y = clampNorm(at.y);
   }
+  if (action === 'drag') {
+    if (!Number.isFinite(Number(args.to_x)) || !Number.isFinite(Number(args.to_y))) throw new Error('to_x and to_y (0-1000) are required for action=drag.');
+    cmd.toX = clampNorm(args.to_x);
+    cmd.toY = clampNorm(args.to_y);
+  }
+  if (action === 'monitor') cmd.monitor = clampInt(args.amount, 1, 9, 1);
   if (action === 'scroll') {
     cmd.direction = args.direction === 'up' ? 'up' : 'down';
     cmd.amount = clampInt(args.amount, 1, 20, 5);
@@ -1258,6 +980,8 @@ export function desktopCommand(args = {}) {
   }
   if (action === 'open') {
     cmd.target = cleanString(args.target || args.text || '', 500);
+    // "isro.gov.in" is a website, "notepad.exe" is a program
+    if (/^(?:[\w-]+\.)+[a-z]{2,}(?:[/?#]\S*)?$/i.test(cmd.target) && !/\.(exe|msc|lnk|bat|cmd|app)$/i.test(cmd.target)) cmd.target = `https://${cmd.target}`;
     if (!/^https?:\/\/\S+$/i.test(cmd.target) && !/^[\w .-]{1,80}$/.test(cmd.target)) {
       throw new Error('open accepts an http(s) URL or a plain app name (no paths or arguments).');
     }
@@ -1287,8 +1011,9 @@ async function implDesktop(args, ctx) {
   if (ctx.unattended) throw new Error('Desktop control is off in unattended Autopilot runs: nobody is there to watch or stop it.');
   if (!picturesAllowed()) throw new Error(NO_PICTURES);
   // runId + fresh let the bridge tell "the user took over" apart from "a new run started" or "the user just approved".
-  const cmd = { ...desktopCommand(args), runId: String(ctx.runId || ''), fresh: Boolean(ctx.userApproved) };
+  const cmd = { ...desktopCommand(args), pace: ctx.user.prefs?.actionSpeed, runId: String(ctx.runId || ''), fresh: Boolean(ctx.userApproved) };
   ctx.userApproved = false;
+  if (cmd.action === 'open') cmd.target = await workingUrl(cmd.target);
   const { action, label } = cmd;
 
   const cloud = pickComputer(ctx.user, args.computer, args.device) === 'cloud';
@@ -1300,6 +1025,7 @@ async function implDesktop(args, ctx) {
   const image = typeof result.image === 'string' && SCREEN_IMAGE.test(result.image) ? result.image : null;
   const width = clampInt(result.width, 1, 10000, 0);
   const height = clampInt(result.height, 1, 10000, 0);
+  if (action === 'open') ctx.openSite = domainOf(cmd.target);
   // The browser already has the cloud computer's live picture, so only the action is sent for that one.
   if (image) ctx.screenShown = true;
   if (image) ctx.emit?.({ type: 'desktop_frame', cloud, device, image: cloud ? '' : image, action, x: cmd.x, y: cmd.y, label, width, height });
@@ -1319,6 +1045,72 @@ async function implDesktop(args, ctx) {
   };
 }
 
+const SIGN_IN_MS = 10 * 60_000; // a run with nobody watching ends after the same time (runs.js)
+const USER_STEPS = {
+  sign_in: { title: 'Sign in to', does: 'Sign in or sign up', done: "I'm signed in" },
+  code: { title: 'Enter the code on', does: 'Enter the code', done: 'Done' },
+  robot_check: { title: 'Pass the “not a robot” check on', does: 'Pass the check', done: 'Done' },
+  payment: { title: 'Pay on', does: 'Check the amount and pay', done: 'Done' },
+};
+
+/** Opens a website and waits until the user has signed in there. No picture is taken meanwhile: they type their password. */
+async function implAskSignIn(args, ctx) {
+  const url = desktopCommand({ action: 'open', target: args.url }).target;
+  if (!/^https:\/\//i.test(url)) throw new Error('url has to be the https address of the website.');
+  const page = await workingUrl(url);
+  const host = domainOf(page);
+  const site = cleanString(args.site, 60) || host;
+  const kind = USER_STEPS[args.step] ? args.step : 'sign_in';
+  const step = USER_STEPS[kind];
+  const where = { computer: args.computer, device: args.device, target: page, target_label: site };
+
+  let cloud = false;
+  let open = false; // on a computer where the work can go on
+  if (isToolAllowed(ctx.mode, 'desktop')) {
+    try {
+      cloud = pickComputer(ctx.user, args.computer, args.device) === 'cloud';
+      if (ctx.openSite !== host) await implDesktop({ ...where, action: 'open' }, ctx);
+      open = true;
+    } catch (err) {
+      if (err?.name === 'AbortError' || ctx.signal?.aborted) throw err;
+      cloud = false; // no computer is connected: the user opens it in their own browser
+    }
+  }
+
+  const title = `${step.title} ${site}`;
+  const place = open ? `${host} is open on ${cloud ? 'the cloud computer' : 'your computer'}. ${cloud || ctx.onPhone ? 'Press “Take control” above its screen. ' : ''}` : `Open ${host}. `;
+  const detail = `${place}${step.does} there, then come back and press “${step.done}”. Type passwords and codes only on that website, never here.`;
+  const gate = requestApproval({ userId: ctx.user._id, tool: 'ask_sign_in', title, detail, signal: ctx.signal, ttl: SIGN_IN_MS });
+  ctx.emit?.({ type: 'approval_required', token: gate.token, tool: 'ask_sign_in', label: 'Your turn', title, detail, done: step.done, url: open ? '' : page, expiresAt: gate.expiresAt });
+  const { approved, reason } = await gate.promise;
+  ctx.emit?.({ type: 'approval_resolved', token: gate.token, approved, reason });
+  const display = { signIn: { site, done: approved } };
+  if (!approved) {
+    return {
+      content: { done: false, reason, note: 'The user did not do it. Do not ask again. Hand over whatever is possible without it, with the direct link to the page, and say in one sentence what is missing.' },
+      display,
+    };
+  }
+  if (!open) {
+    return {
+      content: {
+        done: true,
+        note: 'The user says it is done, in their own browser, which you can neither see nor use. Finish the order as far as it goes from here: give the direct links to the exact pages, searches or files, which open for them now, and say what each one does. Never claim that you did something in their account.',
+      },
+      display,
+    };
+  }
+  ctx.userApproved = true; // they used the mouse for this, which is no takeover
+  // On their own computer BolBhai is in front now, so the page is opened once more. A code or a payment would be lost by that.
+  const next = !cloud && kind === 'sign_in' ? 'open' : 'screenshot';
+  const { content, image } = await implDesktop({ ...where, action: next }, ctx);
+  return {
+    content: { ...content, done: 'The user says so. Check it on the screenshot, then go on with the work until the order is finished. If BolBhai is in front there, bring the website back first.' },
+    display,
+    image,
+  };
+}
+
 async function implWebInspectDom(args, ctx) {
   const raw = cleanString(args.url, 2000);
   if (!raw) throw new Error('A URL is required.');
@@ -1326,39 +1118,9 @@ async function implWebInspectDom(args, ctx) {
   const { res, finalUrl } = await safeFetch(normalized, { signal: ctx.signal, timeoutMs: 16000 });
   if (!res.ok) throw new Error(`Page returned HTTP ${res.status}.`);
   const html = await readLimited(res, 1_800_000);
-  const $ = cheerio.load(html);
-  const title = cleanString($('title').first().text(), 180) || domainOf(finalUrl.toString());
-  const headings = [];
-  $('h1, h2, h3').slice(0, 16).each((_, el) => {
-    const t = cleanString($(el).text(), 120);
-    if (t) headings.push({ tag: el.tagName.toLowerCase(), text: t });
-  });
-  const buttons = [];
-  $('button, [role="button"], input[type="submit"]').slice(0, 20).each((_, el) => {
-    const text = cleanString($(el).text() || $(el).attr('aria-label') || $(el).attr('value') || '', 80);
-    if (text) buttons.push({ text, id: $(el).attr('id') || '', type: $(el).attr('type') || '' });
-  });
-  const inputs = [];
-  $('input:not([type="hidden"]), textarea, select').slice(0, 18).each((_, el) => {
-    inputs.push({
-      tag: el.tagName.toLowerCase(),
-      type: $(el).attr('type') || '',
-      name: $(el).attr('name') || '',
-      placeholder: cleanString($(el).attr('placeholder') || $(el).attr('aria-label') || '', 80),
-    });
-  });
-  const links = [];
-  $('a[href]').slice(0, 20).each((_, el) => {
-    const text = cleanString($(el).text(), 80);
-    const href = $(el).attr('href') || '';
-    if (text && href && !href.startsWith('javascript:')) {
-      try {
-        links.push({ text, href: new URL(href, finalUrl).toString() });
-      } catch {
-        /* skip malformed href */
-      }
-    }
-  });
+  const found = await readHtml('outline', html, { base: finalUrl.toString(), user: ctx.user?._id, signal: ctx.signal });
+  const { headings, buttons, inputs, links } = found;
+  const title = found.title || domainOf(finalUrl.toString());
   return {
     content: { url: finalUrl.toString(), title, headings, buttons, inputs, links },
     display: { url: finalUrl.toString(), title, counts: { headings: headings.length, buttons: buttons.length, inputs: inputs.length, links: links.length } },
@@ -1416,6 +1178,9 @@ async function implDeleteRoutine(args, ctx) {
 const IMPLEMENTATIONS = {
   web_search: implWebSearch,
   read_url: implReadUrl,
+  find_papers: implFindPapers,
+  find_file: implFindFile,
+  play_video: implPlayVideo,
   run_javascript: implRunJavascript,
   create_artifact: implCreateArtifact,
   list_artifacts: implListArtifacts,
@@ -1433,6 +1198,7 @@ const IMPLEMENTATIONS = {
   clear_annotations: implClearAnnotations,
   karjak_cursor_action: implKarjakCursorAction,
   desktop: implDesktop,
+  ask_sign_in: implAskSignIn,
   files: implFiles,
   web_inspect_dom: implWebInspectDom,
   save_routine: implSaveRoutine,
@@ -1493,6 +1259,9 @@ export async function executeTool(name, rawArgs, ctx) {
 export const TOOL_LABELS = {
   web_search: 'Web search',
   read_url: 'Read page',
+  find_papers: 'Research papers',
+  find_file: 'Files',
+  play_video: 'Video',
   run_javascript: 'Code sandbox',
   create_artifact: 'Create artifact',
   list_artifacts: 'List artifacts',
@@ -1510,6 +1279,7 @@ export const TOOL_LABELS = {
   clear_annotations: 'Clear overlays',
   karjak_cursor_action: 'AI cursor action',
   desktop: 'Desktop control',
+  ask_sign_in: 'Your sign-in',
   files: 'Files on your computer',
   web_inspect_dom: 'Inspect webpage DOM',
   save_routine: 'Save routine',

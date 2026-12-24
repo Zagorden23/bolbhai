@@ -959,7 +959,7 @@
     margin-top: 1px;
   }
 
-  /* The computer row has a two-way switch instead: it gets its own line under the text. */
+  /* The rows about the computer have a wider switch: it gets its own line under the text. */
   .pref-toggle-row.pref-computer-row {
     flex-wrap: wrap;
   }

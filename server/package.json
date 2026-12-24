@@ -9,7 +9,6 @@
     "start": "node src/index.js"
   },
   "dependencies": {
-    "@opentelemetry/api": "1.9.1",
     "cheerio": "^1.0.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
@@ -21,6 +20,7 @@
     "luxon": "^3.5.0",
     "mongoose": "^8.12.1",
     "multer": "^2.0.2",
-    "quickjs-emscripten": "^0.31.0"
+    "quickjs-emscripten": "^0.31.0",
+    "unpdf": "^3.1.0"
   }
 }

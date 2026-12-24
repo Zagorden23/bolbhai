@@ -12,6 +12,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Gauge,
   HardDrive,
   Info,
   KeyRound,
@@ -74,6 +75,8 @@ function prefsFromUser(user) {
     memoryEnabled: p.memoryEnabled !== false,
     autoScreenContext: Boolean(p.autoScreenContext),
     guardMode: p.guardMode !== false,
+    actionSpeed: p.actionSpeed || 'balanced',
+    instructions: p.instructions || '',
   };
 }
 
@@ -994,7 +997,45 @@ export default function Settings() {
                         checked={prefs.guardMode}
                         onChange={(v) => setPrefs((p) => ({ ...p, guardMode: v }))}
                       />
+                      <div className="pref-toggle-row pref-computer-row">
+                        <span className="pref-toggle-icon tint-cyan">
+                          <Gauge size={17} />
+                        </span>
+                        <div className="pref-toggle-copy">
+                          <strong>Speed on your computer</strong>
+                          <span>How fast {withBrand('BolBhai')} moves the mouse and types. Careful is the easiest to follow.</span>
+                        </div>
+                        <div className="segmented" role="group" aria-label="Speed on your computer">
+                          {['careful', 'balanced', 'fast'].map((speed) => (
+                            <button
+                              key={speed}
+                              type="button"
+                              className={cn('segmented-btn', prefs.actionSpeed === speed && 'is-active')}
+                              aria-pressed={prefs.actionSpeed === speed}
+                              onClick={() => setPrefs((p) => ({ ...p, actionSpeed: speed }))}
+                            >
+                              {speed[0].toUpperCase() + speed.slice(1)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
+                  </div>
+
+                  <div className="pref-block">
+                    <label className="pref-block-head" htmlFor="pref-instructions">
+                      <strong>Your own instructions</strong>
+                      <span>{withBrand('BolBhai')} follows them in every chat, voice talk and task. For example: “Call me Asha, answer in Hindi and always use Chrome.”</span>
+                    </label>
+                    <textarea
+                      id="pref-instructions"
+                      className="input"
+                      rows={4}
+                      maxLength={1500}
+                      value={prefs.instructions}
+                      onChange={(e) => setPrefs((p) => ({ ...p, instructions: e.target.value }))}
+                      placeholder="How should it work for you?"
+                    />
                   </div>
 
                   <InlineError>{prefsError}</InlineError>

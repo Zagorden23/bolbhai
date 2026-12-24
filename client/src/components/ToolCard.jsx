@@ -6,17 +6,21 @@ import {
   CalendarClock,
   Check,
   ChevronDown,
+  CirclePlay,
   Code2,
   Eraser,
   ExternalLink,
   Eye,
   FileCode2,
+  FileDown,
   FolderOpen,
   FileText,
   Globe,
+  GraduationCap,
   Laptop,
   Layers,
   Loader2,
+  LogIn,
   Mail,
   MousePointerClick,
   Pencil,
@@ -28,10 +32,14 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 import { KIND_META } from './ArtifactModal.jsx';
+import Found from './Found.jsx';
 
 const TOOL_META = {
   web_search: { icon: Globe, tint: 'blue' },
   read_url: { icon: FileText, tint: 'blue' },
+  find_papers: { icon: GraduationCap, tint: 'blue' },
+  find_file: { icon: FileDown, tint: 'mint' },
+  play_video: { icon: CirclePlay, tint: 'pink' },
   run_javascript: { icon: Code2, tint: 'mint' },
   create_artifact: { icon: Sparkles, tint: 'amber' },
   update_artifact: { icon: Pencil, tint: 'amber' },
@@ -54,6 +62,7 @@ const TOOL_META = {
   delete_routine: { icon: Trash2, tint: 'red' },
   pc_tool: { icon: Laptop, tint: 'mint' },
   desktop: { icon: Laptop, tint: 'mint' },
+  ask_sign_in: { icon: LogIn, tint: 'amber' },
   files: { icon: FolderOpen, tint: 'mint' },
 };
 
@@ -68,7 +77,7 @@ function shortenArgs(args = {}) {
   return out;
 }
 
-export default function ToolCard({ block, onOpenArtifact }) {
+export default function ToolCard({ block, live = false, short = false, onOpenArtifact }) {
   const [open, setOpen] = useState(false);
   const meta = TOOL_META[block.name] || { icon: Wrench, tint: 'gray' };
   const Icon = meta.icon;
@@ -106,6 +115,8 @@ export default function ToolCard({ block, onOpenArtifact }) {
           <ChevronDown size={14} className={`tool-chev ${open ? 'open' : ''}`} />
         </span>
       </button>
+
+      <Found display={d} live={live} short={short} />
 
       {artifact ? (
         <div className="tool-artifact">

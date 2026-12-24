@@ -1,0 +1,79 @@
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+
+process.env.GEMINI_API_KEY = 'test-key';
+mongoose.set('bufferCommands', false); // no database here: what is only nice to have fails at once
+const { AiAccount } = await import('../models/AiAccount.js');
+const { Memory } = await import('../models/Memory.js');
+const { runAgent } = await import('./agent.js');
+const { keepLesson, lessonIn, soundsLikeCorrection } = await import('./lessons.js');
+const { MODEL_CATALOG } = await import('./providers.js');
+for (const m of MODEL_CATALOG) m.released = '2099-01-01'; // these tests are not about the age of a model
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+const user = { _id: new mongoose.Types.ObjectId(), name: 'Asha', prefs: {} };
+/** Stands in for a database query: any chain of calls on it ends in `rows`. */
+const chain = (rows) => new Proxy({}, { get: (_, key) => (key === 'then' ? (done) => done(rows) : () => chain(rows)) });
+const words = (delta) => new Response(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+
+test('a model that only goes on searching is stopped in time, and the user still gets an answer', async (t) => {
+  t.mock.method(AiAccount, 'find', () => chain([]));
+  let calls = 0;
+  const choices = [];
+  globalThis.fetch = async (url, init) => {
+    if (/keenable/.test(url)) return Response.json({ results: [{ title: 'Page', url: 'https://www.site.org/a', snippet: 'text' }] });
+    if (/parallel/.test(url)) return new Response('', { status: 429 });
+    const { tools, tool_choice: choice, messages } = JSON.parse(init.body);
+    choices.push(choice);
+    if (choice === 'none') {
+      assert.match(messages.at(-1).content, /last step/);
+      return words({ content: 'This is what I found.' });
+    }
+    const name = tools.some((tool) => tool.function.name === 'web_search') ? 'web_search' : 'run_javascript';
+    calls += 1;
+    return words({ tool_calls: [{ index: 0, id: `c${calls}`, function: { name, arguments: JSON.stringify({ query: `try ${calls}`, code: `${calls}` }) } }] });
+  };
+  const out = await runAgent({ user, conversationId: new mongoose.Types.ObjectId(), mode: 'chat', userText: 'Who won?', effort: 'low' });
+  assert.equal(out.status, 'done');
+  assert.equal(out.blocks.filter((b) => b.name === 'web_search').length, 8);
+  assert.equal(out.blocks.at(-1).text, 'This is what I found.');
+  assert.deepEqual([choices.filter((c) => c === 'none').length, choices.at(-1)], [1, 'none']);
+});
+
+test('a correction is recognised in English, Hindi and Bengali, and an ordinary request is not', () => {
+  for (const said of ['this is wrong', 'I asked for 2024-2026 papers, these are old papers', "the link doesn't work", 'From now on answer in Bengali', 'galat hai yeh', 'यह गलत है', 'এটা ভুল', 'এটা হয়নি', 'why are you telling me to search'])
+    assert.equal(soundsLikeCorrection(said), true, said);
+  for (const said of ['Play Kesariya', 'What is the capital of Japan?', 'মৌসুমি বায়ু কী?', 'Give me the NCERT book', `This is wrong ${'x'.repeat(1500)}`])
+    assert.equal(soundsLikeCorrection(said), false, said);
+});
+
+test('a correction becomes one short rule, made only from the words of the user', async (t) => {
+  t.mock.method(Memory, 'find', () => chain([{ content: 'Answer in English.' }]));
+  let answer = '"Rule: Give only papers from the years the user asks for."';
+  let sent;
+  globalThis.fetch = async (_url, init) => {
+    sent = JSON.parse(init.body).messages;
+    return words({ content: answer });
+  };
+  const ask = (more) => lessonIn({ user, said: 'wrong, I said 2024-2026', before: ['Papers on rice from 2024 to 2026'], ...more });
+  assert.equal(await ask(), 'Give only papers from the years the user asks for.');
+  assert.match(sent[0].content, /- Answer in English\./, 'it knows the rules there are');
+  assert.equal(sent[1].content, 'EARLIER: Papers on rice from 2024 to 2026\n\nNEWEST: wrong, I said 2024-2026');
+  answer = 'NONE';
+  assert.equal(await ask(), '');
+  sent = null;
+  assert.equal(await ask({ user: { ...user, prefs: { memoryEnabled: false } } }), '');
+  assert.equal(await ask({ said: 'Thanks!' }), '');
+  assert.equal(sent, null, 'nothing is sent when memory is off or there is nothing to learn');
+
+  const saved = [];
+  t.mock.method(Memory, 'create', async (doc) => saved.push(doc));
+  t.mock.method(Memory, 'countDocuments', async () => 5);
+  await keepLesson(user._id, '');
+  await keepLesson(user._id, 'Give working links only.');
+  assert.deepEqual(saved.map((m) => [m.content, m.category, m.source]), [['Give working links only.', 'instruction', 'agent']]);
+});

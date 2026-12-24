@@ -31,7 +31,7 @@ const CAPABILITIES = [
     icon: Eye,
     tint: 'cyan',
     title: 'Live Screen Vision & Interactive Overlays (Guide)',
-    text: 'Streams live screen frames transiently (zero storage) to an AI that can see and projects glowing boxes, arrows, numbered step badges, and callouts directly over your UI.',
+    text: 'Shows your live screen to an AI that can see, stores none of the pictures, and projects glowing boxes, arrows, numbered step badges, and callouts directly over your UI.',
     wide: true,
   },
   {
@@ -255,7 +255,7 @@ export default function Landing() {
                   </div>
                   <div className="sd-landing-app-row">
                     <span>Live screen stream</span>
-                    <span className="pill pill-success">Zero retention</span>
+                    <span className="pill pill-success">Not stored</span>
                   </div>
                   <div className="sd-landing-app-row">
                     <span>23 real agent tools</span>

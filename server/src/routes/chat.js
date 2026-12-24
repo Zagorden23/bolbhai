@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
@@ -9,7 +10,8 @@ import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
 import { findModel, isPcModel, modelChoice, NO_MODEL, resolveModel } from '../services/providers.js';
 import { openRouterKey } from '../services/openRouter.js';
 import { ownModels } from '../services/ownAi.js';
-import { autoEffort, cleanEffort } from '../services/effort.js';
+import { autoEffort, cleanEffort, wantsFetching } from '../services/effort.js';
+import { keepLesson, lessonIn } from '../services/lessons.js';
 import { ratingOf } from '../services/modelRatings.js';
 import { runAgent, extractFinalText, deriveTitle, pastTurns } from '../services/agent.js';
 import { freePcModel, runPcAgent, pcModelName, pcReady, pcResting } from '../services/pcAgent.js';
@@ -27,6 +29,15 @@ const MODES = ['chat', 'agent', 'research', 'create', 'guide', 'act'];
 const MAX_MESSAGE = 200_000;
 const HISTORY_CHARS = 2_500_000; // as much as the largest model can read; providers.js cuts it down for the others
 const HISTORY_MESSAGES = 1000;
+
+/** The documents that came with the last message that had any, so that "and what does page 3 say?" can be answered. */
+async function earlierFiles(userId, conversationId) {
+  const sent = await Message.findOne({ conversationId, userId, 'attachments.0': { $exists: true } }).sort({ createdAt: -1 }).select('attachments').lean();
+  const ids = (sent?.attachments || []).filter((a) => a.kind !== 'image').map((a) => a.assetId);
+  const files = ids.length ? await Asset.find({ _id: { $in: ids }, userId }).select('+data') : [];
+  for (const file of files) file.name = `${file.name} (sent earlier in this chat)`; // only here, it is not saved
+  return files;
+}
 
 const chatLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
@@ -107,6 +118,7 @@ async function answer(req, res, run) {
   const assets = assetIds.length
     ? await Asset.find({ _id: { $in: assetIds }, userId: req.user._id }).select('+data')
     : [];
+  const files = assets.length || !convo ? assets : await earlierFiles(req.user._id, convo._id);
 
   const effort = cleanEffort(req.body?.effort, convo?.effort || req.user.prefs?.effort || 'auto');
   let choice = modelChoice(req.body?.model ?? (convo ? convo.chosenModel() : req.user.prefs?.defaultModel)) || '';
@@ -115,14 +127,14 @@ async function answer(req, res, run) {
   // That computer is off, or the model there is at its limit: BolBhai's own AI answers this one, and the choice stays.
   const pcOff = isPcModel(choice) && (!pcReady(req.user) || pcResting(req.user, choice));
   const eyes = Boolean(inlineFrame) || assets.some((a) => /^image\//.test(a.mime));
-  const work = effort === 'auto' ? autoEffort({ mode, text: message, attachments: assets.length }) : effort;
+  const work = effort === 'auto' ? autoEffort({ mode, text: message, attachments: files.length }) : effort;
   const best = resolveModel(pcOff ? '' : choice, work, { key: openRouterKey(req.user), eyes, own: await ownModels(req.user._id) });
   // Auto also knows the free OpenCode models on the user's computer. OpenCode cannot use BolBhai's own tools and needs
   // some seconds to start, so it only answers in Chat and Research, when it is smarter than BolBhai's own choice for
-  // work that is not easy. Otherwise it steps in when nothing else is left.
+  // work that is not easy and needs no finder tools. Otherwise it steps in when nothing else is left.
   const spare = !isPcModel(choice) && mode !== 'guide' && mode !== 'act' ? freePcModel(req.user) : '';
   const autoPc =
-    !choice && spare && !eyes && work !== 'low' && ['chat', 'research'].includes(mode) && (ratingOf(spare).score || 0) > (best?.score || 0);
+    !choice && spare && !eyes && work !== 'low' && !wantsFetching(message) && ['chat', 'research'].includes(mode) && (ratingOf(spare).score || 0) > (best?.score || 0);
   const pcModel = autoPc ? spare : isPcModel(choice) && !pcOff ? choice : '';
   const selected = pcModel ? { id: pcModel, name: pcModelName(req.user, pcModel) } : best;
   if (!selected) {
@@ -136,7 +148,7 @@ async function answer(req, res, run) {
     const newestFirst = Message.find({ conversationId: convo._id, userId: req.user._id })
       .sort({ createdAt: -1 })
       .limit(HISTORY_MESSAGES)
-      .select('role content status attachments')
+      .select('role content status attachments blocks.display.papers blocks.display.files blocks.display.videos')
       .lean()
       .cursor();
     history = await pastTurns(newestFirst, HISTORY_CHARS);
@@ -178,6 +190,12 @@ async function answer(req, res, run) {
   });
 
   const assistantId = new mongoose.Types.ObjectId();
+  // Looks at the same time whether this message corrects something, with the AI that the user chose for this chat.
+  const lesson = pcModel
+    ? Promise.resolve('')
+    : ownModels(req.user._id)
+        .then((own) => lessonIn({ user: req.user, said: message, before: history.filter((m) => m.role === 'user').map((m) => m.content), model: pcOff ? '' : choice, key: openRouterKey(req.user), own }))
+        .catch((err) => log.warn('No lesson from this message', err?.message));
 
   // --- SSE stream begins. A dropped connection only stops the watching, not the run (services/runs.js). ---
   openStream(res);
@@ -214,7 +232,7 @@ async function answer(req, res, run) {
       model: pcOff ? '' : choice,
       history,
       userText: message,
-      assets,
+      assets: files,
       inlineFrame,
       screenContext,
       timezone,
@@ -264,6 +282,17 @@ async function answer(req, res, run) {
       blocks.push({ type: 'text', text: '' });
     }
     blocks.push({ type: 'error', message: errText });
+  }
+  // When the agent has saved something itself, it was this.
+  if (result.status === 'done' && !blocks.some((b) => b.name === 'save_memory' && b.status === 'done')) {
+    const kept = lesson.then((rule) => keepLesson(req.user._id, rule, convo._id)).catch(() => null);
+    const learned = await Promise.race([kept, sleep(5000)]); // a late one is kept too, only not shown here
+    if (learned) {
+      const block = { type: 'tool', id: `lesson_${learned._id}`, name: 'save_memory', label: 'Learned for next time', args: {}, status: 'done', preview: learned.content, display: { saved: learned.toPublic() } };
+      blocks.push(block);
+      run.push({ ...block, type: 'tool_start' });
+      run.push({ ...block, type: 'tool_end' });
+    }
   }
   const finalText = extractFinalText(blocks);
 

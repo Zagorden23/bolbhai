@@ -11,14 +11,14 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import readline from 'node:readline';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -58,6 +58,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
@@ -66,7 +67,6 @@ public static class BB {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
-  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
 
@@ -79,7 +79,7 @@ public static class BB {
   static readonly object OutLock = new object();
   static long suppressEscUntil = 0;
   static long lastStep = 0;
-  static int W, H;
+  static Rectangle A; // the monitor in use
 
   static void Emit(string line) { lock (OutLock) { Console.Out.WriteLine(line); Console.Out.Flush(); } }
 
@@ -91,19 +91,93 @@ public static class BB {
   static INPUT Key(ushort vk, ushort scan, uint flags) { var i = new INPUT { type = 1 }; i.u.ki.wVk = vk; i.u.ki.wScan = scan; i.u.ki.dwFlags = flags; return i; }
   static bool Extended(int vk) { return (vk >= 0x21 && vk <= 0x2E) || vk == 0x5B || vk == 0x5C; }
 
-  static string Pos() { POINT p; GetCursorPos(out p); return p.X + " " + p.Y; }
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+  static readonly Regex Games = new Regex(@"^(VALORANT|cs2|csgo|League of Legends|Fortnite|r5apex|TslGame|RainbowSix|cod\d*$|FC ?\d\d|FIFA ?\d\d|Overwatch|RustClient|EscapeFromTarkov|destiny2|GenshinImpact|RobloxPlayer)", RegexOptions.IgnoreCase);
 
-  static Bitmap Grab(int maxW) {
-    int ow = Math.Min(maxW, W), oh = (int)Math.Round(H * (ow / (double)W));
+  // Anti-cheat programs can ban a player for clicks, keys or drawings that come from another program.
+  static void NotInGame() {
+    uint id;
+    int state;
+    GetWindowThreadProcessId(GetForegroundWindow(), out id);
+    string name = "";
+    try { using (var p = Process.GetProcessById((int)id)) name = p.ProcessName; } catch (ArgumentException) { }
+    if (Games.IsMatch(name) || (SHQueryUserNotificationState(out state) == 0 && state == 3))
+      throw new Exception("A game is open in front. BolBhai never clicks, types or draws in games, because their anti-cheat programs can ban the player for that. Ask the user to leave the game first.");
+  }
+
+  static string Pos() { POINT p; GetCursorPos(out p); return (p.X - A.X) + " " + (p.Y - A.Y); }
+
+  // Looks at another monitor from now on; 0 is the main one. Returns its size and how many there are.
+  static string Area(int n) {
+    var all = Forms.Screen.AllScreens.OrderByDescending(s => s.Primary).ThenBy(s => s.Bounds.X).ToArray();
+    A = all[Math.Max(0, Math.Min(n, all.Length - 1))].Bounds;
+    viewed = null;
+    return A.Width + " " + A.Height + " " + all.Length;
+  }
+
+  // A part of this monitor as a picture that is ow pixels wide.
+  static Bitmap Part(Rectangle r, int ow) {
+    int oh = Math.Max(1, (int)Math.Round(r.Height * (ow / (double)r.Width)));
     var small = new Bitmap(ow, oh, PixelFormat.Format24bppRgb);
-    using (var full = new Bitmap(W, H, PixelFormat.Format24bppRgb)) {
-      using (var g = Graphics.FromImage(full)) g.CopyFromScreen(0, 0, 0, 0, new Size(W, H));
+    using (var full = new Bitmap(r.Width, r.Height, PixelFormat.Format24bppRgb)) {
+      using (var g = Graphics.FromImage(full)) g.CopyFromScreen(A.X + r.X, A.Y + r.Y, 0, 0, r.Size);
       using (var g = Graphics.FromImage(small)) {
         g.InterpolationMode = InterpolationMode.HighQualityBilinear;
         g.DrawImage(full, 0, 0, ow, oh);
       }
     }
     return small;
+  }
+  static Bitmap Grab(int maxW) { return Part(new Rectangle(0, 0, A.Width, A.Height), Math.Min(maxW, A.Width)); }
+
+  static byte[] Pixels(Bitmap b, out int stride) {
+    var data = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+    stride = data.Stride;
+    var all = new byte[stride * b.Height];
+    Marshal.Copy(data.Scan0, all, 0, all.Length);
+    b.UnlockBits(data);
+    return all;
+  }
+
+  static byte[] before; // the screen before a step, tiny
+  static byte[] Tiny() { int stride; using (var b = Grab(320)) return Pixels(b, out stride); }
+  static bool Same(byte[] a, byte[] b) {
+    int n = a.Length == b.Length ? 0 : 9;
+    for (int i = 0; i < a.Length && n < 9; i++) if (Math.Abs(a[i] - b[i]) > 24) n++;
+    return n < 9;
+  }
+
+  // Waits for what comes of a step: until the screen has changed since "mark" and then stays as it is, but never longer than max.
+  static void Quiet(int max) {
+    var until = DateTime.UtcNow.AddMilliseconds(max);
+    var last = before ?? Tiny();
+    for (bool moved = false; DateTime.UtcNow < until; ) {
+      Thread.Sleep(90);
+      var now = Tiny();
+      bool same = Same(last, now);
+      if (same && moved) return;
+      moved |= !same;
+      last = now;
+    }
+  }
+
+  // Whether the screen around a point still looks as in the last View. If not, a click there may hit something else.
+  static string Still(int x, int y) {
+    if (viewed == null) return "1";
+    int stride, w, h;
+    byte[] now;
+    using (var b = Grab(viewedW)) { w = b.Width; h = b.Height; now = Pixels(b, out stride); }
+    if (now.Length != viewed.Length) return "0";
+    int cx = x * w / A.Width, cy = y * h / A.Height, all = 0, other = 0;
+    for (int j = Math.Max(0, cy - 12); j < Math.Min(h, cy + 13); j++)
+      for (int i = Math.Max(0, cx - 24); i < Math.Min(w, cx + 25); i++) {
+        int at = j * stride + i * 3;
+        all++;
+        if (Math.Abs(now[at] - viewed[at]) + Math.Abs(now[at + 1] - viewed[at + 1]) + Math.Abs(now[at + 2] - viewed[at + 2]) > 90) other++;
+      }
+    return other * 2 > all ? "0" : "1";
   }
 
   static string Jpeg(Bitmap b, long quality) {
@@ -117,20 +191,24 @@ public static class BB {
     using (var b = Grab(maxW)) return b.Width + " " + b.Height + " " + Jpeg(b, 70L);
   }
 
+  // A part of the screen as large as it goes, to read small text.
+  static string Zoom(int x, int y, int w, int h, int maxW) {
+    var r = Rectangle.Intersect(new Rectangle(x, y, w, h), new Rectangle(0, 0, A.Width, A.Height));
+    using (var b = Part(r, Math.Max(1, Math.Min(maxW, r.Width * 3)))) return b.Width + " " + b.Height + " " + Jpeg(b, 80L);
+  }
+
   static byte[] viewed; // the pixels of the last View
+  static int viewedW;
 
   // "w h full <jpeg>", or with changes: "w h parts x,y,<jpeg> ..." for what differs from the last View.
   // The boxes are found as in changedBoxes() below.
   static string View(int maxW, bool changes) {
     using (var b = Grab(maxW)) {
-      int w = b.Width, h = b.Height;
-      var data = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-      int stride = data.Stride;
-      var now = new byte[stride * h];
-      Marshal.Copy(data.Scan0, now, 0, now.Length);
-      b.UnlockBits(data);
+      int w = b.Width, h = b.Height, stride;
+      var now = Pixels(b, out stride);
       var before = viewed;
       viewed = now;
+      viewedW = w;
       string size = w + " " + h;
       if (changes && before != null && before.Length == now.Length) {
         var boxes = new List<Rectangle>();
@@ -154,8 +232,31 @@ public static class BB {
     }
   }
 
-  static void Click(int x, int y, string button, int count) {
-    SetCursorPos(x, y);
+  static void Put(int x, int y) { SetCursorPos(A.X + x, A.Y + y); }
+
+  // Moves the pointer there in ms milliseconds, so that whoever watches can follow it.
+  static void Glide(int x, int y, int ms) {
+    POINT p;
+    GetCursorPos(out p);
+    int fromX = p.X - A.X, fromY = p.Y - A.Y;
+    for (int i = 1, n = ms / 15; i < n; i++) {
+      double t = i / (double)n, s = t * t * (3 - 2 * t);
+      Put((int)(fromX + (x - fromX) * s), (int)(fromY + (y - fromY) * s));
+      Thread.Sleep(15);
+    }
+    Put(x, y);
+  }
+
+  static void Drag(int x, int y, int toX, int toY, int ms) {
+    Glide(x, y, ms);
+    Thread.Sleep(60);
+    Send(Mouse(0x0002, 0));
+    try { Thread.Sleep(120); Glide(toX, toY, 450); Thread.Sleep(120); }
+    finally { Send(Mouse(0x0004, 0)); }
+  }
+
+  static void Click(int x, int y, string button, int count, int ms) {
+    Glide(x, y, ms);
     Thread.Sleep(40);
     uint down = button == "right" ? 0x0008u : button == "middle" ? 0x0020u : 0x0002u;
     uint up = button == "right" ? 0x0010u : button == "middle" ? 0x0040u : 0x0004u;
@@ -163,7 +264,7 @@ public static class BB {
   }
 
   static void Scroll(int x, int y, int notches) {
-    SetCursorPos(x, y);
+    Put(x, y);
     Thread.Sleep(30);
     Send(Mouse(0x0800, unchecked((uint)(notches * 120))));
   }
@@ -182,6 +283,161 @@ public static class BB {
     if (vks.Contains(0x1B)) Interlocked.Exchange(ref suppressEscUntil, DateTime.UtcNow.Ticks + TimeSpan.FromMilliseconds(600).Ticks);
     foreach (int vk in vks) Send(Key((ushort)vk, 0, Extended(vk) ? 1u : 0u));
     foreach (int vk in vks.Reverse()) Send(Key((ushort)vk, 0, (Extended(vk) ? 1u : 0u) | 2u));
+  }
+
+  [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr window, uint how);
+  [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr window, IntPtr screen, ref POINT at, ref POINT size, IntPtr from, ref POINT start, int key, ref BLEND blend, int flags);
+  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
+  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+  [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+  [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr what);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr what);
+  [StructLayout(LayoutKind.Sequential, Pack = 1)] struct BLEND { public byte Op; public byte Flags; public byte Alpha; public byte Format; }
+
+  // A window that BolBhai draws in: above everything, clicks go through it, and pictures of the screen leave it out
+  // (from Windows 10 version 2004 on).
+  class Layer : Forms.Form {
+    readonly Forms.Timer gone = new Forms.Timer();
+    public Layer() {
+      FormBorderStyle = Forms.FormBorderStyle.None;
+      ShowInTaskbar = false;
+      gone.Tick += (s, e) => { gone.Stop(); Hide(); };
+      SetWindowDisplayAffinity(Handle, 0x11);
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override Forms.CreateParams CreateParams {
+      get { var p = base.CreateParams; p.ExStyle |= 0x80000 | 0x20 | 0x8 | 0x80 | 0x8000000; return p; }
+    }
+    public void Put(Bitmap picture, int x, int y, int ms) {
+      IntPtr screen = GetDC(IntPtr.Zero), dc = CreateCompatibleDC(screen), bits = picture.GetHbitmap(Color.FromArgb(0)), old = SelectObject(dc, bits);
+      POINT at = new POINT { X = x, Y = y }, size = new POINT { X = picture.Width, Y = picture.Height }, start = new POINT();
+      var blend = new BLEND { Alpha = 255, Format = 1 };
+      UpdateLayeredWindow(Handle, screen, ref at, ref size, dc, ref start, 0, ref blend, 2);
+      SelectObject(dc, old);
+      DeleteObject(bits);
+      DeleteDC(dc);
+      ReleaseDC(IntPtr.Zero, screen);
+      Show();
+      gone.Stop();
+      gone.Interval = ms;
+      gone.Start();
+    }
+  }
+
+  static Layer marks, words; // what BolBhai points at, and what it is doing
+
+  // Draws on a layer, in the thread that owns both.
+  static void Paint(bool onMarks, Size size, int x, int y, int ms, Action<Graphics> draw) {
+    if (marks == null) {
+      var ready = new ManualResetEvent(false);
+      var owner = new Thread(() => { words = new Layer(); marks = new Layer(); ready.Set(); Forms.Application.Run(); }) { IsBackground = true };
+      owner.SetApartmentState(ApartmentState.STA);
+      owner.Start();
+      ready.WaitOne();
+    }
+    var picture = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+    using (var g = Graphics.FromImage(picture)) {
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+      draw(g);
+    }
+    var layer = onMarks ? marks : words;
+    layer.BeginInvoke((Action)(() => { using (picture) layer.Put(picture, A.X + x, A.Y + y, ms); }));
+  }
+
+  static float Unit() { return Math.Max(1f, A.Height / 1080f); }
+  static readonly Color Dark = Color.FromArgb(240, 30, 18, 12), Light = Color.FromArgb(248, 241, 237);
+
+  static GraphicsPath Round(RectangleF r, float corner) {
+    var p = new GraphicsPath();
+    float d = Math.Max(1f, Math.Min(corner * 2, Math.Min(r.Width, r.Height)));
+    p.AddArc(r.X, r.Y, d, d, 180, 90);
+    p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+    p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+    p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+    p.CloseFigure();
+    return p;
+  }
+
+  // Text in a dark pill, kept on the screen. Returns the room it took.
+  static RectangleF Pill(Graphics g, string text, float x, float y, Color edge, float u) {
+    using (var font = new Font("Segoe UI", 15 * u, FontStyle.Bold, GraphicsUnit.Pixel)) {
+      var size = g.MeasureString(text, font, (int)(420 * u));
+      var r = new RectangleF(x, y, size.Width + 16 * u, size.Height + 8 * u);
+      r.X = Math.Max(4, Math.Min(A.Width - r.Width - 4, r.X));
+      r.Y = Math.Max(4, Math.Min(A.Height - r.Height - 4, r.Y));
+      using (var shape = Round(r, 10 * u)) {
+        using (var b = new SolidBrush(Dark)) g.FillPath(b, shape);
+        using (var p = new Pen(edge, 2 * u)) g.DrawPath(p, shape);
+      }
+      using (var b = new SolidBrush(Light)) g.DrawString(text, font, b, new RectangleF(r.X + 8 * u, r.Y + 4 * u, size.Width + 2, size.Height + 2));
+      return r;
+    }
+  }
+
+  // Each line dark first and then in its colour, so that it shows on light and on dark screens.
+  static void Twice(Color color, float u, Action<Pen> draw) {
+    using (var p = new Pen(Dark, 8 * u) { StartCap = LineCap.Round, EndCap = LineCap.Round }) draw(p);
+    using (var p = new Pen(color, 4 * u) { StartCap = LineCap.Round, EndCap = LineCap.Round }) draw(p);
+  }
+
+  // Marks on the screen for ms milliseconds, one on each line: kind x y width height toX toY number color text.
+  static void Draw(string lines, int ms) {
+    float u = Unit();
+    Paint(true, A.Size, 0, 0, ms, g => {
+      foreach (var line in lines.Split('\n').Where(l => l != "")) {
+        var p = line.Split('\t');
+        float x = float.Parse(p[1]), y = float.Parse(p[2]), w = float.Parse(p[3]), h = float.Parse(p[4]), toX = float.Parse(p[5]), toY = float.Parse(p[6]);
+        var color = ColorTranslator.FromHtml(p[8]);
+        string text = p[9];
+        if (p[0] == "box") {
+          var r = new RectangleF(x, y, Math.Max(w, 12), Math.Max(h, 12));
+          using (var b = new SolidBrush(Color.FromArgb(28, color))) g.FillRectangle(b, r);
+          using (var shape = Round(r, 10 * u)) Twice(color, u, pen => g.DrawPath(pen, shape));
+          if (text != "") Pill(g, text, x, y - 38 * u < 4 ? y + h + 8 * u : y - 38 * u, color, u);
+        } else if (p[0] == "circle") {
+          Twice(color, u, pen => g.DrawEllipse(pen, x - w / 2, y - h / 2, w, h));
+          if (text != "") Pill(g, text, x - w / 2, y + h / 2 + 8 * u, color, u);
+        } else if (p[0] == "arrow") {
+          double way = Math.Atan2(toY - y, toX - x);
+          Twice(color, u, pen => {
+            g.DrawLine(pen, x, y, toX, toY);
+            foreach (double side in new[] { 2.6, -2.6 }) g.DrawLine(pen, toX, toY, toX + (float)Math.Cos(way + side) * 22 * u, toY + (float)Math.Sin(way + side) * 22 * u);
+          });
+          if (text != "") Pill(g, text, x - 30 * u, toY > y ? y - 38 * u : y + 8 * u, color, u);
+        } else if (p[0] == "step") {
+          float d = 34 * u;
+          if (text != "") Pill(g, text, x + d / 2 + 4 * u, y - 15 * u, color, u);
+          using (var b = new SolidBrush(color)) g.FillEllipse(b, x - d / 2, y - d / 2, d, d);
+          using (var pen = new Pen(Dark, 2 * u)) g.DrawEllipse(pen, x - d / 2, y - d / 2, d, d);
+          using (var font = new Font("Segoe UI", 18 * u, FontStyle.Bold, GraphicsUnit.Pixel))
+          using (var b = new SolidBrush(Dark))
+          using (var middle = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            g.DrawString(p[7], font, b, new RectangleF(x - d / 2, y - d / 2 + u, d, d), middle);
+        } else Pill(g, text, x, y, color, u);
+      }
+    });
+  }
+
+  // One line at the top of the screen for a few seconds: what BolBhai does there now.
+  static void Say(string text) {
+    float u = Unit();
+    int w = (int)(470 * u), h = (int)(64 * u);
+    Paint(false, new Size(w, h), (A.Width - w) / 2, (int)(6 * u), 2600, g => {
+      using (var font = new Font("Segoe UI", 15 * u, FontStyle.Bold, GraphicsUnit.Pixel)) {
+        var size = g.MeasureString(text, font);
+        float width = Math.Min(w - 2, size.Width + 24 * u);
+        var r = new RectangleF((w - width) / 2, 1, width, size.Height + 10 * u);
+        using (var shape = Round(r, 16 * u)) {
+          using (var b = new SolidBrush(Dark)) g.FillPath(b, shape);
+          using (var p = new Pen(Color.FromArgb(191, 146, 116), 1.5f * u)) g.DrawPath(p, shape);
+        }
+        using (var b = new SolidBrush(Light))
+        using (var cut = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, Alignment = StringAlignment.Center })
+          g.DrawString(text, font, b, new RectangleF(r.X + 8 * u, r.Y + 5 * u, r.Width - 16 * u, size.Height), cut);
+      }
+    });
   }
 
   static void Open(string target) {
@@ -252,22 +508,30 @@ public static class BB {
       tray.SetApartmentState(ApartmentState.STA);
       tray.Start();
     }
-    // shortcut: primary monitor only (SM_CXSCREEN/SM_CYSCREEN); use the virtual-screen metrics 76-79 when multi-monitor support is needed.
-    W = GetSystemMetrics(0); H = GetSystemMetrics(1);
+    string size = Area(0);
     new Thread(WatchEsc) { IsBackground = true }.Start();
-    Emit("READY " + W + " " + H);
+    Emit("READY " + size);
     string line;
     while ((line = Console.In.ReadLine()) != null) {
       string[] p = line.Split(' ');
       Interlocked.Exchange(ref lastStep, DateTime.UtcNow.Ticks);
       try {
         string res = "";
+        if ("move click drag scroll type keys draw say".Split(' ').Contains(p[0])) NotInGame();
         switch (p[0]) {
           case "pos": res = Pos(); break;
           case "shot": res = Shot(int.Parse(p[1])); break;
           case "view": res = View(int.Parse(p[1]), p[2] == "1"); break;
-          case "move": SetCursorPos(int.Parse(p[1]), int.Parse(p[2])); res = Pos(); break;
-          case "click": Click(int.Parse(p[1]), int.Parse(p[2]), p[3], int.Parse(p[4])); res = Pos(); break;
+          case "area": res = Area(int.Parse(p[1])); break;
+          case "zoom": res = Zoom(int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3]), int.Parse(p[4]), int.Parse(p[5])); break;
+          case "still": res = Still(int.Parse(p[1]), int.Parse(p[2])); break;
+          case "mark": before = Tiny(); break;
+          case "quiet": Quiet(int.Parse(p[1])); break;
+          case "draw": Draw(B64(p[1]), int.Parse(p[2])); break;
+          case "say": Say(B64(p[1])); break;
+          case "move": Glide(int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3])); res = Pos(); break;
+          case "click": Click(int.Parse(p[1]), int.Parse(p[2]), p[3], int.Parse(p[4]), int.Parse(p[5])); res = Pos(); break;
+          case "drag": Drag(int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3]), int.Parse(p[4]), int.Parse(p[5])); res = Pos(); break;
           case "scroll": Scroll(int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3])); res = Pos(); break;
           case "type": TypeText(B64(p[1])); res = Pos(); break;
           case "keys": Keys(p[1].Split(',').Select(int.Parse).ToArray()); res = Pos(); break;
@@ -284,11 +548,11 @@ public static class BB {
 }
 `;
 
+// The program comes as the first line of the input, because it is too long for a Windows command line.
 const PS_SCRIPT = `$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-Add-Type -TypeDefinition @'
-${CSHARP}
-'@ -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Linq, System.Core, Microsoft.CSharp
+$program = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadLine()))
+Add-Type -TypeDefinition $program -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Linq, System.Core, Microsoft.CSharp
 [BB]::Run($env:BOLBHAI_TRAY)`;
 
 /** With `startCommand` (what starts this bridge at sign-in, if you choose that) there is an icon next to the clock. */
@@ -315,12 +579,13 @@ export function startNative(onEsc, onExit = () => {}, { startCommand = '', onQui
     onExit(code);
   });
   ps.stdin.on('error', () => {}); // a write after the helper died is reported through 'exit' above
+  ps.stdin.write(`${Buffer.from(CSHARP, 'utf8').toString('base64')}\n`);
   readline.createInterface({ input: ps.stdout }).on('line', (line) => {
     if (line === 'ESC') return onEsc();
     if (line === 'QUIT') return onQuit();
     if (line.startsWith('READY ')) {
-      const [, w, h] = line.split(' ');
-      return readyResolve({ width: Number(w), height: Number(h) });
+      const [, w, h, monitors] = line.split(' ');
+      return readyResolve({ width: Number(w), height: Number(h), monitors: Number(monitors) });
     }
     const next = waiting.shift();
     if (!next) return;
@@ -410,11 +675,19 @@ export function isSafeOpenTarget(target) {
 const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// How long a step's effect may take to show, in ms. Where the backend sees the screen settle, it is the longest wait.
+const SETTLE_MS = { move: 450, scroll: 450, type: 450, monitor: 0, key: 600, click: 700, double_click: 700, right_click: 700, drag: 700, open: 1800 };
+const LONGEST_SETTLE_MS = { move: 300, scroll: 700, type: 600, monitor: 0, key: 1300, click: 1300, double_click: 2000, right_click: 900, drag: 900, open: 3500 };
+// The speed the user chose for the live talk: how long to wait, how long the mouse is on its way, and the pause between two steps.
+const PACE = { careful: { wait: 1.5, glide: 450, gap: 400 }, balanced: { wait: 1, glide: 150, gap: 150 }, fast: { wait: 0.6, glide: 0, gap: 90 } };
+
 /**
  * Carries out BolBhai's actions on one device. A backend has screen {width, height}, screenshot(), cursor() (null
- * without a mouse pointer), move, click, scroll, type, key, open, openPath and stop. A phone has watch() and
- * touched() instead of a pointer to notice that its user took over. view(have) is the picture for the user's own remote
- * control: only what changed since the one called `have`. Without it they get whole screenshots.
+ * without a mouse pointer), move, click, drag, scroll, type, key, open, openPath and stop. A phone has watch() and
+ * touched() instead of a pointer to notice that its user took over. view(have) is a picture with only what changed since
+ * the one called `have`. Without it they get whole screenshots. mark() and quiet(ms) wait for the screen to settle,
+ * still(x, y) says whether a place looks as in the last view, and say(text) shows what BolBhai does.
+ * `steps` is a command with several steps, from the live talk: it ends with one picture, also when a step did not work.
  */
 export function createRunner(backend, onTakeover) {
   // Where the agent last left (or first saw) the cursor in the current run. Any move away from it
@@ -424,83 +697,146 @@ export function createRunner(backend, onTakeover) {
   let baseline = null;
   let stoppedRun = null;
   let heldAt = -USER_HOLD_MS; // when the user last acted on this device from BolBhai
+  let doubted = ''; // the place of a click that was held back because the screen had changed there
+  const takenBack = new Set(); // ids of commands that BolBhai does not want any more
   const px = (n, size) => Math.max(0, Math.min(size - 1, Math.round((Number(n) / 1000) * size)));
+  const isActing = ({ action }) => action !== 'screenshot' && action !== 'wait';
 
   async function screenshot(cmd) {
-    const shot = cmd.remote && backend.view ? await backend.view(cmd.have) : await backend.screenshot();
+    const shot = (cmd.remote || cmd.steps) && backend.view ? await backend.view(cmd.have) : await backend.screenshot();
     const at = await backend.cursor();
     if (at && !baseline) baseline = at;
     const { width, height } = backend.screen;
     return { ...shot, cursor: at ? { x: Math.round((at[0] / width) * 1000), y: Math.round((at[1] / height) * 1000) } : null };
   }
 
-  return async function run(cmd) {
-    const a = cmd.action;
-    const acting = a !== 'screenshot' && a !== 'wait';
+  async function checkUser() {
+    if (performance.now() - heldAt < USER_HOLD_MS) throw new Error('The user is controlling this device themselves right now. Stop and ask how to continue.');
+    if (stoppedRun === runId) throw new Error('The user took over this run. Stop and ask how to continue.');
+    const at = await backend.cursor();
+    const moved = at && baseline && Math.hypot(at[0] - baseline[0], at[1] - baseline[1]) > TAKEOVER_PX;
+    if (moved || backend.touched?.()) {
+      stoppedRun = runId;
+      onTakeover();
+      throw new Error(`The user ${moved ? 'moved the mouse' : 'touched the screen'} and took over. Stop and ask how to continue.`);
+    }
+    baseline ||= at;
+  }
+
+  /** The first click of a talk's steps goes by a picture that may be old by now. The same click again is meant. */
+  async function checkPlace(x, y) {
+    const place = `${x},${y}`;
+    if (doubted === place || !backend.still || (await backend.still(x, y))) {
+      doubted = '';
+      return;
+    }
+    doubted = place;
+    throw new Error('The screen has changed at that place since your last picture, so nothing was clicked. Look at the new picture and decide again.');
+  }
+
+  async function act(step, glide, go) {
+    const a = step.action;
+    const { width, height } = backend.screen;
+    const x = px(step.x, width);
+    const y = px(step.y, height);
+    switch (a) {
+      case 'screenshot':
+      case 'wait':
+        break;
+      case 'move':
+        await backend.move(x, y, glide);
+        break;
+      case 'click':
+      case 'double_click':
+      case 'right_click':
+        await backend.click(x, y, a === 'right_click' ? 'right' : 'left', a === 'double_click' ? 2 : 1, glide);
+        break;
+      case 'drag':
+        await backend.drag(x, y, px(step.toX, width), px(step.toY, height), glide);
+        break;
+      case 'scroll': {
+        const n = Math.max(1, Math.min(20, Number(step.amount) || 5));
+        await backend.scroll(x, y, step.direction === 'up' ? n : -n);
+        break;
+      }
+      case 'type':
+        if (!step.text) throw new Error('Nothing to type.');
+        for (const part of String(step.text).slice(0, 2000).match(/[^]{1,120}/gu)) { // in parts, so that it can be stopped
+          await go();
+          await backend.type(part);
+        }
+        break;
+      case 'key':
+        await backend.key(step.keys);
+        break;
+      case 'open':
+        if (!isSafeOpenTarget(String(step.target || ''))) throw new Error('Open only accepts an http(s) URL or a plain app name.');
+        await backend.open(String(step.target));
+        break;
+      case 'monitor':
+        if (!backend.monitor) throw new Error('BolBhai sees only one monitor of this device.');
+        await backend.monitor(Number(step.monitor) || 1);
+        baseline = null;
+        break;
+      default:
+        throw new Error(`Unsupported action "${a}".`);
+    }
+  }
+
+  async function run(cmd) {
+    const steps = cmd.steps || [cmd];
+    const pace = PACE[cmd.pace] || PACE.balanced;
     // cmd.remote is the user themselves, from another of their devices: the takeover rules are not for them.
     if (cmd.remote) {
-      if (acting) heldAt = performance.now();
+      if (steps.some(isActing)) heldAt = performance.now();
     } else if (cmd.runId !== runId || cmd.fresh) {
       runId = cmd.runId;
       baseline = null;
       stoppedRun = null;
       await backend.watch?.();
     }
-    if (acting && !cmd.remote) {
-      if (performance.now() - heldAt < USER_HOLD_MS) throw new Error('The user is controlling this device themselves right now. Stop and ask how to continue.');
-      if (stoppedRun === runId) throw new Error('The user took over this run. Stop and ask how to continue.');
-      const at = await backend.cursor();
-      const moved = at && baseline && Math.hypot(at[0] - baseline[0], at[1] - baseline[1]) > TAKEOVER_PX;
-      if (moved || backend.touched?.()) {
-        stoppedRun = runId;
-        onTakeover();
-        throw new Error(`The user ${moved ? 'moved the mouse' : 'touched the screen'} and took over. Stop and ask how to continue.`);
+    /** Before each step, and before each part of a long text: is this still wanted? */
+    const go = async (acting = true) => {
+      if (takenBack.has(cmd.id)) throw new Error('Stopped.');
+      if (acting && !cmd.remote) await checkUser();
+    };
+    let done = 0;
+    let error = '';
+    try {
+      for (const step of steps) {
+        const acting = isActing(step);
+        await go(acting);
+        const last = step === steps.at(-1);
+        if (acting && !cmd.remote) {
+          if (cmd.steps && !done && Number.isFinite(step.x)) await checkPlace(px(step.x, backend.screen.width), px(step.y, backend.screen.height));
+          if (step.label) await backend.say?.(step.label);
+        }
+        if (last && acting) await backend.mark?.();
+        await act(step, cmd.remote ? 0 : pace.glide, go);
+        // Typing does not move the mouse, so a move meanwhile was the user's.
+        if (acting && !cmd.remote && step.action !== 'type') baseline = (await backend.cursor()) || baseline;
+        done += 1;
+        if (step.action === 'wait') await sleep(Math.max(200, Math.min(10000, Number(step.ms) || 1000)));
+        else if (!last) await sleep(step.action === 'open' ? 1200 : pace.gap);
+        else if (acting && backend.quiet) await backend.quiet(Math.round(LONGEST_SETTLE_MS[step.action] * pace.wait));
+        else if (acting) await sleep(SETTLE_MS[step.action] * pace.wait);
       }
+    } catch (err) {
+      if (!cmd.steps) throw err;
+      error = err.message;
+    } finally {
+      takenBack.delete(cmd.id);
     }
-    const x = px(cmd.x, backend.screen.width);
-    const y = px(cmd.y, backend.screen.height);
-    let settle = 450;
-    switch (a) {
-      case 'screenshot':
-        settle = 0;
-        break;
-      case 'wait':
-        settle = Math.max(200, Math.min(10000, Number(cmd.ms) || 1000));
-        break;
-      case 'move':
-        await backend.move(x, y);
-        break;
-      case 'click':
-      case 'double_click':
-      case 'right_click':
-        await backend.click(x, y, a === 'right_click' ? 'right' : 'left', a === 'double_click' ? 2 : 1);
-        settle = 700;
-        break;
-      case 'scroll': {
-        const n = Math.max(1, Math.min(20, Number(cmd.amount) || 5));
-        await backend.scroll(x, y, cmd.direction === 'up' ? n : -n);
-        break;
-      }
-      case 'type':
-        if (!cmd.text) throw new Error('Nothing to type.');
-        await backend.type(String(cmd.text).slice(0, 2000));
-        break;
-      case 'key':
-        await backend.key(cmd.keys);
-        settle = 600;
-        break;
-      case 'open':
-        if (!isSafeOpenTarget(String(cmd.target || ''))) throw new Error('Open only accepts an http(s) URL or a plain app name.');
-        await backend.open(String(cmd.target));
-        settle = 1800;
-        break;
-      default:
-        throw new Error(`Unsupported action "${a}".`);
-    }
-    if (acting && !cmd.remote) baseline = (await backend.cursor()) || baseline;
-    if (settle) await sleep(settle);
-    return { ok: true, ...(await screenshot(cmd)) };
+    if (!cmd.steps) return { ok: true, ...(await screenshot(cmd)) };
+    return { ok: true, done, error, ...(await screenshot(cmd).catch((err) => ({ error: error || err.message }))) };
+  }
+  /** Ends the command with this id before its next step. */
+  run.takeBack = (id) => takenBack.add(id);
+  /** The user wants the AI to stop: nothing more of this run happens, also when BolBhai cannot be reached now. */
+  run.stop = () => {
+    stoppedRun = runId;
   };
+  return run;
 }
 
 /* ------------------------------------------------------------------ */
@@ -561,6 +897,26 @@ export function matchApp(name, apps) {
   );
 }
 
+const MARK_COLORS = { amber: '#e0a070', cyan: '#5fd3dc', mint: '#6fdc98', violet: '#c49bf0', rose: '#ff86ad' };
+
+/** BolBhai's marks (0-1000, as in the browser) for the Windows helper: one on each line, in pixels of the screen. */
+export function markLines(marks, { width, height }) {
+  const across = (n) => Math.round((Number(n) || 0) * width / 1000);
+  const down = (n) => Math.round((Number(n) || 0) * height / 1000);
+  return marks
+    .slice(0, 8)
+    .map((m) => {
+      const kind = { box: 'box', highlight: 'box', circle: 'circle', arrow: 'arrow', step: 'step', pointer: 'circle' }[m.kind] || 'text';
+      const small = m.kind === 'pointer'; // a ring around one point
+      const text = String(m.label || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 160);
+      return [
+        kind, across(m.x), down(m.y), small ? across(24) : across(m.width), small ? across(24) : down(m.height), across(m.toX ?? m.x), down(m.toY ?? m.y),
+        Number(m.stepNumber) || 1, MARK_COLORS[m.color] || MARK_COLORS.amber, text,
+      ].join('\t');
+    })
+    .join('\n');
+}
+
 export function windowsBackend(native, screen) {
   const start = (target) => native.call(`open ${b64(target)}`);
   return {
@@ -577,9 +933,24 @@ export function windowsBackend(native, screen) {
       const [w, h, data] = (await native.call(`shot ${MAX_SHOT_WIDTH}`)).split(' ');
       return { image: `data:image/jpeg;base64,${data}`, width: Number(w), height: Number(h) };
     },
+    async zoom(x, y, width, height) {
+      const [w, h, data] = (await native.call(`zoom ${x} ${y} ${width} ${height} ${MAX_SHOT_WIDTH}`)).split(' ');
+      return { image: `data:image/jpeg;base64,${data}`, width: Number(w), height: Number(h) };
+    },
+    async monitor(n) {
+      if (n > screen.monitors) throw new Error(`This computer has ${screen.monitors} monitor${screen.monitors === 1 ? '' : 's'}.`);
+      const [width, height, monitors] = (await native.call(`area ${n - 1}`)).split(' ').map(Number);
+      Object.assign(screen, { width, height, monitors });
+    },
+    still: async (x, y) => (await native.call(`still ${x} ${y}`)) === '1',
+    mark: () => native.call('mark'),
+    quiet: (ms) => native.call(`quiet ${ms}`),
+    say: (text) => native.call(`say ${b64(`BolBhai: ${text}`)}`).catch(() => {}), // only a note; the step itself says what is wrong
+    draw: (marks, ms) => native.call(`draw ${b64(markLines(marks, screen))} ${ms}`),
     cursor: async () => (await native.call('pos')).split(' ').map(Number),
-    move: (x, y) => native.call(`move ${x} ${y}`),
-    click: (x, y, button, count) => native.call(`click ${x} ${y} ${button} ${count}`),
+    move: (x, y, glide = 0) => native.call(`move ${x} ${y} ${glide}`),
+    click: (x, y, button, count, glide = 0) => native.call(`click ${x} ${y} ${button} ${count} ${glide}`),
+    drag: (x, y, toX, toY, glide = 0) => native.call(`drag ${x} ${y} ${toX} ${toY} ${glide}`),
     scroll: (x, y, notches) => native.call(`scroll ${x} ${y} ${notches}`),
     type: (text) => native.call(`type ${b64(text)}`),
     key: (combo) => native.call(`keys ${keysToVk(combo).join(',')}`),
@@ -672,6 +1043,15 @@ function run(argv) {
       delay(0.06);
     }
   }
+  if (op === 'drag') {
+    const to = $.CGPointMake(Number(argv[3]), Number(argv[4]));
+    const send = (type, x, y) => $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), type, $.CGPointMake(x, y), $.kCGMouseButtonLeft));
+    send($.kCGEventLeftMouseDown, at.x, at.y);
+    delay(0.12);
+    for (let i = 1; i <= 25; i += 1) { send($.kCGEventLeftMouseDragged, at.x + ((to.x - at.x) * i) / 25, at.y + ((to.y - at.y) * i) / 25); delay(0.015); }
+    delay(0.12);
+    send($.kCGEventLeftMouseUp, to.x, to.y);
+  }
   if (op === 'scroll') $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateScrollWheelEvent2($(), $.kCGScrollEventUnitLine, 1, Number(argv[3]) * 3, 0, 0));
   return '';
 }`;
@@ -709,6 +1089,7 @@ export async function macBackend(run = exec) {
     cursor: async () => (await mouse('pos')).split(' ').map(Number),
     move: (x, y) => mouse('move', x, y),
     click: (x, y, button, count) => mouse('click', x, y, button, count),
+    drag: (x, y, toX, toY) => mouse('drag', x, y, toX, toY),
     scroll: (x, y, notches) => mouse('scroll', x, y, notches),
     type: (text) => script(/^[\x00-\x7f]*$/.test(text) ? 'tell application "System Events" to keystroke (item 1 of argv)' : MAC_PASTE, text),
     key: (combo) => {
@@ -809,6 +1190,14 @@ export async function linuxBackend(run = exec) {
     },
     move: (x, y) => xdo('mousemove', x, y),
     click: (x, y, button, count) => xdo('mousemove', x, y, 'click', '--repeat', count, '--delay', 60, button === 'right' ? 3 : 1),
+    async drag(x, y, toX, toY) {
+      await xdo('mousemove', x, y, 'mousedown', 1);
+      try {
+        for (let i = 1; i <= 10; i += 1) await xdo('mousemove', Math.round(x + ((toX - x) * i) / 10), Math.round(y + ((toY - y) * i) / 10));
+      } finally {
+        await xdo('mouseup', 1);
+      }
+    },
     scroll: (x, y, notches) => xdo('mousemove', x, y, 'click', '--repeat', Math.abs(notches), '--delay', 30, notches > 0 ? 4 : 5),
     async type(text) {
       for (const args of xdoTyping(text)) await xdo(...args);
@@ -1013,6 +1402,7 @@ export async function androidBackend(serial, run = exec) {
       for (let i = 0; i < count; i += 1) await shell(`input tap ${x} ${y}`);
       return undefined;
     },
+    drag: (x, y, toX, toY) => shell(`input draganddrop ${x} ${y} ${toX} ${toY} 900`),
     scroll(x, y, notches) {
       const far = Math.round(Math.sign(notches) * Math.min(0.6, Math.abs(notches) * 0.07) * screen.height);
       const from = Math.max(1, Math.min(screen.height - 1, Math.round(y - far / 2)));
@@ -1185,6 +1575,44 @@ function recycle(full) {
   });
 }
 
+const DOCUMENT = /\.(pdf|pptx?|ppsx?|docx?|xlsx?|od[pst]|rtf|csv|epub)$/i;
+const MAX_DOWNLOAD = 200 * 1024 * 1024;
+
+/** Saves a document from the web in Downloads, under a name that is still free. Anything else, such as a program, is refused. */
+async function saveDocument({ url, name }, folder) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(180_000), headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' } });
+  if (!res.ok) throw new Error(`The website did not give the file (${res.status}).`);
+  const parts = [];
+  let size = 0;
+  for await (const part of res.body) {
+    size += part.length;
+    if (size > MAX_DOWNLOAD) throw new Error('This file is bigger than 200 MB, so it was not saved.');
+    parts.push(part);
+  }
+  const bytes = Buffer.concat(parts);
+  const start = bytes.toString('latin1', 0, 1024);
+  let clean = String(name || '').replace(/[<>:"/\\|?*\u0000-\u001f]+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(-150);
+  if (start.includes('%PDF-') && !/\.pdf$/i.test(clean)) clean = `${clean || 'document'}.pdf`;
+  // By its first bytes, not by its name: many websites answer with a page instead of the file.
+  if (!DOCUMENT.test(clean) || !(start.includes('%PDF-') || /^(PK\x03\x04|\xd0\xcf\x11\xe0|\{\\rtf)/.test(start) || (/\.csv$/i.test(clean) && !/^\s*</.test(start)))) {
+    throw new Error('The website gave something that is not a document, so nothing was saved.');
+  }
+  await mkdir(folder, { recursive: true });
+  const { name: stem, ext } = path.parse(clean);
+  for (let copy = 0; ; copy += 1) {
+    const file = path.join(folder, copy ? `${stem} (${copy})${ext}` : clean);
+    try {
+      await writeFile(file, bytes, { flag: 'wx' });
+    } catch (err) {
+      if (err.code === 'EEXIST' && copy < 99) continue;
+      throw err;
+    }
+    // Marks it as coming from the internet, as browsers do, so that Office opens it in Protected View.
+    if (WINDOWS) await writeFile(`${file}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => {});
+    return { ok: true, path: file, size };
+  }
+}
+
 /** One file action. `tools` are the parts that really change something, so tests can replace them. */
 export async function fileAction(cmd, tools = {}) {
   switch (cmd.op) {
@@ -1228,6 +1656,8 @@ export async function fileAction(cmd, tools = {}) {
       await (tools.recycle || recycle)(full);
       return { ok: true, path: full, done: !existsSync(full) };
     }
+    case 'download':
+      return saveDocument(cmd, tools.downloads || path.join(os.homedir(), 'Downloads'));
     default:
       throw new Error(`Unsupported file action "${cmd.op}".`);
   }
@@ -1648,6 +2078,7 @@ async function main() {
 
   const android = ANDROID;
   let backend;
+  let run = null;
   if (android) {
     const serial = flag('android');
     backend = await androidBackend(serial && !serial.startsWith('--') ? serial : '');
@@ -1655,7 +2086,10 @@ async function main() {
     let lastEsc = 0;
     const onEsc = () => {
       const now = Date.now();
-      if (now - lastEsc < 800) sendStop('Esc pressed twice');
+      if (now - lastEsc < 800) {
+        run?.stop();
+        sendStop('Esc pressed twice');
+      }
       lastEsc = now;
     };
     const tray = TRAY ? { startCommand: `"${process.execPath}" "${SCRIPT}"`, onQuit: () => shutdown() } : {};
@@ -1666,7 +2100,7 @@ async function main() {
   } else {
     backend = await linuxBackend();
   }
-  const run = createRunner(backend, () => sendStop(android ? 'You touched the screen' : 'You moved the mouse'));
+  run = createRunner(backend, () => sendStop(android ? 'You touched the screen' : 'You moved the mouse'));
 
   function shutdown() {
     stopping = true;
@@ -1691,6 +2125,18 @@ async function main() {
   const takeover = android ? "touch the phone's screen while it acts" : WINDOWS ? 'press Esc twice, move your mouse while it acts' : 'move your mouse while it acts';
   console.log(`Stop: ${takeover}${TRAY ? '' : ', or press Ctrl+C here'}.\n`);
 
+  /** Marks on the screen, or a part of it seen large. */
+  const look = async (cmd) => {
+    if (!backend[cmd.action]) throw new Error('This device cannot do that.');
+    if (cmd.action === 'draw') {
+      await backend.draw(cmd.marks || [], Math.max(1000, Math.min(120_000, Number(cmd.ms) || 20_000)));
+      return { ok: true };
+    }
+    const at = (n, size) => Math.round((Math.max(0, Math.min(1000, Number(n) || 0)) / 1000) * size);
+    const area = [at(cmd.x, screen.width), at(cmd.y, screen.height), Math.max(40, at(cmd.width, screen.width)), Math.max(30, at(cmd.height, screen.height))];
+    return { ok: true, ...(await backend.zoom(...area)) };
+  };
+
   /** Carries out one step on the screen and reports back. */
   const step = async (cmd) => {
     let result;
@@ -1704,7 +2150,8 @@ async function main() {
   };
 
   // steady: this bridge asks for the next step while it still works on one, so BolBhai always knows that it is there.
-  const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&steady=1&boot=${crypto.randomUUID()}`;
+  // live: it takes several steps at once, drags, and ends a command in the middle. marks: it can draw on its screen.
+  const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&steady=1&live=1&marks=${backend.draw ? 1 : 0}&monitors=${screen.monitors || 1}&boot=${crypto.randomUUID()}`;
   let backoff = 1000;
   let announced = false;
   let work = Promise.resolve();
@@ -1728,6 +2175,18 @@ async function main() {
       backoff = 1000;
       if (res.status === 204) continue;
       const cmd = await res.json();
+      if (cmd.action === 'take_back') {
+        run.takeBack(cmd.of);
+        continue;
+      }
+      if (cmd.action === 'draw' || cmd.action === 'zoom') {
+        // Beside the steps: it changes nothing on the device.
+        look(cmd)
+          .catch((err) => ({ ok: false, error: err.message }))
+          .then((out) => post('result', { id: cmd.id, ...out }))
+          .catch((err) => console.log(`  ✗ could not report back (${err.message})`));
+        continue;
+      }
       // Labels are model-written: strip control characters so they cannot inject terminal escape codes.
       const label = String(cmd.label || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
       if (AGENT_ACTIONS.has(cmd.action) || cmd.action === 'files') {
@@ -1740,7 +2199,7 @@ async function main() {
         continue;
       }
       // Your own remote control asks for a picture every few seconds, which would bury everything else here.
-      if (!cmd.remote || cmd.action !== 'screenshot') console.log(`→ ${cmd.action}${cmd.remote ? ' (you, from BolBhai)' : ''}${label ? ` — ${label}` : ''}`);
+      if (!cmd.remote || cmd.action !== 'screenshot') console.log(`→ ${cmd.steps ? cmd.steps.map((s) => s.action).join(', ') : cmd.action}${cmd.remote ? ' (you, from BolBhai)' : ''}${label ? ` — ${label}` : ''}`);
       work = work.then(() => step(cmd)); // one after the other
     } catch (err) {
       if (stopping) break;

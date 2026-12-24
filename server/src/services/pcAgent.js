@@ -184,7 +184,7 @@ export async function runPcAgent({
     if (!bridge.info?.agents) {
       throw new Error(`Your bridge is an older version. Open Karjak Live → My Computer and run the new command to use ${engineName}.`);
     }
-    const attached = assetParts(assets);
+    const attached = await assetParts(assets, signal);
     emit({ type: 'status', message: `Asking ${engineName} on your computer…` });
     const result = await sendDesktopCommand(
       device,

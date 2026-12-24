@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { EFFORTS, cleanEffort } from '../services/effort.js';
+import { EFFORTS, SPEEDS, cleanEffort } from '../services/effort.js';
 
 const otpSchema = new mongoose.Schema(
   {
@@ -22,6 +22,8 @@ const prefsSchema = new mongoose.Schema(
     memoryEnabled: { type: Boolean, default: true },
     autoScreenContext: { type: Boolean, default: false },
     guardMode: { type: Boolean, default: true },
+    actionSpeed: { type: String, enum: SPEEDS, default: 'balanced' },
+    instructions: { type: String, default: '', maxlength: 1500 }, // the user's own wishes for how BolBhai works
     // Which computer the AI may use (services/computers.js). '' = not chosen yet.
     computerMode: { type: String, enum: ['', 'cloud', 'physical'], default: '' },
     deviceId: { type: String, default: '' },
@@ -67,6 +69,8 @@ userSchema.methods.toPublic = function toPublic() {
       memoryEnabled: this.prefs?.memoryEnabled !== false,
       autoScreenContext: Boolean(this.prefs?.autoScreenContext),
       guardMode: this.prefs?.guardMode !== false,
+      actionSpeed: this.prefs?.actionSpeed || 'balanced',
+      instructions: this.prefs?.instructions || '',
     },
     openRouter: Boolean(this.openRouterKey),
     createdAt: this.createdAt,

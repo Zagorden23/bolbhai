@@ -1,6 +1,9 @@
 // How hard the AI works on one request. "auto" is turned into a real level per message by autoEffort().
 export const EFFORTS = ['auto', 'low', 'medium', 'high', 'very_high', 'max'];
 
+// How fast BolBhai moves the mouse and types on a computer.
+export const SPEEDS = ['careful', 'balanced', 'fast'];
+
 export const cleanEffort = (value, fallback = 'auto') => (EFFORTS.includes(value) ? value : fallback);
 
 const HARD =
@@ -10,12 +13,19 @@ const HARD =
 const QUICK =
   /^\W*(who|whose|whom|what|when|where|which|how (much|many|old|far|tall|big)|is|are|was|were|did|does|kaun|kab|kahan|kitn[aei])\b/i;
 
+// An order to find or fetch something, in English, Hindi or Bengali. The lightest models forget half of the conditions.
+const FETCH =
+  /\b(papers?|research|journals?|articles?|links?|websites?|urls?|pdfs?|ppts?|pptx|power ?points?|slides?|docx?|xlsx?|excel|documents?|e-?books?|notes|syllabus|downloads?|songs?|gaana?|gana|gaan|music|videos?|youtube|play|movies?)\b|गान[ाे]|गीत|वीडियो|लिंक|पीडीएफ|डाउनलोड|वेबसाइट|रिसर्च|किताब|গান|ভিডিও|লিংক|লিঙ্ক|পিডিএফ|ডাউনলোড|ওয়েবসাইট|গবেষণা|বই|নোট/i;
+
+export const wantsFetching = (text) => FETCH.test(text);
+
 export function autoEffort({ mode = 'agent', text = '', attachments = 0 } = {}) {
   const hard = HARD.test(text) || text.length > 700;
+  const fetching = wantsFetching(text);
   if (mode === 'research' || mode === 'create') return 'high';
-  if (mode === 'guide') return hard ? 'medium' : 'low';
-  if (mode === 'chat') return hard ? 'high' : attachments ? 'medium' : 'low';
-  if (mode === 'agent' && !hard && !attachments && text.length <= 160 && QUICK.test(text)) return 'low';
+  if (mode === 'guide') return hard || fetching ? 'medium' : 'low';
+  if (mode === 'chat') return hard ? 'high' : attachments || fetching ? 'medium' : 'low';
+  if (mode === 'agent' && !hard && !attachments && !fetching && text.length <= 160 && QUICK.test(text)) return 'low';
   return hard ? 'high' : 'medium'; // agent, act
 }
 

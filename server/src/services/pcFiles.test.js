@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import dns from 'node:dns/promises';
 import { EventEmitter } from 'node:events';
 import { deliverDesktopResult, pollForCommand } from './desktopBridge.js';
 import { fileQuestion } from './pcFiles.js';
@@ -39,7 +40,7 @@ function fakeBridge(t, answer, info = { files: true, boot: 'f1' }) {
 }
 
 test('opening, moving and deleting always need a yes, even with Guard off; looking never does', () => {
-  for (const action of ['open', 'move', 'delete', 'Delete', undefined]) assert.equal(needsApproval('files', { action }, false), true, String(action));
+  for (const action of ['open', 'move', 'delete', 'download', 'Delete', undefined]) assert.equal(needsApproval('files', { action }, false), true, String(action));
   for (const action of ['find', 'list']) assert.equal(needsApproval('files', { action }, true), false);
 });
 
@@ -66,4 +67,30 @@ test('a refusal from the computer and an older bridge are both explained', async
   await assert.rejects(fileQuestion(user, { action: 'delete', path: 'C:\\Windows' }), /protected/);
   fakeBridge(t, assert.fail, { agents: false, boot: 'f3' });
   assert.match((await executeTool('files', { action: 'find', query: 'x' }, { mode: 'agent', user })).content, /older version/);
+});
+
+test('a document from the web is shown with name, size and address before it is saved, and private addresses are refused', async (t) => {
+  const seen = fakeBridge(t, (cmd) => ({ ok: true, path: `C:\\Users\\Asha\\Downloads\\${cmd.name}`, size: 2048 }), { files: true, live: true, boot: 'f4' });
+  t.mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
+  t.mock.method(globalThis, 'fetch', async (url) =>
+    String(url).endsWith('.pdf') ? new Response('%PDF-1.7 x', { status: 206, headers: { 'content-type': 'application/pdf', 'content-range': 'bytes 0-9/2048' } }) : new Response('<html>', { status: 404 }),
+  );
+  const args = { action: 'download', url: 'https://ncert.nic.in/book/jesc101.pdf' };
+  assert.deepEqual(await fileQuestion(user, args), { title: 'Save this in Downloads on your computer?', detail: 'jesc101.pdf · 2.0 KB\nhttps://ncert.nic.in/book/jesc101.pdf' });
+  assert.equal(seen.length, 0, 'nothing is saved while the user is asked');
+  assert.match((await executeTool('files', args, { mode: 'agent', user, userApproved: true })).content, /Saved.*jesc101\.pdf/);
+  assert.deepEqual([seen[0].op, seen[0].url, seen[0].name], ['download', args.url, 'jesc101.pdf']);
+
+  await assert.rejects(fileQuestion(user, { ...args, url: 'https://ncert.nic.in/gone' }), /no document/);
+  await assert.rejects(fileQuestion(user, { ...args, url: 'http://localhost/a.pdf' }), /private/);
+  fakeBridge(t, assert.fail, { files: true, boot: 'f5' });
+  await assert.rejects(fileQuestion(user, args), /older version/);
+});
+
+test('needsApproval: a sensitive target label needs a yes even without risk_level', () => {
+  for (const label of ['Pay now', 'Delete account', 'Send money', 'Open terminal', 'Run command']) {
+    assert.equal(needsApproval('desktop', { action: 'click', target_label: label, risk_level: 'safe' }, true), true, label);
+  }
+  assert.equal(needsApproval('desktop', { action: 'click', target_label: 'Play video', risk_level: 'safe' }, true), false, 'non-sensitive label');
+  assert.equal(needsApproval('desktop', { action: 'click', target_label: 'Pay now', risk_level: 'safe' }, false), false, 'guard off');
 });

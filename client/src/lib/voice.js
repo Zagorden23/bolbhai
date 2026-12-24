@@ -1,5 +1,7 @@
 import { api } from './api.js';
 import { hostPlatform } from './deviceControl.js';
+import { liveHands } from './liveHands.js';
+import { liveScreen } from './liveScreen.js';
 import { localTimezone, stopSpeaking, voiceCall } from './utils.js';
 
 const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
@@ -48,6 +50,12 @@ function toBase64(buffer) {
 async function askForMic() {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot use the microphone.');
   return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+}
+
+/** How loud one piece of microphone sound is (0 to 1). */
+function loudness(piece) {
+  const samples = new Int16Array(piece);
+  return Math.sqrt(samples.reduce((sum, v) => sum + (v / 32768) ** 2, 0) / samples.length);
 }
 
 const MUTED_MS = 1000;
@@ -192,8 +200,7 @@ export function startDictation(on) {
         audio,
         stream,
         (piece) => {
-          const samples = new Int16Array(piece);
-          if (isSpeech(Math.sqrt(samples.reduce((sum, v) => sum + (v / 32768) ** 2, 0) / samples.length))) heardAt = Date.now();
+          if (isSpeech(loudness(piece))) heardAt = Date.now();
           pieces.push(piece);
         },
         (problem) => {
@@ -205,11 +212,19 @@ export function startDictation(on) {
   return { stop, abort: () => end() };
 }
 
+const MINE_MS = 1500;
+
+/** A picture (data URL) in the form Google takes. */
+const inline = (url) => ({ mimeType: url.slice(5, url.indexOf(';')), data: url.slice(url.indexOf(',') + 1) });
+
 /**
  * Starts one live voice call. The model hears the voice itself, so it can react to tone as well as words, and the
- * user can talk over it at any time. Must be called from a click or key press, or the browser keeps it silent.
- * `on`: state(name, stream), silent(text), heard(text), said(text), mood(name), task(args), stopTask(), notSaved(), end(message).
- * Returns end() and tell(text), which lets the voice know how the work it started is going.
+ * user can talk over it at any time. It also sees the user's screen (liveScreen.js) and can use it (liveHands.js).
+ * Must be called from a click or key press, or the browser keeps it silent.
+ * `on`: state(name, stream), silent(text), heard(text), said(text), mood(name), task(args), stopTask(), notSaved(),
+ * end(message), picture(screen or null), work(what it does on the screen, or null), ask(question or null), marks(list).
+ * Returns end(), tell(text), which lets the voice know how the work it started is going, type(text), answer(yes),
+ * stop(), which ends the work but not the call, and mute(on).
  */
 export function startTalk(on) {
   stopSpeaking();
@@ -223,9 +238,14 @@ export function startTalk(on) {
   let model = '';
   let ready = false;
   let openedAt = 0;
+  let breaks = 0; // lines in a row that broke soon
   let ended = false;
   let lastVoice = Date.now();
   let turn = { user: '', reply: '', mood: '' };
+  let paused = false; // the voice has finished what it said last
+  let muted = false;
+  let shownAt = 0; // a picture was sent, which makes the voice start anew
+  let heardAt = 0;
   let nudge = null;
   let conversationId = null;
   let saving = Promise.resolve();
@@ -245,14 +265,29 @@ export function startTalk(on) {
     playAt = 0;
   };
 
+  const screen = liveScreen(on.picture);
+  const hands = liveHands({
+    screen,
+    on: { work: on.work, ask: on.ask, marks: on.marks, stop: on.stopTask },
+    say: {
+      turn(picture, text) {
+        shownAt = Date.now();
+        send({ clientContent: { turns: [{ role: 'user', parts: [...(picture ? [{ inlineData: inline(picture) }] : []), { text }] }], turnComplete: true } });
+      },
+      frame: (picture) => send({ realtimeInput: { video: inline(picture) } }),
+      answer: ({ id, name }, response, scheduling) => ready && send({ toolResponse: { functionResponses: [{ id, name, response, scheduling }] } }),
+      playing: () => playing.size > 0,
+    },
+  });
+
   const finishTurn = () => {
-    if (!turn.user.trim() || !turn.reply.trim()) return; // the user only paused, or was still talking
+    if (!turn.reply.trim()) return; // the user only paused, or was still talking
     const done = turn;
     turn = { user: '', reply: '', mood: '' };
     saving = saving
-      .then(() => api.post('/voice/turn', { ...done, model, conversationId }))
-      .then((saved) => {
-        conversationId = saved.conversationId;
+      .then(async () => {
+        if (!done.user.trim() && !conversationId) return; // a talk begins with the user
+        ({ conversationId } = await api.post('/voice/turn', { ...done, model, conversationId }));
         window.dispatchEvent(new CustomEvent('bb:conversations-changed'));
       })
       .catch(() => on.notSaved());
@@ -264,6 +299,8 @@ export function startTalk(on) {
     voiceCall.on = false;
     clearInterval(quiet);
     clearTimeout(nudge);
+    hands.halt();
+    screen.close();
     finishTurn();
     hush();
     ws?.close();
@@ -273,8 +310,11 @@ export function startTalk(on) {
   };
 
   const quiet = setInterval(() => {
-    if (Date.now() - lastVoice > QUIET_MS && !playing.size) end('The call ended after 3 quiet minutes. Tap Talk to go on.');
+    if (Date.now() - lastVoice > QUIET_MS && !playing.size && !hands.working()) end('The call ended after 3 quiet minutes. Tap Talk to go on.');
   }, 5000);
+
+  let looking = 0; // searches that are still running, also while the voice says "one moment"
+  const rest = () => on.state(looking ? 'thinking' : 'listening', stream);
 
   const play = (base64) => {
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -292,7 +332,7 @@ export function startTalk(on) {
     playing.add(source);
     source.onended = () => {
       playing.delete(source);
-      if (!playing.size) on.state('listening', stream);
+      if (!playing.size) rest();
     };
     on.state('speaking', stream);
   };
@@ -307,10 +347,17 @@ export function startTalk(on) {
       on.task(args);
       response = { ok: true, started: 'It is now running on screen in Karjak Live. You will get a report when it ends or needs the user.' };
     } else if (name === 'stop_task') {
+      hands.halt();
       response = await on.stopTask();
+    } else if (name === 'show_on_screen') {
+      response = await hands.show(args).catch((err) => ({ error: err.message }));
     } else {
+      looking += 1;
       on.state('thinking', stream);
-      response = await api.post('/voice/tool', { name, args, timezone: localTimezone() }).catch((err) => ({ error: err.message }));
+      const { display, ...told } = await api.post('/voice/tool', { name, args, timezone: localTimezone() }).catch((err) => ({ error: err.message }));
+      looking -= 1;
+      if (display) on.found(display);
+      response = told;
     }
     return { id, name, response };
   };
@@ -318,27 +365,38 @@ export function startTalk(on) {
   const receive = async (message, line) => {
     if (message.setupComplete) {
       ready = true;
+      if (openedAt) hands.resume();
       openedAt = Date.now();
-      if (turn.user.trim() && !turn.reply) send({ realtimeInput: { text: turn.user.trim() } }); // the last line broke before it answered this
+      if (turn.user.trim() && !turn.reply && !hands.working()) hands.write(turn.user.trim()); // the last line broke before it answered this
       for (const piece of beforeOpen.splice(0)) ws.send(piece);
       on.state('listening', stream);
       return;
     }
     if (message.toolCall) {
-      const functionResponses = await Promise.all(message.toolCall.functionCalls.map(runTool));
+      const calls = message.toolCall.functionCalls.filter((call) => !hands.call(call)); // the hands answer theirs themselves
+      if (!calls.length) return;
+      const functionResponses = await Promise.all(calls.map(runTool));
       if (line.readyState === WebSocket.OPEN) line.send(JSON.stringify({ toolResponse: { functionResponses } }));
       return;
     }
     const content = message.serverContent;
     if (!content || ended) return;
-    if (content.interrupted) {
+    // A new picture interrupts the voice too, but only the user may cut its sentence off.
+    if (content.interrupted && (Date.now() - shownAt > MINE_MS || Date.now() - heardAt < MINE_MS)) {
       hush();
-      on.state('listening', stream);
+      rest();
     }
-    for (const part of content.modelTurn?.parts || []) if (part.inlineData?.data) play(part.inlineData.data);
+    for (const part of content.modelTurn?.parts || []) {
+      if (!part.inlineData?.data) continue;
+      hands.voice('speaks');
+      play(part.inlineData.data);
+    }
     if (content.inputTranscription?.text) {
+      if (paused) finishTurn();
       lastVoice = Date.now();
+      heardAt = lastVoice;
       clearTimeout(nudge);
+      hands.heard(content.inputTranscription.text);
       if (/[.?!।]$/.test(turn.user) && !/^\s/.test(content.inputTranscription.text)) turn.user += ' '; // a new sentence after a pause
       turn.user += content.inputTranscription.text;
       on.heard(turn.user.trim());
@@ -346,15 +404,22 @@ export function startTalk(on) {
     }
     if (content.outputTranscription?.text) {
       lastVoice = Date.now();
-      turn.reply += content.outputTranscription.text;
+      turn.reply += `${paused && turn.reply ? ' ' : ''}${content.outputTranscription.text}`;
+      paused = false;
       on.said(turn.reply.trim());
     }
-    if (content.turnComplete && turn.user.trim() && !turn.reply && !playing.size) {
+    const over = content.turnComplete || content.interrupted;
+    if (over) hands.voice('over');
+    else if (content.generationComplete) hands.voice('made');
+    if (content.turnComplete && turn.user.trim() && !turn.reply && !playing.size && !hands.working()) {
       // Now and then the model only notes the mood and ends its turn. Nobody should be left without an answer.
       clearTimeout(nudge);
       nudge = setTimeout(() => send({ realtimeInput: { text: 'Answer what I just said, out loud.' } }), NO_ANSWER_MS);
     }
-    if (content.turnComplete || content.interrupted) finishTurn();
+    if (over) {
+      paused = true;
+      if (!hands.working()) finishTurn();
+    }
   };
 
   const connect = async (attempt) => {
@@ -367,21 +432,19 @@ export function startTalk(on) {
     line.binaryType = 'arraybuffer';
     line.onopen = () => line.send(JSON.stringify({ setup: { model } }));
     line.onmessage = ({ data }) => receive(JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data)), line);
-    line.onclose = () => {
+    line.onclose = ({ reason }) => {
       if (ended) return;
-      const again = (next) => connect(next).catch((err) => end(err.message));
-      if (!ready) {
-        again(attempt + 1); // the next model, until the server has no other one
-        return;
-      }
-      // Google cuts every line after a while. The call goes on over a new one, unless that one breaks at once as well.
+      const refused = !ready || /quota/i.test(reason); // it does not answer, or its free limit is used up
       ready = false;
       finishTurn();
-      if (Date.now() - openedAt < STEADY_MS) end('The voice line keeps breaking. Check your internet connection, then tap Talk to go on.');
-      else {
-        on.state('connecting', stream);
-        again(0);
+      // Google cuts every line after a while. The call goes on over a new one, unless that one breaks at once as well.
+      if (!refused) breaks = Date.now() - openedAt < STEADY_MS ? breaks + 1 : 0;
+      if (breaks > 1) {
+        end('The voice line keeps breaking. Check your internet connection, then tap Talk to go on.');
+        return;
       }
+      on.state('connecting', stream);
+      connect(refused ? attempt + 1 : 0).catch((err) => end(err.message)); // the next model, until the server has no other one
     };
   };
 
@@ -392,12 +455,36 @@ export function startTalk(on) {
       return;
     }
     on.state('connecting', stream);
-    const onPiece = (data) => send({ realtimeInput: { audio: { data: toBase64(data), mimeType: 'audio/pcm;rate=16000' } } });
+    const isSpeech = speechSpotter();
+    const onPiece = (data) => {
+      const piece = muted ? new ArrayBuffer(data.byteLength) : data;
+      send({ realtimeInput: { audio: { data: toBase64(piece), mimeType: 'audio/pcm;rate=16000' } } });
+      const loud = isSpeech(loudness(piece)) && !playing.size; // else it may be the voice itself, from the loudspeaker
+      if (loud) heardAt = Date.now();
+      hands.tick(Date.now(), loud);
+    };
     await readMic(audio, stream, onPiece, on.silent);
   };
 
   on.state('connecting', null);
   audio.resume().catch(() => {});
   Promise.all([listen(), connect(0)]).catch((err) => end(micProblem(err) || 'The voice call could not start.'));
-  return { end, tell: (text) => send({ realtimeInput: { text } }) };
+  return {
+    end,
+    tell: (text) => send({ realtimeInput: { text } }),
+    type(text) {
+      hush(); // the user comes first
+      if (paused) finishTurn();
+      lastVoice = Date.now();
+      turn.user = `${turn.user} ${text}`.trim();
+      on.heard(turn.user);
+      hands.typed(text);
+    },
+    answer: hands.answer,
+    stop() {
+      hands.halt();
+      return on.stopTask();
+    },
+    mute: (off) => (muted = off),
+  };
 }

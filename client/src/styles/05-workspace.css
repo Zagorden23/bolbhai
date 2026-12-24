@@ -1377,6 +1377,175 @@
   transform: translateY(-1px);
 }
 
+/* What BolBhai found: papers, files or a video. Also in the voice window. */
+.found {
+  margin: 0 10px 10px;
+  padding: 2px 12px 9px;
+  border-radius: 11px;
+  border: 1px solid rgba(var(--amber-rgb), 0.2);
+  background: linear-gradient(90deg, rgba(var(--amber-rgb), 0.09), rgba(248, 241, 237, 0.02));
+}
+
+.found ol {
+  list-style: none;
+  margin: 0 0 7px;
+  padding: 0;
+  counter-reset: found;
+}
+
+.found li {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  padding: 11px 0 11px 27px;
+  border-bottom: 1px solid var(--line);
+}
+
+.found li::before {
+  counter-increment: found;
+  content: counter(found);
+  position: absolute;
+  top: 11px;
+  left: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--amber);
+}
+
+.found-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+a.found-title:hover {
+  text-decoration: underline;
+}
+
+.found-title svg {
+  display: inline;
+  vertical-align: -1px;
+  color: var(--text-3);
+}
+
+.found-about {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.found-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 5px;
+}
+
+.found .btn-artifact-open {
+  height: 34px;
+  padding: 0 13px;
+  text-decoration: none;
+}
+
+.found-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  font-size: 12.5px;
+  color: var(--blue);
+}
+
+.found-video {
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: 10px;
+  max-width: 560px;
+  padding: 10px;
+}
+
+.found-screen {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #0b0605;
+}
+
+/* YouTube does not allow a smaller player. */
+.found-screen:has(iframe) {
+  min-height: 200px;
+}
+
+.found-screen :is(iframe, img, button, a) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  object-fit: cover;
+  cursor: pointer;
+}
+
+.found-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  margin: auto;
+  border-radius: 50%;
+  background: var(--choco);
+  color: var(--on-choco);
+  box-shadow: var(--shadow-1);
+}
+
+.found-screen :is(button, a):hover .found-play {
+  background: var(--choco-hi);
+}
+
+.found-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.found-others {
+  margin-top: 7px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.found-others summary {
+  width: fit-content;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.found-others button {
+  display: block;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.found-others button:hover {
+  color: var(--text);
+}
+
 .tool-detail {
   display: grid;
   gap: 10px;

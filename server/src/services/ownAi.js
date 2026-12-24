@@ -3,7 +3,7 @@ import { cleanString, HttpError } from '../utils/validate.js';
 import { log } from '../utils/logger.js';
 import { seal, unseal } from './cloudIdentity.js';
 import { levelOf, ratingOf } from './modelRatings.js';
-import { assertPublicUrl } from './tools.js';
+import { assertPublicUrl } from '../utils/web.js';
 
 // Bring your own key (BYOK). BolBhai is free without any of this. Whoever has a key from an AI company can add it here
 // and use that company's models for themselves. All of them answer the same kind of request, so a new company is one line in this list, and
@@ -170,6 +170,16 @@ export async function ownModelList(userId) {
     if (Date.now() - a.modelsAt > DAY_MS) refresh(a).catch((err) => log.warn(`Models of an own AI account were not refreshed: ${err?.message}`));
   }
   return accounts.flatMap((a) => a.models.map((m) => ({ id: modelId(a, m), name: m.name, provider: 'own', providerName: `${a.name} · your key`, level: levelOf(ratingOf(m.id).score) })));
+}
+
+/** The user's own Google key, for voice calls. '' = none, or the user did not allow BolBhai to use it by itself. */
+export async function ownGoogleKey(userId) {
+  const account = await AiAccount.findOne({ userId, company: 'google', auto: true });
+  try {
+    return account ? unseal(account.key) : '';
+  } catch {
+    return ''; // JWT_SECRET changed
+  }
 }
 
 /** The same models ready to be asked (services/providers.js). Holds the key: never send this to a browser. */

@@ -45,19 +45,16 @@
   top: 12px;
   z-index: 80;
   width: min(760px, calc(100vw - 24px));
-  transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1), transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: left 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .sd-dock-center {
-  left: 50%;
-  transform: translateX(-50%);
+  left: calc(50vw - min(380px, 50vw - 12px));
 }
 .sd-dock-left {
   left: 16px;
-  transform: none;
 }
 .sd-dock-right {
-  left: calc(100vw - 16px);
-  transform: translateX(-100%);
+  left: calc(100vw - 16px - min(760px, 100vw - 24px));
 }
 
 .sd-capsule-bar {

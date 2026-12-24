@@ -68,7 +68,7 @@ async function runInChrome(orders) {
       }
       seen.poll = url;
       if (queue.length) return answer(200, queue.shift());
-      realTimeout(done, 200).unref();
+      realTimeout(done, 3000).unref(); // only when an answer never comes: Windows can stretch each short wait to 16 ms
       return answer(409); // the user has pressed Connect again since
     };
     import('./chrome/worker.js');
@@ -94,19 +94,28 @@ test('Chrome: BolBhai uses only web pages, never its own page, and stops when it
     { action: 'click', x: 500, y: 500 },
     { action: 'key', keys: 'Escape' },
     { action: 'open', target: 'https://www.example.com/' },
+    { steps: [{ action: 'click', x: 100, y: 100 }, { action: 'drag', x: 0, y: 0, toX: 100, toY: 200 }, { action: 'key', keys: 'hyper+y' }, { action: 'type', text: 'never' }], pace: 'fast' },
+    { steps: [{ action: 'click', x: 100, y: 100 }, { action: 'click', x: 900, y: 500 }, { action: 'type', text: 'never' }], pace: 'fast' },
   ]);
-  assert.match(poll, /platform=chromeos&version=2\.1\.0/);
+  assert.match(poll, /platform=chromeos&version=2\.1\.0&steady=1&live=1/);
   // Only BolBhai itself and Chrome's settings are open: nothing to click on, and looking opens a start page.
   assert.match(results[0].error, /No web page is open/);
   assert.deepEqual([results[1].ok, results[1].width, results[1].height], [true, 1280, 640], 'a large screen is sent smaller');
   results.splice(0, 3);
-  assert.deepEqual(results.map((r) => r.ok), [true, true, true, true, false, false, false, false, false, false, true, true]);
+  assert.deepEqual(results.map((r) => r.ok), [true, true, true, true, false, false, false, false, false, false, true, true, true, false]);
   assert.match(results[4].error, /Use open with a web address/);
   assert.match(results[5].error, /Unknown key "hyper\+x"/);
   assert.match(results[6].error, /only use web pages/);
   assert.match(results[7].error, /except its own/);
   for (const i of [8, 9]) assert.match(results[i].error, /message box: "Delete it\?"/, 'only a key answers it');
   assert.deepEqual(sent.filter((s) => s.method === 'Page.handleJavaScriptDialog').map((s) => s.accept), [false]);
+
+  // The live talk: what worked until then, what did not, and the picture all the same.
+  assert.deepEqual([results[12].done, Boolean(results[12].image)], [2, true]);
+  assert.match(results[12].error, /Unknown key "hyper\+y"/);
+  assert.deepEqual([results[13].done, /message box/.test(results[13].error)], [1, true], 'without a picture it still says how far it came');
+  const dragged = sent.filter((s) => s.type === 'mouseMoved' && s.buttons === 1);
+  assert.deepEqual([dragged.length, dragged.at(-1).x, dragged.at(-1).y], [10, 100, 100]);
 
   // Never tab 2, BolBhai's own page, although the user is on it: there it could press Approve for them.
   assert.deepEqual(attached, [12, 13, 14]);

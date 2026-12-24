@@ -171,6 +171,9 @@ bridgeRouter.get('/poll', requireBridge, (req, res) => {
     agents: req.query.agents === '1', // bridge 1.1+: can run OpenCode and Antigravity
     files: req.query.files === '1', // bridge 1.2+: can find, open, move and delete files
     steady: req.query.steady === '1', // bridge 2.1+: goes on polling while it carries out a step
+    live: req.query.live === '1', // bridge 2.2+: several steps in one command, which can be taken back
+    marks: req.query.marks === '1', // it can draw on its own screen
+    monitors: Math.min(9, Math.max(1, Number(req.query.monitors) || 1)),
   };
   if (bridgeStatus(req.deviceId).info?.boot !== info.boot) {
     deviceStarted(req.device, info.platform).catch(() => {}); // the user can still pick it by hand

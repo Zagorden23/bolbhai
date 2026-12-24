@@ -46,6 +46,11 @@ export function actionRecords(cmd) {
       return press(3);
     case 'move':
       return [[MOVE, 0, 0, x, y]];
+    case 'drag': {
+      const [toX, toY] = [spot(cmd.toX), spot(cmd.toY)];
+      const way = Array.from({ length: 10 }, (_, i) => [MOVE, 0, 0, Math.round(x + ((toX - x) * (i + 1)) / 10), Math.round(y + ((toY - y) * (i + 1)) / 10)]);
+      return [[MOVE, 0, 0, x, y], [BUTTON_DOWN, 1, 0, x, y], ...way, [BUTTON_UP, 1, 0, toX, toY]];
+    }
     case 'scroll':
       return [
         [MOVE, 0, 0, x, y],

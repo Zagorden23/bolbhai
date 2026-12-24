@@ -97,6 +97,18 @@ function hand(s, msg, res) {
   res.json(msg);
 }
 
+/** Gives a message to the bridge now, or with its next poll. */
+function pass(s, msg) {
+  if (!s.waiter) {
+    s.queue.push(msg);
+    return;
+  }
+  const { res, timer } = s.waiter;
+  clearTimeout(timer);
+  s.waiter = null;
+  hand(s, msg, res);
+}
+
 // Asks the bridge which AI programs (OpenCode, Antigravity) and models this computer has.
 function loadEngines(deviceId, s, { retry = true } = {}) {
   if (s.loadingEngines) return s.loadingEngines;
@@ -168,27 +180,25 @@ export function sendDesktopCommand(deviceId, command, { signal, timeoutMs = 45_0
       if (queued >= 0) s.queue.splice(queued, 1);
       fn(value);
     };
-    const timer = setTimeout(() => finish(reject, new Error('The desktop bridge did not answer in time.')), timeoutMs);
+    // Nobody waits for it any more. A bridge that has begun with it drops the rest, which would else happen later.
+    const giveUp = (err) => {
+      if (s.info?.live && s.pending.get(msg.id)?.sent) pass(s, { id: crypto.randomUUID(), action: 'take_back', of: msg.id });
+      finish(reject, err);
+    };
+    const timer = setTimeout(() => giveUp(new Error('The desktop bridge did not answer in time. Part of it may be done, so check before you try again.')), timeoutMs);
     let awaySince = 0;
     const watch = setInterval(() => {
       if (isOnline(s)) awaySince = 0;
       else if (!awaySince) awaySince = Date.now();
       else if (Date.now() - awaySince > AWAY_MS) {
-        finish(reject, new Error(s.pending.get(msg.id)?.sent ? 'The connection to that computer was lost during this step.' : NOT_CONNECTED));
+        giveUp(new Error(s.pending.get(msg.id)?.sent ? 'The connection to that computer was lost during this step. Part of it may be done, so check before you try again.' : NOT_CONNECTED));
       }
     }, 1000);
-    const onAbort = () => finish(reject, Object.assign(new Error('Stopped'), { name: 'AbortError' }));
+    const onAbort = () => giveUp(Object.assign(new Error('Stopped'), { name: 'AbortError' }));
     if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
     s.pending.set(msg.id, { resolve: (body) => finish(resolve, body), fail: (err) => finish(reject, err), onEvent, seq: 0, sent: false });
-    if (s.waiter) {
-      const { res, timer: pollTimer } = s.waiter;
-      clearTimeout(pollTimer);
-      s.waiter = null;
-      hand(s, msg, res);
-    } else {
-      s.queue.push(msg);
-    }
+    pass(s, msg);
     return undefined;
   });
 }

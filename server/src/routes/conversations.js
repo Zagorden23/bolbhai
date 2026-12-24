@@ -99,9 +99,19 @@ conversationsRouter.delete(
   '/:id',
   asyncHandler(async (req, res) => {
     const convo = await ownedConversation(req);
+    // Delete files that only this conversation references, so a deleted chat does not leave storage behind.
+    const orphanAssetIds = await Message.aggregate([
+      { $match: { conversationId: convo._id, userId: req.user._id } },
+      { $unwind: '$attachments' },
+      { $group: { _id: '$attachments.assetId', convos: { $addToSet: '$conversationId' } } },
+      { $match: { convos: { $size: 1 } } },
+      { $group: { _id: null, ids: { $push: '$_id' } } },
+    ]);
+    const assetIds = (orphanAssetIds[0]?.ids || []).filter(Boolean);
     await Promise.all([
       Message.deleteMany({ conversationId: convo._id, userId: req.user._id }),
       Conversation.deleteOne({ _id: convo._id, userId: req.user._id }),
+      assetIds.length ? Asset.deleteMany({ _id: { $in: assetIds }, userId: req.user._id }) : Promise.resolve(),
     ]);
     res.json({ ok: true });
   }),

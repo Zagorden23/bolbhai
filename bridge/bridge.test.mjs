@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { inflateSync } from 'node:zlib';
-import { androidKeys, adbText, changedBoxes, createRunner, createView, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, matchApp, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
+import { androidKeys, adbText, changedBoxes, createRunner, createView, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
   changeablePath, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
 
 test('keysToVk maps combos, function keys and punctuation', () => {
@@ -234,6 +235,22 @@ test('files: delete hands over the exact path, and says so when it is still ther
   assert.equal(path.basename(done.path), 'old game.iso');
 });
 
+test('files: a document from the web lands in Downloads under a free name, and nothing but documents does', async (t) => {
+  const downloads = ownFolder(t);
+  const web = http.createServer((req, res) => res.end(req.url === '/page' ? '<html>Are you a person?</html>' : req.url === '/setup' ? 'MZ program' : '%PDF-1.7 hello'));
+  await new Promise((ready) => web.listen(0, '127.0.0.1', ready));
+  t.after(() => web.close());
+  const save = (page, name) => fileAction({ op: 'download', url: `http://127.0.0.1:${web.address().port}/${page}`, name }, { downloads });
+
+  assert.equal(path.basename((await save('book', 'Class 10: Science.pdf')).path), 'Class 10  Science.pdf');
+  assert.equal(path.basename((await save('book', 'Class 10: Science.pdf')).path), 'Class 10  Science (1).pdf', 'the first one is not overwritten');
+  assert.equal(path.basename((await save('book', '..\\..\\Startup\\run.bat')).path), 'Startup run.bat.pdf', 'only ever a document in this folder');
+  await assert.rejects(save('page', 'book.pdf'), /not a document/);
+  await assert.rejects(save('setup', 'book.pdf'), /not a document/);
+  await assert.rejects(save('setup', 'setup.exe'), /not a document/);
+  assert.equal((await fileAction({ op: 'list', path: downloads })).items.length, 3);
+});
+
 test('takeover on a phone: a finger on the screen stops the run until a new one', async () => {
   let finger = false;
   const done = [];
@@ -458,4 +475,113 @@ test('Mac: text its keyboard cannot type is pasted, and text is never part of th
     assert.match(args.slice(0, -1).join('\n'), how);
     assert.ok(!args.slice(0, -1).join('\n').includes(text));
   }
+});
+
+/** A PC that writes down what it is asked to do. `changedAt` is a place that looks different from the last picture. */
+function livePc(changedAt = '') {
+  const log = [];
+  const state = { cursor: [0, 0], log, changedAt, typed: null };
+  const native = { async call(line) {
+    const [op, ...rest] = line.split(' ');
+    if (op === 'pos') return state.cursor.join(' ');
+    if (op === 'still') return rest.join(',') === state.changedAt ? '0' : '1';
+    if (op === 'view' && state.blind) throw new Error('The screen is locked.');
+    if (op === 'view') return '1280 800 full PICTURE';
+    if (op === 'type') state.typed?.();
+    log.push(op === 'type' || op === 'say' ? `${op} ${Buffer.from(rest[0], 'base64')}` : line);
+    if (op === 'click' || op === 'move') state.cursor = [Number(rest[0]), Number(rest[1])];
+    if (op === 'drag') state.cursor = [Number(rest[2]), Number(rest[3])];
+    return state.cursor.join(' ');
+  } };
+  let takeovers = 0;
+  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000, monitors: 1 }), () => (takeovers += 1));
+  return { state, log, run, takeovers: () => takeovers };
+}
+
+test('live talk: several steps run in order and end with one picture; the last one waits until the screen is quiet', async () => {
+  const { log, run } = livePc();
+  const steps = [{ action: 'click', x: 100, y: 200, label: 'the name field' }, { action: 'type', text: 'Asha' }, { action: 'drag', x: 10, y: 20, toX: 30, toY: 40 }];
+  const seen = await run({ id: 'a', steps, pace: 'fast', runId: 'talk' });
+  assert.deepEqual([seen.ok, seen.done, seen.error], [true, 3, '']);
+  assert.match(seen.image, /PICTURE$/);
+  assert.ok(seen.tag, 'the next picture needs only what changed since this one');
+  assert.deepEqual(log, ['say BolBhai: the name field', 'click 100 200 left 1 0', 'type Asha', 'mark', 'drag 10 20 30 40 0', 'quiet 540']);
+});
+
+test('live talk: a step that does not work ends the rest, and the picture still comes', async () => {
+  const { log, run } = livePc();
+  const seen = await run({ id: 'a', steps: [{ action: 'key', keys: 'ctrl+banana' }, { action: 'click', x: 1, y: 1 }], runId: 'talk' });
+  assert.deepEqual([seen.ok, seen.done], [true, 0]);
+  assert.match(seen.error, /Unknown key/);
+  assert.match(seen.image, /PICTURE$/);
+  assert.ok(!log.some((l) => l.startsWith('click')));
+});
+
+test('live talk: "stop" ends a long text in the middle, and nothing after it happens', async () => {
+  const { state, log, run } = livePc();
+  state.typed = () => run.takeBack('a');
+  const seen = await run({ id: 'a', steps: [{ action: 'type', text: 'x'.repeat(300) }, { action: 'key', keys: 'enter' }], runId: 'talk' });
+  assert.deepEqual([seen.done, seen.error], [0, 'Stopped.']);
+  assert.deepEqual(log.map((l) => [l.slice(0, 4), l.length]), [['type', 125]], 'one part of the text, no Enter');
+});
+
+test('live talk: a click where the screen has changed since the picture is held back once', async () => {
+  const { log, run } = livePc('500,500');
+  const click = { steps: [{ action: 'click', x: 500, y: 500 }], runId: 'talk' };
+  const first = await run({ id: 'a', ...click });
+  assert.match(first.error, /changed at that place/);
+  assert.equal(log.length, 0);
+  assert.equal((await run({ id: 'b', ...click })).done, 1, 'the same click again is meant, as on a playing video');
+});
+
+test('live talk: the user takes the mouse between two steps', async () => {
+  const { state, log, run, takeovers } = livePc();
+  const steps = [{ action: 'click', x: 100, y: 100 }, { action: 'type', text: 'a' }, { action: 'click', x: 200, y: 200 }];
+  const first = await run({ id: 'a', steps: [...steps, { action: 'wait', ms: 200 }], runId: 'talk' });
+  assert.equal(first.error, '', 'the moves of its own clicks are no takeover');
+  state.cursor = [10, 10];
+  const next = await run({ id: 'b', steps, runId: 'talk' });
+  assert.match(next.error, /took over/);
+  assert.equal(takeovers(), 1);
+  assert.equal(log.filter((l) => l.startsWith('click')).length, 2);
+});
+
+test('the user takes the mouse during a long text: the rest is not typed, and no Enter follows', async () => {
+  const long = { action: 'type', text: 'x'.repeat(600) };
+  for (const cmd of [{ steps: [long, { action: 'key', keys: 'enter' }] }, long]) {
+    const { state, log, run, takeovers } = livePc();
+    let parts = 0;
+    state.typed = () => {
+      parts += 1;
+      if (parts === 2) state.cursor = [700, 700];
+    };
+    const error = await run({ id: 'a', runId: 'talk', ...cmd }).then((seen) => seen.error, (err) => err.message);
+    assert.match(error, /took over/);
+    assert.deepEqual([parts, takeovers(), log.filter((l) => l.startsWith('key')).length], [2, 1, 0]);
+  }
+});
+
+test('Esc twice ends the steps on this computer itself, also when BolBhai cannot be reached', async () => {
+  const { state, log, run } = livePc();
+  state.typed = () => run.stop();
+  const seen = await run({ id: 'a', steps: [{ action: 'type', text: 'x'.repeat(300) }, { action: 'key', keys: 'enter' }], runId: 'talk' });
+  assert.match(seen.error, /took over/);
+  assert.equal(log.length, 1, 'one part of the text, no Enter');
+  assert.equal((await run({ id: 'b', steps: [{ action: 'click', x: 1, y: 1 }], runId: 'next' })).done, 1, 'the next order works again');
+});
+
+test('live talk: without a picture at the end, it still says what was done', async () => {
+  const { state, run } = livePc();
+  state.blind = true;
+  const seen = await run({ id: 'a', steps: [{ action: 'click', x: 1, y: 1 }], runId: 'talk' });
+  assert.equal(seen.done, 1);
+  assert.match(seen.error, /locked/);
+});
+
+test('marks for the real screen: in its pixels, with text that cannot break the lines', () => {
+  const marks = [{ kind: 'box', x: 100, y: 500, width: 50, height: 100, label: 'one\ttwo\nthree', color: 'mint' }, { kind: 'arrow', x: 0, y: 0, toX: 1000, toY: 1000 }, { kind: 'nonsense', x: 1, y: 1, label: 'note' }];
+  const lines = markLines(marks, { width: 2000, height: 1000 }).split('\n').map((l) => l.split('\t'));
+  assert.deepEqual(lines[0], ['box', '200', '500', '100', '100', '200', '500', '1', '#6fdc98', 'one two three']);
+  assert.deepEqual(lines[1].slice(0, 7), ['arrow', '0', '0', '0', '0', '2000', '1000']);
+  assert.deepEqual([lines[2][0], lines[2][9]], ['text', 'note']);
 });

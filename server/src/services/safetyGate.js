@@ -16,18 +16,21 @@ export const SENSITIVE_TOOLS = new Set([
   'delete_routine',
 ]);
 
+// Words in the human-readable target label that mean the action is sensitive, even when the model omits risk_level.
+const SENSITIVE_LABELS = /pay|purchase|buy|delete|remove|send|transfer|submit|terminal|command|shell|format|erase|wipe/i;
+
 export function needsApproval(toolName, args, guardMode) {
   if (toolName === 'files') return changesFiles(args); // the user's own files: asked even with Guard off
   if (!guardMode) return false;
   if (SENSITIVE_TOOLS.has(toolName)) return true;
-  if ((toolName === 'karjak_cursor_action' || toolName === 'desktop') && args?.risk_level === 'sensitive') return true;
+  if ((toolName === 'karjak_cursor_action' || toolName === 'desktop') && (args?.risk_level === 'sensitive' || SENSITIVE_LABELS.test(String(args?.target_label || '')))) return true;
   if (toolName === 'create_schedule' && args?.notify_email) return true;
   return false;
 }
 
-export function requestApproval({ userId, tool, title, detail, args, signal }) {
+export function requestApproval({ userId, tool, title, detail, args, signal, ttl = APPROVAL_TTL_MS }) {
   const token = crypto.randomBytes(18).toString('hex');
-  const expiresAt = Date.now() + APPROVAL_TTL_MS;
+  const expiresAt = Date.now() + ttl;
 
   return {
     token,
@@ -44,7 +47,7 @@ export function requestApproval({ userId, tool, title, detail, args, signal }) {
       };
 
       const onAbort = () => finish({ approved: false, reason: 'stopped' });
-      const timer = setTimeout(() => finish({ approved: false, reason: 'timed_out' }), APPROVAL_TTL_MS);
+      const timer = setTimeout(() => finish({ approved: false, reason: 'timed_out' }), ttl);
       if (signal?.aborted) {
         finish({ approved: false, reason: 'stopped' });
         return;
@@ -69,7 +72,7 @@ export function resolveApproval(token, userId, approved, note = '') {
   if (!entry) return { found: false, reason: 'expired_or_unknown' };
   if (entry.userId !== String(userId)) return { found: false, reason: 'forbidden' };
   entry.resolve({ approved: Boolean(approved), reason: approved ? 'user_approved' : 'user_rejected', note });
-  return { found: true, approved: Boolean(approved), tool: entry.tool, title: entry.title };
+  return { found: true, approved: Boolean(approved), tool: entry.tool, title: entry.title, args: entry.args };
 }
 
 export function cancelApprovalsForUser(userId) {

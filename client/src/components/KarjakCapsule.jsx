@@ -1,22 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Eye,
   EyeOff,
   Mic,
+  MicOff,
   MousePointerClick,
   PanelTopClose,
   PhoneOff,
+  PictureInPicture2,
   Send,
   Sparkles,
   Square,
   Zap,
 } from 'lucide-react';
+import ApprovalCard from './ApprovalCard.jsx';
+import Found from './Found.jsx';
+import KarjakOverlay from './KarjakOverlay.jsx';
 import { BrandName } from './Logo.jsx';
 import VoiceWaveform from './VoiceWaveform.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
+import { blindfold, setBlindfold } from '../lib/liveScreen.js';
 import { startTalk } from '../lib/voice.js';
 
 /**
@@ -26,6 +33,29 @@ import { startTalk } from '../lib/voice.js';
  */
 const TALK_STATES = { connecting: 'Opening the line. You can start talking.', listening: 'Listening', thinking: 'Looking it up', speaking: 'Speaking. Talk over me any time.' };
 
+/** For the stage in Karjak Live: what a talk sees, does and points at. */
+const tellStage = (detail) => window.dispatchEvent(new CustomEvent('bb:live', { detail }));
+
+/** The screen as the voice sees it, small. `screen` is a new object for every picture. */
+function LiveView({ screen, marks }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const { canvas } = screen;
+    const width = Math.min(canvas.width, 640);
+    Object.assign(ref.current, { width, height: Math.round((width * canvas.height) / canvas.width) });
+    ref.current.getContext('2d').drawImage(canvas, 0, 0, ref.current.width, ref.current.height);
+  }, [screen]);
+  return (
+    <figure className="sd-talk-screen">
+      <div className="sd-talk-view">
+        <canvas ref={ref} role="img" aria-label={`What BolBhai sees: ${screen.name}`} />
+        <KarjakOverlay annotations={marks} />
+      </div>
+      <figcaption>BolBhai sees: {screen.name}</figcaption>
+    </figure>
+  );
+}
+
 export default function KarjakCapsule() {
   const { user, setUser, notify } = useApp();
   const navigate = useNavigate();
@@ -34,15 +64,16 @@ export default function KarjakCapsule() {
   const [open, setOpen] = useState(false);
   const [dock, setDock] = useState('center');
   const [mode, setMode] = useState('guide');
-  const [visionHeld, setVisionHeld] = useState(false);
+  const [visionHeld, setVisionHeld] = useState(blindfold.on);
   const [prompt, setPrompt] = useState('');
-  const [talk, setTalk] = useState(null); // { state, stream, silent, heard, said, mood } while a voice call is open
+  const [talk, setTalk] = useState(null); // { state, stream, silent, muted, heard, said, mood, screen, work, ask, marks, found } while a voice call is open
+  const [onTop, setOnTop] = useState(null); // the small window that stays above all other programs
 
   const inputRef = useRef(null);
   const talkRef = useRef(null);
-  // A call outlives many renders, so its callbacks read the page and the blindfold from here.
+  // A call outlives many renders, so its callbacks read the page from here.
   const nowRef = useRef({});
-  nowRef.current = { path: location.pathname, visionHeld };
+  nowRef.current = { path: location.pathname };
   const lastEscRef = useRef(0);
 
   useEffect(() => {
@@ -63,14 +94,26 @@ export default function KarjakCapsule() {
         }
       }
     };
-    window.addEventListener('keydown', onKey);
+    const windows = [window, onTop].filter(Boolean);
+    windows.forEach((w) => w.addEventListener('keydown', onKey));
     window.addEventListener('bb:talk', toggleTalk);
     return () => {
-      window.removeEventListener('keydown', onKey);
+      windows.forEach((w) => w.removeEventListener('keydown', onKey));
       window.removeEventListener('bb:talk', toggleTalk);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, onTop]);
+
+  useEffect(() => {
+    const onHeld = (e) => setVisionHeld(e.detail.held);
+    window.addEventListener('bb:vision-held', onHeld);
+    return () => window.removeEventListener('bb:vision-held', onHeld);
+  }, []);
+
+  const talking = Boolean(talk);
+  useEffect(() => {
+    if (!talking) onTop?.close();
+  }, [talking, onTop]);
 
   useEffect(() => () => talkRef.current?.end(), []);
 
@@ -109,26 +152,39 @@ export default function KarjakCapsule() {
   };
 
   const launch = (text, launchMode) => {
-    const { path, visionHeld: held } = nowRef.current;
-    if (path === '/karjak') {
-      window.dispatchEvent(new CustomEvent('bb:karjak-command', { detail: { text, mode: launchMode, visionHeld: held } }));
+    if (nowRef.current.path === '/karjak') {
+      window.dispatchEvent(new CustomEvent('bb:karjak-command', { detail: { text, mode: launchMode } }));
     } else {
-      navigate('/karjak', { state: { launchPrompt: text, launchMode, visionHeld: held } });
+      navigate('/karjak', { state: { launchPrompt: text, launchMode } });
     }
   };
 
   const beginTalk = () => {
     const update = (patch) => setTalk((t) => t && { ...t, ...patch });
     let failedToSave = false;
-    setTalk({ state: 'connecting', stream: null, silent: '', heard: '', said: '', mood: '' });
+    setTalk({ state: 'connecting', stream: null, silent: '', muted: false, heard: '', said: '', mood: '', screen: null, work: null, ask: null, marks: [] });
     talkRef.current = startTalk({
       state: (state, stream) => update({ state, stream }),
       silent: (silent) => update({ silent }),
       heard: (heard) => update({ heard, said: '' }),
       said: (said) => update({ said }),
       mood: (mood) => update({ mood }),
+      found: (found) => update({ found }),
       task: ({ task, mode: taskMode }) => launch(String(task || ''), taskMode === 'act' ? 'act' : 'guide'),
       stopTask: stopWork,
+      picture: (screen) => {
+        update({ screen });
+        tellStage({ screen });
+      },
+      work: (work) => {
+        update({ work, marks: [] });
+        if (work) tellStage({ work });
+      },
+      ask: (ask) => update({ ask }),
+      marks: (marks) => {
+        update({ marks });
+        tellStage({ marks });
+      },
       notSaved: () => {
         if (!failedToSave) notify('Part of this talk could not be saved to your chats.', 'warning');
         failedToSave = true;
@@ -150,6 +206,25 @@ export default function KarjakCapsule() {
     beginTalk();
   };
 
+  const mute = () => {
+    talkRef.current.mute(!talk.muted);
+    setTalk((t) => t && { ...t, muted: !t.muted });
+  };
+
+  const keepOnTop = async () => {
+    if (onTop) {
+      onTop.close();
+      return;
+    }
+    const small = await window.documentPictureInPicture.requestWindow({ width: 440, height: 420 }).catch(() => null);
+    if (!small) return;
+    for (const style of document.querySelectorAll('link[rel="stylesheet"], style')) small.document.head.append(style.cloneNode(true));
+    small.document.title = 'Karjak · BolBhai';
+    small.document.body.className = 'sd-on-top';
+    small.addEventListener('pagehide', () => setOnTop(null));
+    setOnTop(small);
+  };
+
   const chooseVoice = async (voice) => {
     try {
       const data = await api.patch('/account/prefs', { voice });
@@ -166,11 +241,16 @@ export default function KarjakCapsule() {
     e?.preventDefault?.();
     const clean = prompt.trim();
     if (!clean) {
+      if (talkRef.current) return;
       navigate('/karjak');
       setOpen(false);
       return;
     }
     setPrompt('');
+    if (talkRef.current) {
+      talkRef.current.type(clean);
+      return;
+    }
     launch(clean, mode);
     setOpen(false);
   };
@@ -192,18 +272,29 @@ export default function KarjakCapsule() {
     );
   }
 
-  return (
-    <div className={`sd-capsule sd-dock-${dock}`} role="region" aria-label="BolBhai Karjak floating capsule">
+  const working = talk?.work;
+  const doing = talk?.ask ? 'Waiting for your yes' : working?.waiting ? `Watching for: ${working.waiting}` : working ? `Working on ${working.device}. Say “stop” any time.` : '';
+
+  // Made anew with every render, so React calls it every time: the newest words stay in view.
+  const toNewest = (line) => {
+    if (line) line.scrollTop = line.scrollHeight;
+  };
+  const beside = !onTop && location.pathname === '/karjak'; // the big screen is there, so the panel must not cover it
+
+  const capsule = (
+    <div className={`sd-capsule sd-dock-${dock} ${talk ? 'is-talking' : ''} ${beside ? 'is-beside' : ''}`} role="region" aria-label="BolBhai Karjak floating capsule">
       <div className="sd-capsule-bar">
-        <button
-          type="button"
-          className={`sd-cap-mode ${mode === 'act' ? 'is-act' : 'is-guide'}`}
-          onClick={() => setMode((m) => (m === 'guide' ? 'act' : 'guide'))}
-          title="Toggle Guide (Show) vs Act (Do)"
-        >
-          {mode === 'act' ? <MousePointerClick size={13} /> : <Eye size={13} />}
-          <span>{mode === 'act' ? 'Act' : 'Guide'}</span>
-        </button>
+        {talk ? null : (
+          <button
+            type="button"
+            className={`sd-cap-mode ${mode === 'act' ? 'is-act' : 'is-guide'}`}
+            onClick={() => setMode((m) => (m === 'guide' ? 'act' : 'guide'))}
+            title="Toggle Guide (Show) vs Act (Do)"
+          >
+            {mode === 'act' ? <MousePointerClick size={13} /> : <Eye size={13} />}
+            <span>{mode === 'act' ? 'Act' : 'Guide'}</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -213,39 +304,66 @@ export default function KarjakCapsule() {
           aria-label={talk ? 'End the voice call' : 'Talk to BolBhai'}
         >
           {talk ? <PhoneOff size={14} /> : <Mic size={14} />}
-          {talk ? <VoiceWaveform stream={talk.stream} /> : <span>Talk</span>}
+          {talk ? <VoiceWaveform stream={talk.muted ? null : talk.stream} /> : <span>Talk</span>}
         </button>
+
+        {talk ? (
+          <button
+            type="button"
+            className={`sd-cap-icon ${talk.muted ? 'is-blind' : ''}`}
+            onClick={mute}
+            aria-pressed={talk.muted}
+            title={talk.muted ? 'Your microphone is off. Click to turn it on.' : 'Turn your microphone off for a moment'}
+            aria-label="Mute the microphone"
+          >
+            {talk.muted ? <MicOff size={14} /> : <Mic size={14} />}
+          </button>
+        ) : null}
 
         <form className="sd-cap-form" onSubmit={dispatchPrompt}>
           <input
             ref={inputRef}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder={`Ask BolBhai to ${mode === 'act' ? 'do something' : 'guide you on screen'}…`}
-            aria-label="Karjak quick command"
+            placeholder={talk ? 'Say it, or type it here…' : `Ask BolBhai to ${mode === 'act' ? 'do something' : 'guide you on screen'}…`}
+            aria-label={talk ? 'Type to BolBhai' : 'Karjak quick command'}
           />
-          <button type="submit" className="sd-cap-send" title="Run in Karjak Live">
-            {prompt.trim() ? <Send size={13} /> : <ArrowRight size={13} />}
+          <button type="submit" className="sd-cap-send" title={talk ? 'Send' : 'Run in Karjak Live'} aria-label={talk ? 'Send' : 'Run in Karjak Live'}>
+            {talk || prompt.trim() ? <Send size={13} /> : <ArrowRight size={13} />}
           </button>
         </form>
 
         <button
           type="button"
           className={`sd-cap-icon ${visionHeld ? 'is-blind' : ''}`}
-          onClick={() => {
-            setVisionHeld((v) => {
-              const next = !v;
-              window.dispatchEvent(new CustomEvent('bb:vision-held', { detail: { held: next } }));
-              return next;
-            });
-          }}
-          title={visionHeld ? 'Vision Blindfold ON — click to resume frames' : 'Pause screen vision (Blindfold)'}
-          aria-label="Toggle vision blindfold"
+          onClick={() => setBlindfold(!visionHeld)}
+          aria-pressed={visionHeld}
+          title={visionHeld ? 'BolBhai cannot see your screen now. Click to let it see again.' : 'Hide the screen from BolBhai (blindfold)'}
+          aria-label="Hide the screen from BolBhai"
         >
-          {visionHeld ? <EyeOff size={14} /> : <Zap size={14} />}
+          {visionHeld ? <EyeOff size={14} /> : talk ? <Eye size={14} /> : <Zap size={14} />}
         </button>
 
-        <button type="button" className="sd-cap-stop" onClick={emergencyStop} title="Emergency Stop (Esc × 2)">
+        {talk && 'documentPictureInPicture' in window ? (
+          <button
+            type="button"
+            className={`sd-cap-icon ${onTop ? 'is-blind' : ''}`}
+            onClick={keepOnTop}
+            aria-pressed={Boolean(onTop)}
+            title={onTop ? 'Back into the BolBhai page' : 'Keep this on top of all other programs'}
+            aria-label="Keep on top of other programs"
+          >
+            <PictureInPicture2 size={14} />
+          </button>
+        ) : null}
+
+        <button
+          type="button"
+          className="sd-cap-stop"
+          onClick={talk ? () => talkRef.current.stop() : emergencyStop}
+          title={talk ? 'Stop what it is doing. Esc × 2 ends the call too.' : 'Emergency Stop (Esc × 2)'}
+          aria-label={talk ? 'Stop what BolBhai is doing' : 'Emergency stop'}
+        >
           <Square size={11} />
         </button>
 
@@ -267,11 +385,11 @@ export default function KarjakCapsule() {
       </div>
 
       {talk ? (
-        <div className={`sd-talk is-${talk.silent ? 'silent' : talk.state}`}>
+        <div className={`sd-talk is-${talk.silent ? 'silent' : doing ? 'thinking' : talk.state}`}>
           <div className="sd-talk-head">
             <span className="sd-talk-dot" aria-hidden="true" />
             <span className="sd-talk-state" role="status">
-              {talk.silent ? 'I cannot hear you' : TALK_STATES[talk.state]}
+              {talk.silent ? 'I cannot hear you' : doing || (talk.muted ? 'Your microphone is off' : TALK_STATES[talk.state])}
             </span>
             {talk.mood ? <span className="sd-talk-mood">You sound {talk.mood}</span> : null}
             <div className="segmented" role="group" aria-label="Voice of the assistant">
@@ -293,21 +411,41 @@ export default function KarjakCapsule() {
               {talk.silent} I listen again as soon as sound comes.
             </p>
           ) : null}
-          {talk.heard ? (
-            <p className="sd-talk-line">
-              <strong>You</strong> {talk.heard}
-            </p>
-          ) : null}
-          {talk.said ? (
-            <p className="sd-talk-line is-reply">
-              <strong>
-                <BrandName />
-              </strong>{' '}
-              {talk.said}
-            </p>
-          ) : null}
+          {talk.ask ? <ApprovalCard key={talk.ask.token} inline approval={{ ...talk.ask, label: 'Say yes or no' }} onAnswer={(yes) => talkRef.current.answer(yes)} /> : null}
+          <div className="sd-talk-body">
+            {talk.screen ? <LiveView screen={talk.screen} marks={talk.marks} /> : null}
+            <div className="sd-talk-words">
+              {talk.heard ? (
+                <p className="sd-talk-line" ref={toNewest}>
+                  <strong>You</strong> {talk.heard}
+                </p>
+              ) : null}
+              {talk.said ? (
+                <p className="sd-talk-line is-reply" ref={toNewest}>
+                  <strong>
+                    <BrandName />
+                  </strong>{' '}
+                  {talk.said}
+                </p>
+              ) : null}
+              {working?.steps?.length && !talk.ask ? (
+                <ol className="sd-talk-steps" aria-label="What BolBhai does now">
+                  {working.steps.map((step, i) => (
+                    <li key={i}>{step}</li>
+                  ))}
+                </ol>
+              ) : null}
+              {!talk.screen && !talk.heard ? (
+                <p className="sd-talk-line">
+                  {visionHeld ? 'The blindfold is on, so BolBhai sees no screen.' : 'Ask me anything. When a device is connected or you share a screen, I see it while we talk.'}
+                </p>
+              ) : null}
+            </div>
+          </div>
+          {talk.found ? <Found key={JSON.stringify(talk.found)} display={talk.found} pages /> : null}
         </div>
       ) : null}
     </div>
   );
+  return onTop ? createPortal(capsule, onTop.document.body) : capsule;
 }

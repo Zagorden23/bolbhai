@@ -9,6 +9,7 @@ import { authRouter } from './routes/auth.js';
 import { conversationsRouter } from './routes/conversations.js';
 import { chatRouter } from './routes/chat.js';
 import { assetsRouter } from './routes/assets.js';
+import { filesRouter } from './routes/files.js';
 import { artifactsRouter } from './routes/artifacts.js';
 import { memoriesRouter } from './routes/memories.js';
 import { schedulesRouter } from './routes/schedules.js';
@@ -107,6 +108,7 @@ export function createApp() {
   app.use('/api/conversations', conversationsRouter);
   app.use('/api/chat', chatRouter);
   app.use('/api/assets', assetsRouter);
+  app.use('/api/files', filesRouter);
   app.use('/api/artifacts', artifactsRouter);
   app.use('/api/memories', memoriesRouter);
   app.use('/api/schedules', schedulesRouter);

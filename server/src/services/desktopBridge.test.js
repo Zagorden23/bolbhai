@@ -133,6 +133,28 @@ test('stopping a run rejects its queued command and removes it from the queue', 
   closePoll(next);
 });
 
+test('a step that BolBhai has given up on is taken back, so that it does not happen later', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.now() });
+  const poll = () => {
+    const res = fakeRes();
+    pollForCommand('late', { ...info, steady: true, live: true }, res);
+    return res;
+  };
+  const first = poll();
+  const slow = sendDesktopCommand('late', { action: 'type' }, { timeoutMs: 20_000 });
+  const second = poll(); // it goes on asking while it works
+  pass(t, 20);
+  await assert.rejects(slow, /did not answer in time/);
+  assert.deepEqual([second.body?.action, second.body?.of], ['take_back', first.body.id]);
+
+  const third = poll();
+  const lost = sendDesktopCommand('late', { action: 'type' });
+  pass(t, 18); // its network is gone
+  await assert.rejects(lost, /connection to that computer was lost/);
+  const back = poll();
+  assert.deepEqual([back.body?.action, back.body?.of], ['take_back', third.body.id]);
+});
+
 test('stopRuns aborts every tracked run of that user only', () => {
   const mine = new AbortController();
   const other = new AbortController();

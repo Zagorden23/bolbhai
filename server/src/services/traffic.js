@@ -52,6 +52,8 @@ export async function saveTraffic(now = new Date()) {
 
 /** Whether this month still has room for pictures of devices. */
 export const picturesAllowed = (limit = LIMIT) => saved + unsaved < limit;
+/** Files that BolBhai passes on to a browser stop earlier: those can also come straight from their own website. */
+export const downloadsAllowed = () => picturesAllowed(LIMIT * 0.6);
 
 export async function startTraffic(server) {
   server.on('connection', watchSocket);

@@ -299,14 +299,45 @@ const APPS = {
 };
 const SETTLE_MS = { screenshot: 0, move: 150, scroll: 500, type: 400, click: 900, right_click: 600, double_click: 1200, key: 900, open: 2500 };
 
-/** One desktop action on the cloud computer. Same input and result as sendDesktopCommand in desktopBridge.js. */
-export async function cloudCommand(user, cmd, { signal, onStatus } = {}) {
+/**
+ * One desktop action on the cloud computer, or several in `steps`, which end with the first one that does not work and
+ * give a picture all the same. Same input and result as sendDesktopCommand in desktopBridge.js.
+ */
+export async function cloudCommand(user, cmd, { signal, onStatus, picture = true } = {}) {
   let s = await current(String(user._id));
   if (s?.state !== 'running') {
     onStatus?.('Starting your cloud computer…');
     s = await startCloud(user);
   }
   signal?.throwIfAborted();
+  let done = 0;
+  let error = '';
+  if (!cmd.steps) await cloudStep(s, cmd, signal);
+  for (const step of cmd.steps || []) {
+    try {
+      await cloudStep(s, step, signal);
+      done += 1;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      error = err.message;
+      break;
+    }
+  }
+  await CloudSession.updateOne({ _id: s._id }, { $set: { lastUsedAt: new Date() } });
+  if (!picture) return { ok: true, done, error };
+  const png = await cloudScreenshot(user);
+  return {
+    ok: true,
+    done,
+    error,
+    image: `data:image/png;base64,${png.toString('base64')}`,
+    width: png.readUInt32BE(16), // the PNG header holds the size
+    height: png.readUInt32BE(20),
+  };
+}
+
+async function cloudStep(s, cmd, signal) {
+  if (cmd.action === 'monitor') throw new Error('The cloud computer has one screen only.');
   let app = '';
   if (cmd.action === 'open') {
     app = /^https?:\/\//i.test(cmd.target) ? cmd.target : Object.keys(APPS).find((k) => APPS[k].test(cmd.target.trim()));
@@ -324,14 +355,6 @@ export async function cloudCommand(user, cmd, { signal, onStatus } = {}) {
   }
   if (app) await runIn(s.sandboxId, '/usr/local/bin/bolbhai-open', [app]);
   await sleep(cmd.action === 'wait' ? cmd.ms : SETTLE_MS[cmd.action] ?? 500, signal);
-  const png = await cloudScreenshot(user);
-  await CloudSession.updateOne({ _id: s._id }, { $set: { lastUsedAt: new Date() } });
-  return {
-    ok: true,
-    image: `data:image/png;base64,${png.toString('base64')}`,
-    width: png.readUInt32BE(16), // the PNG header holds the size
-    height: png.readUInt32BE(20),
-  };
 }
 
 /* Housekeeping --------------------------------------------------------- */

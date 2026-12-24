@@ -14,6 +14,10 @@ test('autoEffort: quick chat stays light, hard or build work gets more thinking'
   assert.equal(autoEffort({ mode: 'agent', text: 'x'.repeat(701) }), 'high');
   assert.equal(autoEffort({ mode: 'research', text: 'hi' }), 'high');
   assert.equal(autoEffort({ mode: 'guide', text: 'Where is Save?' }), 'low');
+  // Finding things has several conditions at once, so it is not for the lightest model.
+  for (const text of ['Give me 8 links of papers on the 17 SDGs', 'kesariya gaana chalao', 'which site has the NEET syllabus pdf?', 'একটা গান চালাও', 'मुझे यह किताब दो']) {
+    for (const mode of ['guide', 'chat', 'agent']) assert.equal(autoEffort({ mode, text }), 'medium', `${mode}: ${text}`);
+  }
 });
 
 test('thinkingLevel: never above the ask, and the lowest level when the ask is below all of them', () => {

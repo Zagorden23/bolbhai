@@ -262,8 +262,8 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
         ) : (
           <>
             Run a small bridge on a Windows PC, Mac, Linux computer, Android phone or tablet, or load it into Chrome on a Chromebook. It connects out
-            to <BrandName />, so no ports are opened. It sends screenshots only while a task runs or you press Control, and nothing is stored. You can
-            connect several devices. An iPhone is used through a Mac, because Apple lets no app control it directly.
+            to <BrandName />, so no ports are opened. It sends screenshots only while a task runs, while you talk with <BrandName /> or when you press
+            Control, and <BrandName /> stores none of them. You can connect several devices. An iPhone is used through a Mac, because Apple lets no app control it directly.
           </>
         )}
       </p>

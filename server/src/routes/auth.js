@@ -265,8 +265,13 @@ async function loadOtpUser(email, code, purpose) {
   }
   const digest = otpDigest(user.email, purpose, cleanCode);
   if (!safeEqual(digest, otp.digest)) {
-    user.otp.attempts = (otp.attempts || 0) + 1;
-    await user.save();
+    // Atomic: only one concurrent request can increment past 4. The rest get 429.
+    const updated = await User.findOneAndUpdate(
+      { _id: user._id, 'otp.attempts': { $lt: 5 } },
+      { $inc: { 'otp.attempts': 1 } },
+      { new: true }
+    );
+    if (!updated) throw new HttpError(429, 'Too many incorrect attempts. Request a new code.');
     throw new HttpError(400, 'That code is incorrect. Check the digits and try again.');
   }
   return user;

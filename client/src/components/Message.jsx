@@ -3,7 +3,7 @@ import { AlertTriangle, Check, Copy, Feather, Loader2, Sparkles, Square, Volume2
 import Markdown from './Markdown.jsx';
 import ToolCard from './ToolCard.jsx';
 import { BrandName, LogoMark } from './Logo.jsx';
-import { voiceCall, copyText, formatDuration, formatNumber, formatDateTime, speakText, stopSpeaking, stripMarkdown } from '../lib/utils.js';
+import { voiceCall, copyText, formatDuration, formatNumber, formatDateTime, linkTitles, speakText, stopSpeaking, stripMarkdown } from '../lib/utils.js';
 import { modelName } from '../lib/models.js';
 import { useApp } from '../context/AppContext.jsx';
 
@@ -61,11 +61,11 @@ export default function Message({ message, streaming = false, statusNote = '', o
     );
   }
 
-  const blocks = message.blocks?.length ? message.blocks : message.content ? [{ type: 'text', text: message.content }] : [];
+  const blocks = linkTitles(message.blocks?.length ? message.blocks : message.content ? [{ type: 'text', text: message.content }] : []);
   const lastBlock = blocks[blocks.length - 1];
   const showThinking = streaming && blocks.length === 0;
   const showWorking = streaming && blocks.length > 0 && (lastBlock?.type !== 'text' || Boolean(statusNote)); // new text clears the note
-  const footerText = message.content || blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n\n');
+  const footerText = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n\n') || message.content || '';
   const usage = message.usage || {};
   const isError = message.status === 'error';
   const isStopped = message.status === 'stopped';
@@ -129,7 +129,8 @@ export default function Message({ message, streaming = false, statusNote = '', o
               );
             }
             if (block.type === 'tool') {
-              return <ToolCard key={block.id || `tool-${idx}`} block={block} onOpenArtifact={onOpenArtifact} />;
+              const lists = blocks.filter((b) => b.name === block.name && b.display?.count).length;
+              return <ToolCard key={block.id || `tool-${idx}`} block={block} live={streaming || message.status === 'streaming'} short={lists > 1} onOpenArtifact={onOpenArtifact} />;
             }
             if (block.type === 'error') {
               return (

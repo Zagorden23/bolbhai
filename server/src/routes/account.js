@@ -18,7 +18,7 @@ import { setSession } from './auth.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
 import { hashPassword, verifyPassword } from '../utils/crypto.js';
 import { allCatalogModels, modelChoice } from '../services/providers.js';
-import { EFFORTS } from '../services/effort.js';
+import { EFFORTS, SPEEDS } from '../services/effort.js';
 import { VOICES } from '../services/voice.js';
 import { cloudAvailable, eraseCloud } from '../services/cloudComputer.js';
 import { COMPUTER_MODES } from '../services/computers.js';
@@ -92,6 +92,11 @@ accountRouter.patch(
       if (b.computerMode === 'cloud' && !cloudAvailable()) throw new HttpError(503, 'Cloud computers are not set up on this server.');
       prefs.computerMode = b.computerMode;
     }
+    if (b.actionSpeed !== undefined) {
+      if (!SPEEDS.includes(b.actionSpeed)) throw new HttpError(400, 'Unknown speed.');
+      prefs.actionSpeed = b.actionSpeed;
+    }
+    if (b.instructions !== undefined) prefs.instructions = cleanString(b.instructions, 1500);
     for (const key of ['voiceOutput', 'memoryEnabled', 'autoScreenContext', 'guardMode']) {
       if (b[key] !== undefined) prefs[key] = Boolean(b[key]);
     }

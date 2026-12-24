@@ -49,6 +49,11 @@ export const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 export const OPENAI_BASE_URL = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
 export const OPENAI_MODEL = process.env.OPENAI_MODEL || '';
 
+// --- Finding things on the web ---
+// Both work without a key. A free one (no card) only raises the limit, which else counts for the whole internet address.
+export const KEENABLE_API_KEY = process.env.KEENABLE_API_KEY || ''; // web search, https://keenable.ai
+export const OPENALEX_API_KEY = process.env.OPENALEX_API_KEY || ''; // research papers, https://openalex.org
+
 // --- Email (Brevo) ---
 export const BREVO_API_KEY = process.env.BREVO_API_KEY || '';
 export const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || '';

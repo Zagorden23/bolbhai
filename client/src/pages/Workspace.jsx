@@ -368,6 +368,7 @@ export default function Workspace() {
     setStreaming(false);
     convoIdRef.current = id;
     assistantIdRef.current = null;
+    setApprovals([]);
     setStatusNote('');
     setLoadError('');
     setRunStats(null);
@@ -905,7 +906,7 @@ export default function Workspace() {
         }
         case 'approval_required': {
           setApprovals((list) => [...list, ev]);
-          setStatusNote('Waiting for your approval…');
+          setStatusNote(ev.done ? 'Waiting for you…' : 'Waiting for your approval…');
           break;
         }
         case 'approval_resolved': {

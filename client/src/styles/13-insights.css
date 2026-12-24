@@ -277,7 +277,7 @@
   max-width: 620px;
   border-radius: var(--r-lg);
   border: 1px solid var(--line-2);
-  background: rgba(35, 21, 15, 0.96);
+  background: rgb(35, 21, 15);
   box-shadow: var(--shadow-2);
 }
 
@@ -360,6 +360,113 @@
   color: var(--text);
 }
 
+/* What the voice sees, next to what is said. */
+.sd-talk-body {
+  display: flex;
+  gap: 13px;
+  align-items: flex-start;
+}
+
+.sd-talk-words {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+}
+
+.sd-talk-screen {
+  flex: none;
+  margin: 0;
+  max-width: 46%;
+}
+
+.sd-talk-view {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+}
+
+.sd-talk-view canvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 190px;
+}
+
+/* Too small for words: the voice says them, and Karjak Live shows them. */
+.sd-talk-view :is(.sd-ov-tag, .sd-ov-close, .sd-ov-step-label, .sd-ov-callout) {
+  display: none;
+}
+
+.sd-talk-screen figcaption {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.sd-talk-steps {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.sd-talk .found {
+  max-height: 42vh;
+  margin: 0;
+  overflow-y: auto;
+}
+
+.sd-talk .found-video {
+  align-items: start;
+  max-width: none;
+}
+
+@media (min-width: 481px) {
+  .sd-talk .found-video:not(:has(iframe)) {
+    grid-template-columns: minmax(120px, 36%) minmax(0, 1fr);
+  }
+}
+
+/* Karjak Live has the big screen and its buttons on the left, so there the panel goes over the right column. */
+@media (min-width: 1081px) {
+  .is-beside .sd-talk {
+    position: fixed;
+    top: 118px;
+    right: 14px;
+    width: clamp(336px, 30vw, 440px);
+    max-height: calc(100vh - 230px);
+    overflow-y: auto;
+  }
+
+  .is-beside .sd-talk-screen {
+    display: none;
+  }
+}
+
+/* The small window that stays above all other programs. */
+.sd-on-top {
+  margin: 0;
+  min-height: 100vh;
+  overflow-y: auto;
+}
+
+.sd-on-top .sd-capsule {
+  position: static;
+  width: auto;
+  margin: 10px;
+}
+
+.sd-on-top .sd-cap-docks {
+  display: none;
+}
+
 @media (max-width: 900px) {
   .insight-pair {
     grid-template-columns: minmax(0, 1fr);
@@ -384,6 +491,27 @@
   .sd-capsule .sd-cap-docks,
   .sd-capsule .sd-cap-mode span {
     display: none;
+  }
+
+  /* In a call there are more buttons, so the text box gets a line of its own. */
+  .sd-capsule.is-talking .sd-capsule-bar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    border-radius: 22px;
+  }
+
+  .sd-capsule.is-talking .sd-cap-form {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .sd-talk {
+    max-height: calc(100vh - 130px);
+    overflow-y: auto;
+  }
+
+  .sd-talk-view canvas {
+    max-height: 150px;
   }
 }
 

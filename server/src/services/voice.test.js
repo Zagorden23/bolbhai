@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 process.env.GEMINI_API_KEY = 'test-key';
 process.env.OPENAI_API_KEY = '';
 const { createVoicePass, transcribe } = await import('./voice.js');
+const { AiAccount } = await import('../models/AiAccount.js');
+const { Device } = await import('../models/Device.js');
 const { Message } = await import('../models/Message.js');
 const { MODEL_CATALOG } = await import('./providers.js');
 for (const m of MODEL_CATALOG) m.released = '2099-01-01'; // these tests are not about the age of a model
@@ -16,7 +18,14 @@ const WAV = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(80)]).toString('bas
 const answer = (content) => Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] });
 const transcript = (...texts) => Response.json({ steps: [{ type: 'model_output', content: texts.map((text) => ({ type: 'text', text })) }] });
 
+/** No devices and no keys of the user's own, without a database. */
+function newUser(t, account = null) {
+  t.mock.method(Device, 'find', () => ({ sort: () => ({ lean: async () => [] }) }));
+  t.mock.method(AiAccount, 'findOne', async () => account);
+}
+
 test('a call whose line broke goes on: the new line knows what was said, in order and only from this user', async (t) => {
+  newUser(t);
   let asked, sent;
   const newestFirst = [{ role: 'assistant', content: 'Opening Chrome.' }, { role: 'user', content: 'Open Chrome' }];
   t.mock.method(Message, 'find', (query) => {
@@ -34,6 +43,24 @@ test('a call whose line broke goes on: the new line knows what was said, in orde
   assert.match(sent, /This call so far[\s\S]*- Asha: Open Chrome\n- You: Opening Chrome\./);
   await createVoicePass({ user, timezone: 'Asia/Kolkata' });
   assert.doesNotMatch(sent, /This call so far/, 'a new call starts fresh');
+});
+
+test('a call uses the next model, and the user\'s own Google key before ours, until nothing is left', async (t) => {
+  const { seal } = await import('./cloudIdentity.js');
+  newUser(t, { key: seal('own-key') });
+  const asked = [];
+  globalThis.fetch = async (_url, init) => {
+    const { model, tools, generationConfig, systemInstruction } = JSON.parse(init.body).bidiGenerateContentSetup;
+    assert.match(systemInstruction.parts[0].text, /The user's own rules[\s\S]*Call me captain\./);
+    assert.equal(tools[0].functionDeclarations.find((f) => f.name === 'computer').behavior, 'NON_BLOCKING');
+    assert.equal(generationConfig.mediaResolution, 'MEDIA_RESOLUTION_HIGH');
+    asked.push(`${init.headers['x-goog-api-key']} ${model}`);
+    return Response.json({ name: 'auth_tokens/x' });
+  };
+  const user = { _id: 'u1', name: 'Asha', prefs: { memoryEnabled: false, instructions: 'Call me captain.' } };
+  for (const attempt of [0, 1, 2, 3]) await createVoicePass({ user, timezone: 'Asia/Kolkata', attempt });
+  assert.deepEqual(asked, ['own-key models/gemini-4-live', 'own-key models/gemini-live-1', 'test-key models/gemini-4-live', 'test-key models/gemini-live-1']);
+  await assert.rejects(createVoicePass({ user, timezone: 'Asia/Kolkata', attempt: 4 }), { code: 'voice_limit' });
 });
 
 test('a recording goes to Gemini Transcribe 1 and is not stored', async () => {

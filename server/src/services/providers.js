@@ -772,7 +772,7 @@ function withWorkStyle(messages, level) {
  * key: the OpenRouter key to use. own: the models of the user's own AI accounts. older: how many messages after the
  * system prompt are earlier chat, which may be left out when a model cannot read that much.
  */
-export async function* streamChat({ model, effort, messages, tools = [], signal, key = '', own = [], older = 0, giveUpAt = 0 }) {
+export async function* streamChat({ model, effort, messages, tools = [], toolChoice = 'auto', signal, key = '', own = [], older = 0, giveUpAt = 0 }) {
   const startedAt = Date.now();
   const eyes = has('image_url', messages);
   const all = modelChain(model, effort, { key, eyes, ears: has('input_audio', messages), own });
@@ -900,7 +900,7 @@ export async function* streamChat({ model, effort, messages, tools = [], signal,
           if (level) body.reasoning_effort = level;
           if (useTools) {
             body.tools = tools;
-            body.tool_choice = 'auto';
+            body.tool_choice = toolChoice;
           }
 
           listen(false);

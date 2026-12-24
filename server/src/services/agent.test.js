@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pastTurns } from './agent.js';
+import { pastTurns, assetParts } from './agent.js';
 
 const user = (content, more) => ({ role: 'user', content, status: 'done', ...more });
 const reply = (content, status = 'done') => ({ role: 'assistant', content, status });
@@ -24,4 +24,10 @@ test('the oldest messages are left out when the chat is too long, and files are 
   const turns = await past(user('x'.repeat(900)), reply('old'), user('Read this', { attachments: [{}, {}] }), reply('y'.repeat(200)));
   assert.deepEqual(turns.map((t) => t.role), ['assistant', 'user', 'assistant']);
   assert.equal(turns[1].content, 'Read this\n[User attached 2 file(s)]');
+});
+
+test('what the user saw on cards stays known, so that "open the second one" works', async () => {
+  const paper = (n) => ({ title: `Paper ${n}`, link: `https://doi.org/${n}`, authors: 'x' });
+  const [, found] = await past(user('Papers on rice'), { ...reply('Here they are.'), blocks: [{ display: { files: '2 found' } }, { display: { papers: [paper(1), paper(2)] } }, {}] });
+  assert.equal(found.content, 'Here they are.\n[The user saw these on cards:\n1. Paper 1 https://doi.org/1\n2. Paper 2 https://doi.org/2]');
 });

@@ -1,0 +1,372 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { languageOf, liveHands, saidNo, saidStop, saidYes } from './liveHands.js';
+import { difference, pickScreen } from './liveScreen.js';
+
+/** A talk with a fake screen and a fake voice. `run(ms, loud)` lets time pass, 40 ms at a time. */
+function talk({ seen = true, act = async () => ({}) } = {}) {
+  const log = [];
+  let now = 1_000_000;
+  const it = { log, covered: false, news: false, moved: false, playing: false, target: { name: 'Laptop', cloud: false, seen }, act, asked: null, work: null, stops: 0 };
+  const screen = {
+    tick() {},
+    covered: () => it.covered,
+    news: () => it.news,
+    take: () => 'PICTURE',
+    forget() {},
+    aim: () => it.target,
+    open: async () => log.push(['open']),
+    moved: async () => it.moved,
+    act: async (body) => {
+      log.push(['act', body]);
+      return it.act(body);
+    },
+    zoom: async () => 'SHARP',
+    mark: async (marks) => ({ annotations: marks, onScreen: true }),
+  };
+  const say = {
+    turn: (picture, text) => log.push(['turn', picture, text]),
+    frame: () => log.push(['frame']),
+    answer: (call, response, scheduling) => log.push(['answer', response.error || 'ok', scheduling]),
+    playing: () => it.playing,
+  };
+  const hands = liveHands({ screen, say, on: { work: (w) => (it.work = w), ask: (q) => (it.asked = q), marks() {}, stop: () => (it.stops += 1) } });
+  it.run = async (ms, loud = false) => {
+    for (let t = 0; t < ms; t += 40) {
+      hands.tick((now += 40), loud);
+      await new Promise(setImmediate);
+    }
+  };
+  it.says = async (text) => {
+    await it.run(200, true);
+    hands.heard(text);
+    await it.run(80);
+  };
+  it.computer = (steps = [{ action: 'click', target: 'New', x: 10, y: 10 }]) => hands.call({ id: '1', name: 'computer', args: { steps } });
+  /** The voice makes a whole turn, in which it may speak. */
+  it.turn = (speaks) => {
+    if (speaks) hands.voice('speaks');
+    hands.voice('made');
+    hands.voice('over');
+  };
+  it.acts = () => log.filter(([what]) => what === 'act').map(([, body]) => body);
+  it.turns = () => log.filter(([what]) => what === 'turn').map(([, , text]) => text);
+  it.last = () => log.at(-1);
+  return Object.assign(it, { hands });
+}
+
+test('the voice does steps, sees what came of them, and the order is over when it says so', async () => {
+  const t = talk();
+  await t.run(1000);
+  await t.says('Open a new chat');
+  t.computer();
+  assert.deepEqual(t.last(), ['answer', 'ok', 'SILENT']);
+  t.turn(true);
+  await t.run(40);
+  assert.equal(t.hands.working(), true);
+  assert.deepEqual([t.work.device, t.work.steps, t.work.at.x], ['Laptop', ['Click New'], 10]);
+  await t.run(3000);
+  assert.match(t.turns()[0], /steps are done.*Open a new chat/);
+  t.computer([{ action: 'type', target: 'name', text: 'Asha' }]);
+  t.turn();
+  await t.run(2000);
+  t.hands.call({ id: '2', name: 'finish' });
+  t.turn(true);
+  assert.deepEqual([t.turns().length, t.hands.working(), t.work], [2, false, null]);
+  assert.equal(t.acts()[0].run, t.acts()[1].run, 'one order');
+  await t.says('Now close it');
+  t.computer();
+  await t.run(40);
+  assert.notEqual(t.acts()[2].run, t.acts()[0].run, 'the next order, which the device takes even when the user had stopped the last one');
+});
+
+test('when the voice only says that it goes on, it is asked once to do it', async () => {
+  const t = talk();
+  await t.says('Add Asha and Bina');
+  t.computer();
+  t.hands.voice('made');
+  await t.run(1000);
+  assert.match(t.turns()[0], /steps are done/);
+  t.hands.voice('over'); // Google tells late that the turn before was over
+  t.turn(true);
+  await t.run(1000);
+  assert.deepEqual([t.turns().length, t.hands.working()], [2, true]);
+  assert.match(t.turns()[1], /You called no tool/);
+  t.turn(true);
+  await t.run(1000);
+  assert.deepEqual([t.turns().length, t.hands.working()], [2, false], 'but not again and again');
+});
+
+test('nothing is clicked blindly', async () => {
+  const t = talk({ seen: false });
+  await t.says('Press New');
+  t.computer();
+  await t.run(2000);
+  assert.deepEqual([t.acts().length, /Nothing was done yet/.test(t.turns()[0])], [0, true], 'first the voice has to see that screen');
+  t.target.seen = true;
+  t.moved = true;
+  t.computer();
+  await t.run(3000);
+  assert.deepEqual([t.acts().length, /has changed/.test(t.turns()[1])], [0, true], 'it aimed at an old picture');
+  t.computer();
+  await t.run(3000);
+  assert.equal(t.acts().length, 1, 'a place that always moves is no reason to give up');
+  t.covered = true;
+  t.computer();
+  assert.match(t.last()[1], /blindfold/);
+  t.covered = false;
+  t.target = null;
+  t.computer();
+  assert.match(t.last()[1], /No device/);
+  assert.equal(t.acts().length, 1);
+});
+
+test('the voice hears how far its steps came, and in which language to speak', async () => {
+  const t = talk({ act: async () => ({ left: 'Click Name; Type Name "Asha"' }) });
+  const next = async (answer) => {
+    if (answer) t.act = async () => answer;
+    t.computer();
+    t.turn(false);
+    await t.run(1000);
+    return t.turns().at(-1);
+  };
+  await t.says('Please add the contact Asha Roy');
+  assert.match(await next(), /Only the first of your steps are done.*Click Name; Type Name "Asha".*Speak English\.\].*Never repeat a click/);
+  t.turn(true);
+  await t.run(1000);
+  assert.match(t.turns().at(-1), /still not done this: Click Name; Type Name "Asha"/, 'it only said that it would');
+  t.news = true;
+  const failed = await next({ failed: 'Click Save', error: 'No such place.' });
+  assert.match(failed, /"Click Save" did not work, and nothing after it was done: No such place\./);
+  assert.doesNotMatch(await next({}), /Never repeat/, 'something has changed');
+  const heard = ['Delete the contact Bina Sen', 'Bina Sen ka number batao', 'বিনার নম্বর বলো', 'बीना का नंबर बताओ', 'Ouvre la porte'].map(languageOf);
+  assert.deepEqual(heard, ['English', 'the same mix of Hindi and English as the user', 'Bengali', 'Hindi', "the language of the user's last sentence"]);
+});
+
+test('steps never overlap, and an endless order ends', async () => {
+  let done;
+  const t = talk({ act: () => new Promise((resolve) => (done = resolve)) });
+  await t.says('Do it');
+  t.computer();
+  await t.run(40);
+  t.computer();
+  assert.match(t.last()[1], /still running/);
+  done({});
+  t.act = async () => ({});
+  for (let i = 0; i < 45; i += 1) {
+    await t.run(40);
+    t.computer();
+  }
+  await t.run(40);
+  assert.equal(t.acts().length, 40);
+  assert.match(t.log.findLast(([what]) => what === 'answer')[1], /Ask the user whether to go on/);
+
+  const stuck = talk();
+  await stuck.says('Open it');
+  for (let i = 0; i < 4; i += 1) {
+    stuck.computer();
+    stuck.turn();
+    await stuck.run(1000);
+  }
+  assert.equal(stuck.acts().length, 3);
+  assert.match(stuck.log.findLast(([what]) => what === 'answer')[1], /changed nothing/);
+});
+
+const question = { held: { token: 'T', title: 'Click Send button' } };
+/** Up to the point where the voice has asked. */
+async function asking(t) {
+  t.act = async (body) => (body.token ? (body.approved ? {} : { rejected: true }) : question);
+  await t.says('Send it to Asha');
+  t.computer();
+  t.turn(true);
+  await t.run(3000);
+  t.turn(true);
+  assert.equal(t.asked.title, 'Click Send button');
+  assert.match(t.turns().at(-1), /needs the yes/);
+}
+const answers = (t) => t.acts().filter((b) => b.token).map((b) => b.approved);
+
+test('a held step happens only after a clear yes of the user', async () => {
+  const t = talk();
+  await asking(t);
+  t.computer();
+  assert.match(t.last()[1], /needs the yes/, 'the voice cannot press the button itself');
+  await t.says('What does it say?');
+  await t.run(2000);
+  assert.deepEqual(answers(t), []);
+
+  const yes = talk();
+  await asking(yes);
+  await yes.says('Yes, ');
+  await yes.run(200, true);
+  assert.deepEqual(answers(yes), [], 'they are still talking');
+  yes.hands.heard('send it.');
+  await yes.run(1000);
+  assert.deepEqual([answers(yes), yes.asked], [[true], null]);
+  await yes.run(3000);
+  assert.match(yes.turns().at(-1), /steps are done/);
+
+  const no = talk();
+  await asking(no);
+  await no.says('No, not yet');
+  await no.run(1000);
+  assert.deepEqual(answers(no), [false]);
+
+  const echo = talk();
+  await asking(echo);
+  echo.playing = true;
+  await echo.says('Okay');
+  await echo.run(2000);
+  assert.deepEqual(answers(echo), [], 'that was the voice itself, from the loudspeaker');
+});
+
+test('a yes before the question counts for nothing, and one that comes too late neither', async () => {
+  const t = talk({ act: async () => question });
+  await t.says('Yes');
+  t.computer();
+  await t.run(400);
+  assert.equal(t.asked.title, 'Click Send button');
+  await t.says('Yes');
+  await t.run(1000);
+  assert.deepEqual(answers(t), []);
+  await t.run(90_000);
+  assert.equal(t.asked, null);
+  assert.match(t.turns().at(-1), /did not answer in time/);
+});
+
+test('another wish instead of a yes takes the question back', async () => {
+  const t = talk();
+  await asking(t);
+  await t.says('Write Rahul at the end');
+  t.computer([{ action: 'type', target: 'message', text: ' Rahul' }]);
+  await t.run(400);
+  assert.deepEqual([answers(t), t.acts().at(-1).steps.length], [[false], 1]);
+});
+
+test('"stop" ends the steps at once, and nothing more is told about them', async () => {
+  let done;
+  const t = talk({ act: () => new Promise((resolve) => (done = resolve)) });
+  await t.says('Delete the old ones');
+  t.computer();
+  await t.run(400);
+  await t.says('Stop!');
+  assert.deepEqual([t.stops, t.hands.working(), t.work], [1, false, null]);
+  done({});
+  await t.run(3000);
+  assert.deepEqual(t.turns(), []);
+
+  const thinking = talk(); // about its next step
+  await thinking.says('Delete the old ones');
+  thinking.computer();
+  thinking.turn();
+  await thinking.run(1000);
+  await thinking.says('Stop!');
+  thinking.turn(true);
+  await thinking.run(3000);
+  assert.deepEqual([thinking.stops, thinking.hands.working(), thinking.turns().length], [1, false, 1]);
+});
+
+test('the voice sees a changed screen while the user talks, and is not cut off by the next picture', async () => {
+  const t = talk();
+  t.news = true;
+  await t.run(3000);
+  assert.equal(t.log.length, 0, 'nobody talks: no picture leaves this browser');
+  await t.run(2000, true);
+  assert.ok(t.log.length >= 2 && t.log.length <= 3 && t.log.every(([what]) => what === 'frame'), `${t.log.length} pictures in 2 seconds`);
+
+  const busy = talk();
+  await busy.says('Go on');
+  await busy.run(600);
+  busy.computer();
+  busy.hands.voice('speaks');
+  await busy.run(1000);
+  assert.deepEqual(busy.turns(), [], 'it is in the middle of a sentence');
+  busy.hands.voice('made');
+  await busy.run(40);
+  assert.equal(busy.turns().length, 1);
+});
+
+test('waiting for something costs a picture only when the screen changes, and ends when the voice tells of it', async () => {
+  const t = talk();
+  const wait = () => t.hands.call({ id: '2', name: 'wait_for', args: { what: 'the download' } });
+  await t.says('Tell me when it is done');
+  wait();
+  t.turn(true);
+  await t.run(60_000);
+  assert.deepEqual([t.turns(), t.hands.working()], [[], true]);
+  t.news = true;
+  await t.run(1000);
+  assert.match(t.turns()[0], /the download/);
+  wait();
+  t.turn();
+  await t.run(4000);
+  assert.equal(t.turns().length, 1, 'the pictures get rarer');
+  await t.run(3000);
+  assert.equal(t.turns().length, 2);
+  t.turn(true);
+  await t.run(60_000);
+  assert.deepEqual([t.turns().length, t.hands.working()], [2, false]);
+});
+
+test('typed words go to the voice too, and a broken line goes on with the order', async () => {
+  const t = talk({ act: async () => ({ did: 'Open the mail app' }) });
+  await t.run(40);
+  t.hands.typed('open the mail and read it');
+  assert.deepEqual(t.last(), ['turn', 'PICTURE', 'open the mail and read it [Speak English.]']);
+  t.computer();
+  await t.run(400);
+  t.act = async () => ({ did: 'Click the first mail' });
+  t.computer();
+  await t.run(400);
+  t.hands.resume();
+  await t.run(3000);
+  assert.match(t.turns().at(-1), /open the mail and read it.*steps so far: Open the mail app; Click the first mail\./, 'or the new voice would do it all again');
+  t.hands.halt();
+  await t.says('Now close it');
+  t.computer();
+  await t.run(3000);
+  assert.match(t.turns().at(-1), /said: "Now close it".*steps so far: Click the first mail\./, 'a new order has a list of its own');
+  await asking(t);
+  t.hands.typed('yes');
+  await t.run(400);
+  assert.deepEqual(answers(t), [true]);
+});
+
+test('yes, no and stop are understood in several languages, and nothing else is taken for a yes', () => {
+  for (const yes of ['Yes.', 'yeah, do it', 'OK, go ahead!', 'send it', 'haan bhej do', 'हाँ, भेज दो।', 'হ্যাঁ, পাঠাও', 'Sí']) assert.equal(saidYes(yes), true, yes);
+  for (const other of ['', 'hmm', 'yes but not now', "don't send it", 'mat bhejo', 'हाँ नहीं', 'না', 'yes yes yes yes yes yes yes', 'do you see it', 'say yes to send', 'yes or no']) assert.equal(saidYes(other), false, other);
+  for (const no of ['No', 'nahi, ruko', 'नहीं', "don't send it", 'না']) assert.equal(saidNo(no), true, no);
+  assert.equal(saidNo('yes'), false);
+  for (const stop of ['Stop!', 'stop it please', 'no no', 'ruko', 'रुको', 'থামো', 'wait a minute']) assert.equal(saidStop(stop), true, stop);
+  for (const go of ['stop the music in the kitchen', 'go on', '']) assert.equal(saidStop(go), false, go);
+});
+
+test('the right screen is chosen', () => {
+  const devices = [{ id: 'a', name: 'Laptop', online: true }, { id: 'b', name: 'Asha’s phone', online: true, active: true }, { id: 'c', name: 'Old PC', online: false }];
+  const cloud = { available: true, state: 'off' };
+  const pick = (status, wanted) => pickScreen(status, wanted)?.id;
+  assert.equal(pick({ mode: 'physical', devices, cloud }), 'b');
+  assert.equal(pick({ mode: 'cloud', devices, cloud }), 'cloud');
+  assert.equal(pick({ mode: 'cloud', devices, cloud: { available: false } }), 'b');
+  assert.equal(pick({ mode: 'physical', devices, cloud }, 'laptop'), 'a');
+  assert.equal(pick({ mode: 'physical', devices, cloud }, 'my phone'), undefined);
+  assert.equal(pick({ mode: 'physical', devices, cloud }, 'phone'), 'b');
+  assert.equal(pick({ mode: 'physical', devices, cloud }, 'cloud'), 'cloud');
+  assert.equal(pick({ mode: 'physical', devices, cloud }, 'old pc'), undefined);
+  assert.equal(pick(null), undefined);
+});
+
+test('a change is seen where it is, and a blinking cursor is none', () => {
+  const size = { width: 320, height: 180 };
+  const black = () => new Uint8ClampedArray(size.width * size.height * 4);
+  const box = (x, y, w, h) => {
+    const p = black();
+    for (let j = y; j < y + h; j += 1) for (let i = x; i < x + w; i += 1) p.fill(255, (j * size.width + i) * 4, (j * size.width + i) * 4 + 3);
+    return p;
+  };
+  assert.equal(difference(black(), black()), 0);
+  assert.equal(difference(black(), box(100, 90, 1, 4)), 4);
+  assert.equal(difference(black(), box(150, 85, 20, 10)), 200);
+  assert.ok(difference(black(), box(150, 85, 20, 10), { x: 500, y: 500 }) > 100);
+  assert.equal(difference(black(), box(150, 85, 20, 10), { x: 0, y: 1000 }), 0);
+});

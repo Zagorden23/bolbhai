@@ -14,13 +14,14 @@ const runJs = async (code) => {
   return { isError: out.isError, ...JSON.parse(out.content) };
 };
 
-/** Answers the search services from here; `bing` gets the wording and returns the titles of the pages. */
+/** Both search services are at their limit, and the sources behind them answer from here. `bing` gets the wording and returns the titles of the pages. */
 function stubSearch(bing, { wiki = [], news = [] } = {}) {
   mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
   const asked = [];
   globalThis.fetch = async (url) => {
     const u = new URL(url);
     asked.push(u);
+    if (/keenable|parallel/.test(u.hostname)) return new Response('', { status: 429 });
     if (u.hostname.endsWith('wikipedia.org')) return Response.json({ query: { pages: wiki } });
     const titles = u.hostname === 'www.bing.com' ? bing(u.searchParams.get('q')) : news;
     const items = titles.map((t, i) => `<item><title>${t}</title><link>https://${u.hostname}/${i}</link><description>-</description></item>`);
@@ -71,10 +72,10 @@ test('a question about today gets fresh sources, not pages that share one word w
 
 test('good web pages do not push Wikipedia and the news out', async () => {
   const pages = [1, 2, 3, 4, 5, 6].map((n) => `Chief minister of West Bengal ${n}`);
-  stubSearch(() => pages, { wiki: [{ index: 1, title: 'Wiki page', extract: 'x' }], news: ['News page'] });
+  stubSearch(() => pages, { wiki: [{ index: 1, title: 'Chief minister (encyclopedia)', extract: 'x' }], news: ['News page'] });
   const { results } = JSON.parse((await search('current Chief Minister of West Bengal')).content);
   const titles = results.map((r) => r.title);
-  assert.ok(titles.includes(pages[0]) && titles.includes('Wiki page') && titles.includes('News page'), titles.join());
+  assert.ok(titles.includes(pages[0]) && titles.includes('Chief minister (encyclopedia)') && titles.includes('News page'), titles.join());
 });
 
 test('a Hindi question is looked up in the Hindi Wikipedia and Indian news', async () => {
@@ -109,7 +110,34 @@ test('a program that never ends does not hold up the server, and Stop ends it at
   assert.ok(Date.now() - startedAt < 3000, `took ${Date.now() - startedAt} ms`);
 });
 
+test('a web page made to be slow does not hold up the server, and the next page is read as usual', async () => {
+  mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
+  const pages = { '/slow': '<div>'.repeat(40_000), '/fine': '<title>Rain</title><body><h1>Rain</h1><p>It rains in July.</p><a href="/more">More</a></body>' };
+  globalThis.fetch = async (url) => new Response(pages[new URL(url).pathname], { headers: { 'content-type': 'text/html' } });
+  for (const tool of ['read_url', 'web_inspect_dom']) {
+    const stop = new AbortController();
+    const startedAt = Date.now();
+    const slow = executeTool(tool, { url: 'https://site.example/slow' }, { mode: 'agent', signal: stop.signal });
+    setTimeout(() => stop.abort(), 500); // only fires in time if the server is not blocked
+    await assert.rejects(slow, { name: 'AbortError' });
+    assert.ok(Date.now() - startedAt < 3000, `${tool} took ${Date.now() - startedAt} ms`);
+  }
+  const read = JSON.parse((await executeTool('read_url', { url: 'https://site.example/fine' }, { mode: 'agent' })).content);
+  assert.deepEqual([read.title, read.text], ['Rain', 'Rain\nIt rains in July.\nMore']);
+  const looked = JSON.parse((await executeTool('web_inspect_dom', { url: 'https://site.example/fine' }, { mode: 'agent' })).content);
+  assert.deepEqual([looked.title, looked.headings, looked.links], ['Rain', [{ tag: 'h1', text: 'Rain' }], [{ text: 'More', href: 'https://site.example/more' }]]);
+});
+
 test('programs started together each get their own result', async () => {
   const outs = await Promise.all([1, 2, 3].map((n) => runJs(`globalThis.x = (globalThis.x || 0) + ${n}; x`)));
   assert.deepEqual(outs.map((o) => o.result), ['1', '2', '3']);
+});
+
+test('create_schedule: "08:30 PM" is rejected as not-24h, and run_at without an offset uses the schedule timezone', async () => {
+  const bad = await executeTool('create_schedule', { title: 't', prompt: 'p', schedule_type: 'daily', time: '08:30 PM', timezone: 'Asia/Kolkata' }, { mode: 'agent', user: { _id: 'u1' } });
+  assert.equal(bad.isError, true);
+  assert.match(bad.display.error || JSON.parse(bad.content).error, /24-hour/);
+  // run_at without an offset must not fail with a timezone/format error
+  const once = await executeTool('create_schedule', { title: 't', prompt: 'p', schedule_type: 'once', run_at: '2027-01-05T09:00:00', timezone: 'Asia/Kolkata' }, { mode: 'agent', user: { _id: 'u1' } });
+  assert.ok(!once.isError || !/timezone|format|invalid/i.test((once.display.error || JSON.parse(once.content || '{}').error || '')), String(once.display.error || once.content));
 });

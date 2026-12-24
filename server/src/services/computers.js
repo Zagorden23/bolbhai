@@ -31,6 +31,7 @@ export async function listDevices(user) {
       platform: info?.platform || d.platform,
       screen: info?.screen || '',
       online,
+      monitors: info?.monitors || 1,
       outdated: online && info?.version !== BRIDGE_VERSION, // the connect command always downloads the newest one
       active: String(d._id) === activeDevice(user),
       lastSeenAt: lastSeen || d.lastSeenAt,
@@ -71,6 +72,28 @@ export async function deviceId(user, name) {
   const found = devices.find((d) => d.name.toLowerCase() === want) || devices.find((d) => d.name.toLowerCase().includes(want));
   if (!found) throw new Error(`There is no device called "${name}". The user's devices: ${devices.map((d) => d.name).join(', ') || 'none yet'}.`);
   return String(found._id);
+}
+
+const SYSTEM_NAMES = { win32: 'Windows PC', darwin: 'Mac', linux: 'Linux computer', android: 'Android phone or tablet', chromeos: 'Chrome browser, on a Chromebook or another computer' };
+
+/** The connected devices in words, for an AI. */
+export const deviceList = (online) =>
+  online
+    .map((d) => `"${d.name}" (${SYSTEM_NAMES[d.platform] || d.platform || 'computer'}, screen ${d.screen || 'unknown'}${d.monitors > 1 ? `, ${d.monitors} monitors` : ''}${d.active ? ', the selected one' : ''})`)
+    .join('; ');
+
+/** What an AI has to know to use the kinds of devices that are connected. */
+export function deviceNotes(online) {
+  const has = (platform) => online.some((d) => d.platform === platform);
+  return [
+    has('android') &&
+      '- On an Android device: "click" is a tap, "right_click" is press and hold, "scroll" swipes, and the keys "back", "home" and "recents" move around. "open" takes an app name or a URL. Typing works in plain English letters only. It has no `files` tool.',
+    has('chromeos') &&
+      '- On a "Chrome browser" device you see and use only web pages: not the tab strip, the address bar, other apps, system settings or files. "open" takes a web address, never an app name (YouTube is https://www.youtube.com). "alt+left" goes back, "ctrl+tab" shows the next page, "ctrl+w" closes one.',
+    has('darwin') && '- On a Mac, shortcuts use "cmd" where Windows uses "ctrl" (cmd+c, cmd+v, cmd+l).',
+    has('darwin') &&
+      '- The user\'s iPhone can be used through their Mac: open the app "iPhone Mirroring" there (the iPhone has to be locked and near the Mac). In its window "click" is a tap and "scroll" swipes; "cmd+1" is Home, "cmd+2" the open apps, "cmd+3" the search, where you type an app\'s name. If it asks for a passcode or a first setup, stop and let the user do that.',
+  ].filter(Boolean);
 }
 
 const KINDS = ['phone', 'tablet', 'computer'];

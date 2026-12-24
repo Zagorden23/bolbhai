@@ -105,6 +105,9 @@ assetsRouter.post(
   },
   asyncHandler(async (req, res) => {
     if (!req.file || !req.file.buffer?.length) throw new HttpError(400, 'Choose a file to upload.');
+    // One account cannot fill storage: cap the number of stored files per user.
+    const existing = await Asset.countDocuments({ userId: req.user._id });
+    if (existing >= 300) throw new HttpError(409, 'You have too many uploaded files. Delete some and try again.');
     const name = cleanFilename(req.file.originalname);
     let mime = String(req.file.mimetype || 'application/octet-stream').toLowerCase().split(';')[0].trim();
     if (mime === 'image/jpg') mime = 'image/jpeg';

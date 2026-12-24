@@ -227,6 +227,24 @@ export function downloadBlob(filename, content, mime = 'text/plain;charset=utf-8
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
+/** A title in an answer becomes a link when the AI only wrote its name, although a card of the same answer has the address. */
+export function linkTitles(blocks) {
+  const items = blocks.flatMap(({ display }) => [...(display?.papers || []), ...(display?.files || [])]);
+  if (!items.length) return blocks;
+  const link = (text, { title = '', link: url }) => {
+    if (!url || text.includes(url)) return text;
+    // "The SDGs of the United Nations: A midterm review" is often written without its second half.
+    for (const name of [title, title.split(':')[0]]) {
+      const at = name.length > 24 ? text.toLowerCase().indexOf(name.toLowerCase()) : -1;
+      if (at < 0) continue;
+      const end = at + name.length;
+      return text[at - 1] === '[' ? text : `${text.slice(0, at)}[${text.slice(at, end)}](${url.replace(/\(/g, '%28').replace(/\)/g, '%29')})${text.slice(end)}`;
+    }
+    return text;
+  };
+  return blocks.map((block) => (block.type === 'text' ? { ...block, text: items.reduce(link, block.text || '') } : block));
+}
+
 export function stripMarkdown(text = '') {
   return String(text)
     .replace(/```[\s\S]*?```/g, ' code block. ')

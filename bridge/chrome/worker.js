@@ -17,6 +17,9 @@ let letGo = 0;
 let box = null; // the text of an open message box (alert, confirm) on that page
 let giveUp = () => {}; // ends the request that such a box would leave hanging
 let userActedAt = -HOLD_MS;
+const takenBack = new Set(); // ids of commands that BolBhai does not want any more
+let doing = ''; // the id of the command it works on
+const PACE = { careful: 1.5, balanced: 1, fast: 0.6 }; // the speed the user chose for the live talk
 
 const api = (route, { body, signal } = {}) =>
   fetch(`${connection.server}/api/bridge/${route}`, {
@@ -116,6 +119,19 @@ async function click(cmd, button, times) {
   }
 }
 
+async function drag(cmd) {
+  const from = await spot(cmd);
+  const to = await spot({ x: cmd.toX, y: cmd.toY });
+  const held = { button: 'left', buttons: 1 };
+  await mouse('mouseMoved', from);
+  await mouse('mousePressed', from, { ...held, clickCount: 1 });
+  for (let i = 1; i <= 10; i += 1) {
+    await mouse('mouseMoved', { x: from.x + ((to.x - from.x) * i) / 10, y: from.y + ((to.y - from.y) * i) / 10 }, held);
+    await sleep(20);
+  }
+  await mouse('mouseReleased', to, { button: 'left', clickCount: 1 });
+}
+
 const KEYS = {
   enter: ['Enter', 13, '\r'],
   tab: ['Tab', 9],
@@ -186,15 +202,17 @@ const ACTIONS = {
   double_click: (cmd) => click(cmd, 'left', 2),
   right_click: (cmd) => click(cmd, 'right', 1),
   move: async (cmd) => mouse('mouseMoved', await spot(cmd)),
+  drag,
   scroll: async (cmd) => mouse('mouseWheel', await spot(cmd), { deltaX: 0, deltaY: (cmd.direction === 'up' ? -100 : 100) * cmd.amount }),
   type: (cmd, tab) => type(cmd.text, tab),
   key: (cmd, tab) => press(cmd.keys, tab),
 };
 
-async function act(cmd) {
+/** One step. Returns whether it may have changed the page. */
+async function act(cmd, remote) {
   const { action } = cmd;
   const acting = action !== 'screenshot' && action !== 'wait';
-  if (acting && cmd.remote) userActedAt = Date.now();
+  if (acting && remote) userActedAt = Date.now();
   else if (acting && Date.now() - userActedAt < HOLD_MS) throw new Error('The user is controlling this device themselves right now. Stop and ask how to continue.');
 
   if (box !== null) {
@@ -209,21 +227,49 @@ async function act(cmd) {
   else if (!acting) {
     if (!(await pages()).length) await openPage(START_PAGE); // so that there is something to see and to begin with
   } else {
+    if (!ACTIONS[action]) throw new Error(`BolBhai cannot do "${action}" in Chrome.`);
     const tab = await front();
     await hold(tab);
     await ACTIONS[action](cmd, tab);
   }
-  if (acting) {
-    await sleep(500);
-    await loaded(4_000);
+  return acting;
+}
+
+/** One step, or the `steps` of the live talk, which end with one picture, also when one of them did not work. */
+async function carryOut(cmd) {
+  const steps = cmd.steps || [cmd];
+  const pace = PACE[cmd.pace] || 1;
+  let done = 0;
+  let error = '';
+  doing = cmd.id;
+  try {
+    for (const one of steps) {
+      if (takenBack.has(cmd.id)) throw new Error('Stopped.');
+      const acted = await act(one, cmd.remote);
+      done += 1;
+      if (acted) {
+        await sleep(one === steps.at(-1) ? 500 * pace : 150 * pace);
+        await loaded(4_000);
+      }
+      if (box !== null && one !== steps.at(-1)) throw boxError();
+    }
+    await hold(await front()); // a click can open another tab
+    if (box !== null) throw boxError();
+  } catch (err) {
+    if (!cmd.steps) throw err;
+    error = err.message;
+    if (box !== null) return { ok: false, done, error }; // while a message box is open, Chrome gives no picture
+    await front().then(hold).catch(() => {}); // then there is no picture either, and it says so below
+  } finally {
+    takenBack.delete(cmd.id);
+    doing = '';
   }
-  await hold(await front()); // a click can open another tab
-  if (box !== null) throw boxError();
-  return { ok: true, ...(await picture()) };
+  if (!cmd.steps) return { ok: true, ...(await picture()) };
+  return { ok: true, done, error, ...(await picture().catch((err) => ({ error: error || err.message }))) };
 }
 
 async function step(cmd) {
-  const result = await act(cmd).catch((err) => ({ ok: false, error: err.message }));
+  const result = await carryOut(cmd).catch((err) => ({ ok: false, error: err.message }));
   for (let tries = 0; tries < 3; tries += 1) {
     const res = await api('result', { body: { id: cmd.id, ...result } }).catch(() => null);
     if (res && res.status < 500) return;
@@ -242,7 +288,7 @@ async function listen() {
   connection ||= await (await fetch('connection.json')).json();
   const { refused } = await chrome.storage.local.get('refused');
   const { width, height } = await chrome.windows.getLastFocused().catch(() => ({}));
-  const query = new URLSearchParams({ screen: width ? `${width}x${height}` : '', platform: 'chromeos', version: chrome.runtime.getManifest().version, steady: '1', boot });
+  const query = new URLSearchParams({ screen: width ? `${width}x${height}` : '', platform: 'chromeos', version: chrome.runtime.getManifest().version, steady: '1', live: '1', boot });
   let wait = 1000;
   while (refused !== connection.token) {
     chrome.runtime.getPlatformInfo(); // Chrome ends a worker that has not used its interface for 30 seconds...
@@ -258,7 +304,8 @@ async function listen() {
       wait = 1000;
       if (res.status === 200) {
         const cmd = await res.json();
-        work = work.then(() => step(cmd)); // one after the other, while it goes on asking
+        if (cmd.action === 'take_back') takenBack.add(cmd.of);
+        else work = work.then(() => step(cmd)); // one after the other, while it goes on asking
       }
     } catch {
       show(false, 'BolBhai cannot be reached. It tries again by itself.');
@@ -269,7 +316,10 @@ async function listen() {
   listening = false;
 }
 
-const stop = (reason) => connection && api('stop', { body: { reason } }).catch(() => {});
+function stop(reason) {
+  if (doing) takenBack.add(doing); // also when BolBhai cannot be reached now
+  if (connection) api('stop', { body: { reason } }).catch(() => {});
+}
 
 chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
   if (tabId !== held) return;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -41,6 +41,7 @@ import Orrery from '../components/Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api, followRun, newRunId, streamChat } from '../lib/api.js';
 import { screenSharing } from '../lib/deviceControl.js';
+import { blindfold, setBlindfold, shareLive } from '../lib/liveScreen.js';
 import { useComputer } from '../lib/useComputer.js';
 import { EFFORTS } from '../lib/models.js';
 import { cn, formatDuration, localTimezone, speakText, timeAgo } from '../lib/utils.js';
@@ -236,7 +237,7 @@ export default function KarjakStudio() {
 
   // Stage state: 'sandbox' | 'screen'
   const [stageSource, setStageSource] = useState(location.state?.stage || 'sandbox');
-  const [visionHeld, setVisionHeld] = useState(Boolean(location.state?.visionHeld));
+  const [visionHeld, setVisionHeld] = useState(blindfold.on);
   const [screenActive, setScreenActive] = useState(false);
   const [screenKind, setScreenKind] = useState('screen'); // 'screen' or 'camera'
   const [screenStats, setScreenStats] = useState({ resolution: '', deltaPct: 0, framesSampled: 0 });
@@ -403,9 +404,31 @@ export default function KarjakStudio() {
     () => () => {
       abortRef.current?.abort();
       streamRef.current?.getTracks?.().forEach((t) => t.stop());
+      shareLive(null);
     },
     [],
   );
+
+  /* A live talk (KarjakCapsule) shows here what it sees, does and points at. */
+  useEffect(() => {
+    let shown = null; // what the voice sees now
+    const onLive = ({ detail: { screen, work, marks } }) => {
+      const changed = screen && screen.id !== shown?.id;
+      if (screen !== undefined) shown = screen;
+      if (screen && !screen.look) {
+        const { canvas, cloud, id } = screen;
+        setDesktopFrame({ cloud, device: cloud ? '' : id, image: cloud ? '' : canvas.toDataURL('image/jpeg', 0.8), width: canvas.width, height: canvas.height });
+      }
+      if (changed || work?.device || marks) setStageSource(shown?.look && !work?.device ? 'screen' : 'desktop');
+      if (work || marks) setAnnotations(marks || []);
+      if (work) {
+        const { at, steps = [] } = work;
+        setCursor({ visible: Boolean(at), x: at?.x, y: at?.y, label: at?.target || steps[0], clicking: Boolean(at), thinking: false });
+      }
+    };
+    window.addEventListener('bb:live', onLive);
+    return () => window.removeEventListener('bb:live', onLive);
+  }, []);
 
   useEffect(() => {
     // Without messages there is nothing to follow, and on a phone this would scroll the whole page down on opening.
@@ -431,13 +454,15 @@ export default function KarjakStudio() {
       setScreenKind(wantCamera ? 'camera' : 'screen');
       setStageSource('screen');
       setScreenActive(true);
-      setVisionHeld(false);
+      setBlindfold(false);
+      shareLive(stream, wantCamera);
       prevPixelsRef.current = null;
       const track = stream.getVideoTracks()[0];
       if (track) {
         track.onended = () => {
           setScreenActive(false);
           streamRef.current = null;
+          shareLive(null);
         };
       }
       requestAnimationFrame(() => {
@@ -446,7 +471,7 @@ export default function KarjakStudio() {
           videoRef.current.play().catch(() => {});
         }
       });
-      notify(wantCamera ? 'Live camera vision connected — zero frame retention active.' : 'Live screen vision connected — zero frame retention active.', 'success');
+      notify(`BolBhai can see your ${wantCamera ? 'camera' : 'screen'} now.`, 'success');
     } catch (err) {
       if (wantCamera) notify(micProblem(err, undefined, 'camera') || 'Could not start the camera.', 'error');
       else if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
@@ -458,6 +483,7 @@ export default function KarjakStudio() {
   const stopScreenStream = () => {
     streamRef.current?.getTracks?.().forEach((t) => t.stop());
     streamRef.current = null;
+    shareLive(null);
     if (videoRef.current) videoRef.current.srcObject = null;
     setScreenActive(false);
     setScreenStats({ resolution: '', deltaPct: 0, framesSampled: 0 });
@@ -557,7 +583,7 @@ export default function KarjakStudio() {
       }
       if (cmd === '/vision') {
         const off = arg.toLowerCase() === 'off';
-        setVisionHeld(off);
+        setBlindfold(off);
         setInput('');
         notify(off ? 'Vision Blindfold ON — screen frames paused.' : 'Vision Blindfold OFF — live frames active.', 'info');
         return;
@@ -736,8 +762,9 @@ export default function KarjakStudio() {
               setTimeout(() => setCursor((c) => ({ ...c, clicking: false })), 650);
             } else if (ev.type === 'approval_required') {
               setApprovals((list) => [...list, ev]);
-              setStatusNote('Paused — awaiting your Safety Gate approval…');
-              tellVoice('The task on screen is paused. It needs the user to press Approve or Reject on the screen; you cannot approve it.', ev.title);
+              setStatusNote(ev.done ? 'Waiting for you…' : 'Paused — awaiting your Safety Gate approval…');
+              if (ev.done) tellVoice(`The task on screen waits for the user. Tell them in one sentence what to do; they press "${ev.done}" on the screen after it.`, `${ev.title}. ${ev.detail}`);
+              else tellVoice('The task on screen is paused. It needs the user to press Approve or Reject on the screen; you cannot approve it.', ev.title);
             } else if (ev.type === 'approval_resolved') {
               setApprovals((list) => list.filter((a) => a.token !== ev.token));
             } else if (ev.type === 'error') {
@@ -816,7 +843,6 @@ export default function KarjakStudio() {
     const onCap = (ev) => {
       const d = ev.detail || {};
       if (d.mode) setMode(d.mode);
-      if (d.visionHeld !== undefined) setVisionHeld(Boolean(d.visionHeld));
       if (d.text) sendCommand(d.text, { mode: d.mode });
     };
     window.addEventListener('bb:karjak-command', onCap);
@@ -828,6 +854,8 @@ export default function KarjakStudio() {
     if (location.state?.launchPrompt && !launchHandledRef.current) {
       launchHandledRef.current = true;
       sendCommand(location.state.launchPrompt, { mode: location.state.launchMode || 'act' });
+      // Consume the one-shot launch state so a reload or Back does not run the order again.
+      navigate('.', { replace: true, state: null });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state]);
@@ -905,7 +933,7 @@ export default function KarjakStudio() {
           <button
             type="button"
             className={cn('btn btn-sm', visionHeld ? 'btn-primary' : 'btn-ghost')}
-            onClick={() => setVisionHeld((v) => !v)}
+            onClick={() => setBlindfold(!visionHeld)}
             title="Vision Blindfold pauses screen frames immediately"
           >
             {visionHeld ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -997,7 +1025,7 @@ export default function KarjakStudio() {
 
             <div className="sd-stage-hud">
               <span className="sd-hud-chip is-zero">
-                <ShieldCheck size={12} /> Zero-retention stream
+                <ShieldCheck size={12} /> BolBhai stores no pictures
               </span>
               {stageSource === 'screen' && screenActive ? (
                 <span className="sd-hud-chip">
@@ -1036,8 +1064,8 @@ export default function KarjakStudio() {
                   <Orrery shape="computer" className="orrery-stage" />
                   <h2>{canShareScreen ? 'Share any screen, window, or browser tab' : 'Point your camera at anything'}</h2>
                   <p>
-                    <BrandName /> streams transient live frames from your screen or camera straight to an AI that can see (never stored), projects glowing
-                    on-screen annotations in <strong>Guide</strong> mode, and operates with its companion cursor in <strong>Act</strong> mode.
+                    <BrandName /> then sees it live while you talk or type, and draws on it to show you what to do. The pictures go to the AI that
+                    answers you, usually Google’s free service. <BrandName /> itself stores none of them.
                   </p>
                   <div className="sd-stage-empty-actions">
                     {canShareScreen ? (
@@ -1070,8 +1098,8 @@ export default function KarjakStudio() {
               <div className="sd-blindfold">
                 <EyeOff size={30} color="#bf9274" />
                 <strong>Vision Blindfold Active</strong>
-                <p>Outbound screen frames are frozen and masked. Zero pixels leave your browser while Blindfold is on.</p>
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => setVisionHeld(false)}>
+                <p>No picture of a screen leaves your browser while the Blindfold is on.</p>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setBlindfold(false)}>
                   <Eye size={14} /> Resume Live Vision
                 </button>
               </div>
@@ -1316,11 +1344,11 @@ export default function KarjakStudio() {
 
                 <div className="sd-guard-card">
                   <strong>
-                    <Activity size={14} style={{ verticalAlign: -2 }} /> Zero-Retention Visual Stream
+                    <Activity size={14} style={{ verticalAlign: -2 }} /> Your screen pictures
                   </strong>
                   <span className="sd-event-detail">
-                    Live frames from your screen or camera go directly to the AI that answers you (Gemini first, unless you chose another model) and are
-                    never stored. Toggle Vision Blindfold anytime to freeze frames.
+                    They go to the AI that answers you: in a voice talk Google’s, else Gemini first, unless you chose another model. <BrandName /> stores
+                    none of them, but Google may use what its free service gets to improve its products. The Blindfold hides your screen at any time.
                   </span>
                 </div>
 
@@ -1412,7 +1440,7 @@ export default function KarjakStudio() {
 
       {artifactModal ? (
         <ArtifactModal
-          artifact={artifactModal}
+          artifactId={String(artifactModal.id || '')}
           onClose={() => setArtifactModal(null)}
         />
       ) : null}

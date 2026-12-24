@@ -227,12 +227,25 @@ export async function tickScheduler() {
       );
       if (!claimed) continue;
       runningIds.add(String(claimed._id));
-      const run = await ScheduleRun.create({
-        scheduleId: claimed._id,
-        userId: claimed.userId,
-        trigger: 'scheduled',
-        status: 'queued',
-      });
+      let run;
+      try {
+        run = await ScheduleRun.create({
+          scheduleId: claimed._id,
+          userId: claimed.userId,
+          trigger: 'scheduled',
+          status: 'queued',
+        });
+      } catch (err) {
+        // The claim is ours but the run row could not be written: free the slot and restore the schedule
+        // so the next tick can try again instead of showing "already running" for ever.
+        runningIds.delete(String(claimed._id));
+        await Schedule.findOneAndUpdate(
+          { _id: claimed._id },
+          { $set: { lockedAt: null, lastStatus: 'failed' } }
+        ).catch(() => {});
+        log.error('Scheduled autopilot run creation failed', err?.message);
+        continue;
+      }
       // Run in background so other schedules and requests are not blocked.
       executeClaimed(claimed, run, 'scheduled').catch((e) => log.error('Scheduled autopilot run error', e?.message));
     }

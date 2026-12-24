@@ -115,12 +115,14 @@ function codecOf(data) {
 /**
  * Shows the cloud computer on `canvas` until close(). With `control`, input on the canvas and in `pad` (a hidden
  * text box, which also opens a phone's keyboard) drives it.
+ * `always`: it goes on in a hidden tab, for a live talk about the screen.
  * onState: 'connecting' | 'live' | 'off' (paused or gone) | 'taken' (by another device) | 'release' (asked by keyboard)
  */
-export function openCloudScreen({ canvas, pad, control, onState, onInput }) {
+export function openCloudScreen({ canvas, pad, control, always = false, onState, onInput }) {
   const ctx = canvas.getContext('2d');
   const mac = /^(Mac|iP)/.test(navigator.platform);
   const undo = [];
+  const hidden = () => document.hidden && !always;
   let ws = null;
   let decoder = null;
   let codec = '';
@@ -184,7 +186,7 @@ export function openCloudScreen({ canvas, pad, control, onState, onInput }) {
   }
 
   async function picture() {
-    if (closed || document.hidden) return;
+    if (closed || hidden()) return;
     try {
       const res = await fetch('/api/cloud/screenshot', { credentials: 'include' });
       if (res.status === 409) return tell('off');
@@ -261,7 +263,7 @@ export function openCloudScreen({ canvas, pad, control, onState, onInput }) {
     disconnect();
     attempt += 1;
     const mine = attempt;
-    if (closed || document.hidden) return;
+    if (closed || hidden()) return;
     tell('connecting');
     if (pictures) picture();
     if (pictures && !control) return;
@@ -426,7 +428,7 @@ export function openCloudScreen({ canvas, pad, control, onState, onInput }) {
     on(pad, 'blur', () => send(record(RELEASE_ALL)));
   }
 
-  on(document, 'visibilitychange', connect); // hidden: disconnects, so the computer can pause; visible again: reconnects
+  if (!always) on(document, 'visibilitychange', connect); // hidden: disconnects, so the computer can pause; visible again: reconnects
   if (control) listen();
   connect();
 
