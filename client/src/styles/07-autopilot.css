@@ -1114,6 +1114,15 @@
   background: rgba(248, 241, 237, 0.035);
 }
 
+.check-row.is-bad {
+  background: rgba(var(--red-rgb), 0.085);
+  border-color: rgba(var(--red-rgb), 0.26);
+}
+
+.check-row.is-bad em {
+  color: #ffb6b0;
+}
+
 .check-row input {
   position: absolute;
   opacity: 0;

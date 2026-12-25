@@ -131,7 +131,7 @@ export default function AuthPage({ mode = 'signin' }) {
   const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const captcha = useCaptcha();
+  const captcha = useCaptcha(view);
 
   const [step, setStep] = useState(savedStep);
   const atCode = step?.mode === mode; // the Back button leads from the code of a new account to the normal sign-in page
@@ -206,6 +206,7 @@ export default function AuthPage({ mode = 'signin' }) {
       setError('Enter your email and password to continue.');
       return;
     }
+    if (captcha.missing()) return;
     setBusy('signin');
     try {
       waitForCode(email, await captcha.post('/auth/login', { email, password: form.password }));
@@ -239,6 +240,7 @@ export default function AuthPage({ mode = 'signin' }) {
       setError('The two passwords do not match.');
       return;
     }
+    if (captcha.missing()) return;
     setBusy('signup');
     try {
       waitForCode(email, await captcha.post('/auth/register', { name, email, password: form.password }));
@@ -289,12 +291,14 @@ export default function AuthPage({ mode = 'signin' }) {
   const submitResetRequest = async (e) => {
     e.preventDefault();
     if (reset.busy) return;
+    setReset((r) => ({ ...r, error: '' }));
     const email = reset.email.trim().toLowerCase();
     if (!isValidEmail(email)) {
       setReset((r) => ({ ...r, error: 'Enter the email address linked to your account.' }));
       return;
     }
-    setReset((r) => ({ ...r, busy: true, error: '' }));
+    if (captcha.missing()) return;
+    setReset((r) => ({ ...r, busy: true }));
     try {
       const data = await captcha.post('/auth/otp/request', { email });
       setReset((r) => ({
