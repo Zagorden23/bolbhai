@@ -1,4 +1,4 @@
-/ Plain requests that need no model at all, done at once:
+// Plain requests that need no model at all, done at once:
 // "scroll down", "next tab", "open Notepad" run at once, through the same safety gate as model steps.
 // Anything with a second job in it ("open the mail and read it") is left to the voice or the chat model:
 // one known action, or nothing. The steps returned here are the live talk's: liveCommands() on the
@@ -104,4 +104,15 @@ export function matchInstant(text, { lastScroll = null, pointer = null, now = Da
   }
 
   return null;
+}
+
+// "then open YouTube", "uske baad gaana chalao", "তারপর ...": an order for after the running one. "fir se" means "again".
+const LATER =
+  /^(?:(?:and |aur |ar |और |আর )?(?:then|after (?:that|this|it)|afterwards|once (?:that|this|it)(?:'s| is) done|when (?:you are|you're|that is|that's|it is|it's) (?:done|finished)|(?:us|is) ?ke ba+d|(?:ph|f)ir(?! se(?![\p{L}\p{M}]))|tar ?por|er ?por|उसके बाद|इसके बाद|फिर(?! से(?![\p{L}\p{M}]))|তার ?পর|এর ?পর))(?![\p{L}\p{M}])[\s,:-]*/iu;
+
+/** The order in "then ...", which waits until the running task is done. '' when it is an order for right now. */
+export function laterOrder(text) {
+  const said = String(text || '').normalize('NFC').trim();
+  const start = LATER.exec(said);
+  return start ? said.slice(start[0].length).trim() : '';
 }

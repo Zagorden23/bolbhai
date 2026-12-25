@@ -1,0 +1,330 @@
+# Labelled orders for train.mjs. {a|b} = one of these, @name = one word from that list, [label] = what follows means this.
+# Never put a line of test.tsv in here: that file measures how good the result is.
+
+@topic = climate change | machine learning | deep learning | solar energy | water pollution | cancer detection | diabetes | air quality | renewable energy | gender equality | education in india | quantum computing | cyber security | blockchain | image processing | natural language processing | waste management | electric vehicles | crop yield | covid 19 | malnutrition | heart disease | 5g networks | robotics | nanotechnology | soil health | poverty | stress in teenagers | social media addiction | rice farming
+@topichi = जलवायु परिवर्तन | सौर ऊर्जा | वायु प्रदूषण | मशीन लर्निंग | कैंसर | शिक्षा | कृषि | जल संकट | मधुमेह | साइबर सुरक्षा
+@topicbn = জলবায়ু পরিবর্তন | সৌরশক্তি | বায়ু দূষণ | মেশিন লার্নিং | ক্যান্সার | শিক্ষা | ধান চাষ | জল দূষণ | ডায়াবেটিস | সাইবার নিরাপত্তা
+@pub = ieee | springer | elsevier | science direct | scopus | nature | pubmed | arxiv | acm | mdpi | researchgate | wiley
+@n = 3 | 4 | 5 | 6 | 7 | 8 | 10 | 12 | 20 | ten | five
+@year = 2023 | 2024 | 2025 | 2026
+@class = class 8 | class 9 | class 10 | class 11 | class 12 | bca | btech first year | 3rd sem
+@subject = physics | chemistry | biology | maths | history | geography | economics | computer science | english | political science | accountancy | electrical machines | data structures | java | python
+@subjecthi = भौतिकी | रसायन | जीव विज्ञान | गणित | इतिहास | भूगोल | अर्थशास्त्र | हिंदी | कंप्यूटर
+@subjectbn = পদার্থবিদ্যা | রসায়ন | জীববিজ্ঞান | অঙ্ক | ইতিহাস | ভূগোল | বাংলা | কম্পিউটার
+@book = ncert book | hc verma | rd sharma | lakhmir singh | wings of fire | the alchemist | bhagavad gita | clean code | sample paper | question bank | syllabus | lab manual | admit card form | leave form | application form
+@song = tum hi ho | channa mereya | shape of you | believer | perfect | raataan lambiyan | apna bana le | chaiyya chaiyya | senorita | blinding lights | kal ho naa ho | lag ja gale | pal pal dil ke paas | faded | maan meri jaan | heeriye | o re piya | bojhena se bojhena | amake amar moto thakte dao | tomake chai | ekla cholo re | mon majhi re
+@singer = arijit singh | shreya ghoshal | atif aslam | taylor swift | ed sheeran | sonu nigam | kk | jubin nautiyal | anupam roy | lata mangeshkar | badshah | diljit | honey singh | rupam islam | nachiketa
+@film = jawan | 3 idiots | avatar | spider man | dangal | rrr | pathaan | inception | pather panchali | kgf | bahubali | interstellar
+@app = notepad | chrome | vs code | word | excel | powerpoint | paint | file explorer | calculator | spotify | vlc | task manager | control panel | edge | photoshop | whatsapp desktop | steam | telegram | zoom
+@pc = my laptop | my pc | the computer | my desktop | this pc | my computer | my screen
+@acc = gmail | instagram | facebook | whatsapp | linkedin | amazon | flipkart | irctc | twitter | netflix | zomato | swiggy | myntra | google classroom | outlook | paytm | digilocker | makemytrip | redbus | github | naukri | meesho | telegram | snapchat | college portal | bank account | google drive | google calendar | quora | reddit | ola | uber | bookmyshow
+@friend = mom | rahul | papa | my boss | priya | my friend | the class group | my sister | sohini | amit | my teacher | dada | maa
+@fact = petrol price | gold rate | dollar rate | weather | cricket score | nifty | train status | bitcoin price | exam date | result date | election result | news | match schedule | rain forecast
+@city = delhi | mumbai | kolkata | patna | bangalore | siliguri | pune | chennai | durgapur | london
+@product = samsung s26 | ps5 | macbook air | royal enfield | nike shoes | gaming laptop | airpods | hero splendor | redmi note 15
+@thing = todo list | tic tac toe game | landing page | resume website | bmi calculator | weather app | timer | stopwatch | chess game | flappy bird game | invoice | poster | flowchart | mind map | attendance tracker | budget sheet | form | login page | menu for my cafe | certificate | timetable | portfolio | gallery page | typing speed test | expense tracker | drawing app | periodic table | wedding card | blog page
+@concept = gravity | inflation | black holes | democracy | recursion | osmosis | gst | an api | machine learning | the french revolution | the water cycle | an atom | ohm's law | the stock market | electric current | evolution | pointers in c | normalization in dbms | the solar system | entropy
+@concepthi = गुरुत्वाकर्षण | लोकतंत्र | महंगाई | परमाणु | ब्लैक होल | विद्युत धारा | जीएसटी | जल चक्र
+@conceptbn = মাধ্যাকর্ষণ | গণতন্ত্র | মুদ্রাস্ফীতি | পরমাণু | কৃষ্ণগহ্বর | বিদ্যুৎ | জলচক্র | কোষ বিভাজন
+@time = 5 am | 6:30 am | 7 pm | 9 o'clock | 10 pm | 8:15 | noon | 4 pm | 11 at night
+@day = monday | tuesday | friday | sunday | tomorrow | next week | 26 january | the 1st of every month | this evening | saturday
+@todo = drink water | call mom | pay the electricity bill | take my medicine | submit the form | go to the gym | revise chemistry | attend the meeting | water the plants | charge my phone | buy milk | recharge the wifi
+@folder = downloads | documents | desktop | pictures | videos | the d drive | c drive | e drive | my games folder | college folder | the usb drive
+@file = resume | assignment | aadhaar card pdf | marksheet | project report | photos | screenshots | old movies | setup files | invoice | thesis | passport scan | zip files | excel sheet | notes | certificates | wallpaper | gta folder | mp4 files
+@do = check my orders | download my ticket | see my marks | reply to the last mail | change my photo
+
+[papers]
+{find|give|get|show|send|search} me @n {good |latest |recent |top |}{research papers|papers|journal articles|studies} {on|about} @topic{ from @year| after @year| with links|}
+{i need|need|want|looking for|please find} {latest |some |peer reviewed |}{papers|research articles|publications|studies} {on|about|related to} @topic {from @pub|published in @pub|for my project|for my thesis|}
+@topic {research papers|journal papers|review articles} {@year to 2026|since @year|by @pub|with doi|}
+{latest|new|recent} research {on|about} @topic {with sources|with links|from good journals}
+{literature survey|references|citations|sources} {on|for} @topic for my {thesis|report|dissertation|final year project}
+{scholarly|academic} {articles|sources} on @topic
+what does {the latest research|recent research|the literature} say about @topic, with papers
+{ek|kuch|@n} {acche |naye |latest |}{research paper|journal paper|papers} {do|dedo|dhundo|chahiye|bhejo|dikhao} @topic {pe|par|ke upar|pr}
+mujhe @topic {pe|par|ke baare me} {research papers|papers|journal articles} {chahiye|lake do|nikal ke do}{ @pub se|}
+@topic {par|pe} {hui research|jo study hui hai} uske {papers|link} do
+@topichi {पर|के बारे में} {@n |कुछ |नए |}{रिसर्च पेपर|शोध पत्र|रिसर्च आर्टिकल} {दो|चाहिए|खोजो|ढूंढो|दिखाओ}
+मुझे @topichi पर {हाल के|नए|2025 के} {शोध|अध्ययन|रिसर्च पेपर} चाहिए
+@topic {niye|er upor|nie} {@n ta |kichu |notun |bhalo |}{research paper|paper|journal article|gobeshona potro} {dao|lagbe|khuje dao|chai|den}
+amar {thesis|project|assignment} er jonno @topic er {paper|research paper} lagbe
+@pub {theke|er} @topic niye {paper|article} dao
+@topicbn {নিয়ে|সম্পর্কে|এর উপর} {কিছু |নতুন |৫টা |ভালো |}{গবেষণাপত্র|রিসার্চ পেপার|গবেষণা|জার্নাল আর্টিকেল} {দাও|খুঁজে দাও|লাগবে|চাই|দিন}
+আমার {প্রজেক্টের|থিসিসের} জন্য @topicbn নিয়ে {রিসার্চ পেপার|গবেষণাপত্র} লাগবে
+
+[file]
+{download|get|find|send} {me |}{the |a |}@class @subject {notes|book|syllabus|question paper|textbook}{ pdf| in pdf|}
+{download|get me|i need|find|give me} {the |}@book {pdf|as pdf|for @class|in pdf format}
+{i need|want|find me|get me|download} a {ppt|powerpoint|presentation|slide deck} {on|about} @topic{ for my class| to download|}
+{ready made |}{ppt|slides|pdf|doc} on @concept {download|for school}
+{free |}{template|word template|excel template|sample} for {a resume|an invoice|a certificate|a project report|a letter|attendance}
+{give|send} me {the pdf of|the ebook of} @book
+{which|what} {site|website} has {the |}{@class |}@subject {syllabus|notes|question paper|book} {pdf|to download}
+{where|from where} can i {download|get|find} {the |}{pdf of @book|@book pdf|@class @subject notes|a ppt on @topic}
+@subject {previous year papers|sample papers|important questions|formula sheet|handwritten notes} {pdf|download}
+@class {ka|ke|ki} @subject {ka|ke|ki} {pdf|notes|book|kitab|question paper} {do|bhejo|chahiye|download karo|download karna hai|de do}
+@subject ke notes {pdf me |}{chahiye|de do|dhund do|bhej do}
+@topic {pe|par} {ek |}{ppt|presentation|pdf} {dhundo|download karo|nikalo|lake do|chahiye|do}
+@book ka pdf {download kar do|dedo|chahiye|bhej do yaar}
+@class {की|का} @subjecthi {की किताब|का पीडीएफ|के नोट्स|का पेपर} {दो|डाउनलोड करो|चाहिए|भेजो}
+@topichi पर {पीपीटी|पीडीएफ|प्रेजेंटेशन} {चाहिए|डाउनलोड करो|ढूंढो}
+{मुझे |}{यह |ये |एक |@subjecthi की |}{किताब|पुस्तक|नोट्स|प्रश्न पत्र} {दो|चाहिए|दे दो|ढूंढ कर दो}
+{mujhe |}{ye |yeh |@subject ki |@book }{kitab|book|notes} {do|chahiye|de do|dhund ke do}
+{আমাকে |আমার |}{এই |একটা |@subjectbn }{বইটা|বই|নোট|প্রশ্নপত্র} {দাও|লাগবে|চাই|খুঁজে দাও}
+{आवेदन पत्र|फॉर्म|प्रश्न पत्र|पाठ्यक्रम|किताब} का पीडीएफ {डाउनलोड कर दो|भेजो|दो}
+@class er @subject {er |}{pdf|boi|notes|question paper|suggestion} {dao|download kore dao|lagbe|namao|pathao}
+@topic {niye|er opor} {ekta |}{ppt|pdf|presentation|slide} {lagbe|download koro|jogar kore dao|de}
+@book er pdf {ta dao|download kore dao|lagbe|chai}
+@class এর @subjectbn {বই|নোট|প্রশ্নপত্র|সাজেশন} {পিডিএফ দাও|ডাউনলোড করো|লাগবে|দাও}
+@topicbn নিয়ে একটা {পিপিটি|পিডিএফ|প্রেজেন্টেশন} {দাও|ডাউনলোড করে দাও|লাগবে}
+{গল্পের বই|উপন্যাস|ফর্ম|সিলেবাস} এর পিডিএফ {নামিয়ে দাও|দাও|চাই}
+
+[play]
+{play|put on|start|can you play|please play|i want to hear} {the song |}@song{ on youtube| song| by @singer| for me|}
+{play|put on} {some |any |a |}{@singer|sad|party|old hindi|romantic|relaxing|bengali|punjabi|workout|study} {song|songs|music|playlist}
+{show|play|i want to watch|open} {the |}{trailer of @film|@film trailer|@film movie clip|highlights of the match|funny cat videos|cartoon|tom and jerry}
+{play|find|show me} {a |the |}{video|lecture|tutorial|lesson|documentary} {on|about|of} @concept{ on youtube|}
+{open|go to} youtube and {play|search and play|put} @song
+{next song|play it again|play another one like this|music please|sing me something on youtube}
+@song {bajao|chalao|laga do|chala do|play karo|sunao|baja de|lagao yaar}
+@singer {ka|ke} {gaana|gana|songs|gane} {bajao|chalao|laga do|sunao|chala do}
+{koi |ek |}{accha sa |romantic |purana |sad |party |}{gaana|gana|song|video|movie} {chalao|lagao|sunao|bajao|dikhao|laga de}
+youtube {pe|par} @song {chalao|laga do|play karo|kholo}
+@film ka {trailer|gaana|scene} {dikhao|chalao|lagao}
+{गाना|संगीत|भजन|वीडियो|फिल्म|कार्टून} {चलाओ|बजाओ|लगाओ|सुनाओ|दिखाओ}
+{अरिजीत सिंह|लता मंगेशकर|श्रेया घोषाल|सोनू निगम} {का गाना|के गाने} {चलाओ|बजाओ|सुनाओ|लगा दो}
+{यूट्यूब पर|कोई अच्छा|कोई पुराना} {गाना|वीडियो|भजन} {चलाओ|लगाओ|बजा दो|दिखाओ}
+@song {ta |gaan ta |}{chalao|bajao|play koro|chaliye dao|shonao|lagao}
+@singer er {ekta |}{gaan|gan|video} {chalao|shonao|bajao|dao|chaliye dao}
+{ekta |}{bhalo |romantic |purono |dukkher |}{gaan|gan|video|cinema|cartoon} {chalao|shonao|dekhao|lagao|shunte chai|dekhbo}
+youtube e @song {chalao|dekhao|khulo|play koro}
+{একটা |}{ভালো |পুরনো |রোমান্টিক |}{গান|ভিডিও|সিনেমা|কার্টুন} {চালাও|শোনাও|বাজাও|দেখাও|চালিয়ে দাও}
+{অরিজিৎ সিং|হেমন্ত মুখোপাধ্যায়|অনুপম রায়|লতা মঙ্গেশকর} এর {গান|একটা গান} {চালাও|শোনাও|বাজাও}
+ইউটিউবে {গান|রবীন্দ্রসঙ্গীত|নাটক|একটা ভিডিও} {চালাও|দেখাও}
+
+[web]
+{what is|what's|whats|tell me|check} the {current |latest |today's |}@fact{ in @city| today| right now|}
+{today's |latest |}{news|headlines} {about|on|from} {@topic|@city|india|sports|cricket}
+who {is the current|is the new|won the} {prime minister of japan|chief minister of @city|world cup|election in bihar|ipl this year|oscar for best film}
+{price|cost|specs|reviews} of {the |}@product {in india|now|today|}
+{give me|send|whats} the {official |}{link|website|address|url} {of|for|to} {@book|passport seva|aadhaar update|voter id|ration card|scholarship form|jee main|digilocker|upsc}
+{best|cheapest|top 5} {phones under 15000|hotels in @city|colleges in @city|laptops for students|places to visit in @city|coaching centre near @city}
+when is {diwali|holi|durga puja|the next eclipse|the ssc exam|cuet} {this year|in 2027|}
+{is|has} {it raining in @city|the result out|the train late|the bank open today|jio down}
+@city {ka|me} {weather|mausam|temperature|taapmaan} {kya hai|kaisa hai|batao|aaj ka}
+aaj {ka|ki} {news|khabar|match|petrol price|gold rate|taaza khabar} {batao|kya hai|dikhao|sunao}
+@product {ka|ki} {price|kimat|daam|review} {kya hai|kitna hai|batao}
+{kal|aaj} {ka match kaun jeeta|kaunsa match hai|barish hogi kya|chutti hai kya}
+{ssc|cuet|jee|neet|upsc|railway} ka {form|result|admit card|exam} kab {aayega|hai|niklega|hoga}
+@book ki {official website|asli website|link} {batao|do|kya hai}
+{आज का|आज की|कल का} {मौसम|समाचार|मैच|पेट्रोल का दाम|सोने का भाव|ताज़ा खबर} {बताओ|क्या है|कैसा है}
+{भारत का प्रधानमंत्री|दिल्ली का मुख्यमंत्री|राष्ट्रपति} कौन है
+{आधार|वोटर आईडी|पैन कार्ड|राशन कार्ड} की {वेबसाइट|सरकारी साइट} {का लिंक|बताओ|दो}
+{परीक्षा|रिजल्ट|फॉर्म} कब {आएगा|होगी|निकलेगा}
+@city te {ajke |}{weather|abohawa|brishti|gorom} {kemon|hobe ki|koto}
+ajker {khobor|news|khela|petrol er dam|abohawa} {ki|bolo|dao|dekhao|koto}
+@product er {dam|price|daam} {koto|bolo|koto ekhon}
+{ssc|madhyamik|jee|neet|uchcho madhyamik} er {result|form|date|routine} {kobe|kobe berobe|kobe debe}
+@book er {official website|link|site} {ta dao|dao|ki}
+আজকের {খবর|আবহাওয়া|খেলার ফল|পেট্রোলের দাম|ডলারের দাম} {কী|বলো|দাও|কেমন}
+{কলকাতায়|দিল্লিতে|শিলিগুড়িতে} {আজ বৃষ্টি হবে কি|তাপমাত্রা কত|আবহাওয়া কেমন}
+{মাধ্যমিকের|নিটের|চাকরির পরীক্ষার} {রেজাল্ট|ফর্ম|তারিখ} কবে {বেরোবে|দেবে}
+{আধার|পাসপোর্ট|প্যান কার্ড} এর {সরকারি ওয়েবসাইট|লিংক} {দাও|কী}
+
+[screen]
+{open|launch|start|close|run} @app {on|in} @pc
+{open|launch|start|close|minimize} @app
+{turn|switch} {on|off} {bluetooth|wifi|night light|dark mode|airplane mode|the hotspot} {on|in} @pc
+{increase|decrease|mute|raise|lower} the {volume|brightness} {on|of} @pc
+{type|write} {hello|my name|this line|a short letter} in {the open window|@app|the search box}
+{take|look at} {a screenshot of |}@pc {and tell me what you see|and tell me what is wrong|}
+{click|press|select|tap} {on |}{the ok button|the start menu|the first icon|next|the blue button|the second tab} {on @pc|}
+{shut down|restart|lock|sleep} @pc
+{change|set} the {wallpaper|screen resolution|time zone|default browser} {on|of} @pc
+{install|uninstall|update} @app on @pc
+in @app {make a new file|bold the first line|insert a table|draw a circle|open a new tab|go to settings}
+{mere|apne} {laptop|pc|computer} {me|pe|par} @app {kholo|chalu karo|band karo|open karo|khol do}
+@app {kholo|khol do|band kar do|open karo|chalu kar}
+{pc|laptop|computer} {ka|ki} {volume|brightness|wifi|bluetooth} {badhao|kam karo|band karo|on karo|full kar do}
+{laptop|computer|pc} {band kar do|restart karo|lock kar do|shutdown karo}
+{screen pe|computer par} {jo khula hai use band karo|kya dikh raha hai batao|next dabao|ok pe click karo}
+{लैपटॉप|कंप्यूटर|पीसी} {पर|में} {नोटपैड|क्रोम|वर्ड|एक्सेल|पेंट|सेटिंग्स} {खोलो|बंद करो|चालू करो}
+{कंप्यूटर|लैपटॉप} की {आवाज़|ब्राइटनेस} {बढ़ाओ|कम करो}
+{कंप्यूटर|लैपटॉप} {बंद करो|रीस्टार्ट करो|लॉक करो}
+{amar |}{laptop|pc|computer} {e|te|er} @app {kholo|khule dao|bondho koro|chalu koro|open koro}
+@app {ta |}{khulo|khule dao|bondho kore dao|chalu koro}
+{laptop|pc|computer} er {sound|volume|brightness|wifi|bluetooth} {barao|komao|bondho koro|on koro}
+{pc|laptop|computer} ta {bondho koro|restart koro|lock kore dao}
+{আমার |}{কম্পিউটারে|ল্যাপটপে|পিসিতে} {নোটপ্যাড|ক্রোম|ওয়ার্ড|এক্সেল|ক্যালকুলেটর} {খোলো|বন্ধ করো|চালু করো}
+{ল্যাপটপের|কম্পিউটারের} {সাউন্ড|ব্রাইটনেস|আওয়াজ} {বাড়াও|কমাও}
+{কম্পিউটার|ল্যাপটপ} {বন্ধ করো|রিস্টার্ট করো|লক করো}
+
+[myfiles]
+{find|locate|search for|look for|where is|where are} my @file {in|on} {@folder|@pc|my hard disk}
+{delete|remove|clean up|trash} {the |all |all the |}@file {in|from} @folder
+{move|copy|shift|transfer} {the |all |my |}@file {from @folder |}to @folder
+{open|show me} {the |my |}{@folder|@file} {folder |}{on @pc|in file explorer|from @folder}
+{what is|what's|list everything|show the files} in {my |}@folder
+{rename|unzip} {the |my |}@file in @folder
+how many files are in @folder
+{which folder|where} did i save {the |my |}@file
+@folder {me|mein|ke andar} {jo |}@file {hai |}{dhundo|dikhao|kholo|delete karo|hata do|use kholo}
+{mera|meri|mere} @file {kahan hai|kaha save hai|dhund ke do|dhundo} {laptop me|pc me|computer me|}
+@file ko {@folder me|dusre folder me|recycle bin me} {daal do|move karo|bhej do|copy karo}
+@folder {me|mein} kya kya hai {batao|dikhao}
+@folder {saaf karo|khali kar do|se purani files hatao}
+{मेरा|मेरी|मेरे} {रिज्यूमे|फाइल|फोटो|मार्कशीट|असाइनमेंट} {कहाँ है|ढूंढो|कंप्यूटर में ढूंढो}
+{डाउनलोड|डेस्कटॉप|डॉक्यूमेंट्स|डी ड्राइव} {से|में से} {पुरानी फाइलें|फोटो|वीडियो|सेटअप फाइल} {हटाओ|डिलीट करो|दूसरे फोल्डर में डालो}
+{डाउनलोड|डेस्कटॉप|डी ड्राइव} में {क्या है|कौन सी फाइलें हैं} {दिखाओ|}
+amar @file {ta |gulo |}{kothay|kothay ache|khuje dao|khoje dao} {pc te|laptop e|computer e|}
+@folder {theke|er} @file {gulo |ta |}{delete koro|muche dao|soriye dao|khule dao|khulo}
+@folder e ki ki ache {bolo|dekhao}
+@file ta @folder e {rakho|move koro|copy koro|niye jao}
+আমার {রিজিউম|ফাইল|ছবি|মার্কশিট|প্রজেক্ট} {কোথায় আছে|খুঁজে দাও|কম্পিউটারে খোঁজো}
+{ডাউনলোড|ডেস্কটপ|ডকুমেন্টস|ডি ড্রাইভ|সি ড্রাইভ} {ফোল্ডার থেকে|থেকে} {পুরনো ফাইল|ছবি|ভিডিও} {মুছে দাও|সরিয়ে দাও|ডিলিট করো}
+{ডাউনলোড|ডেস্কটপ|ডি ড্রাইভ|ই ড্রাইভ} {ফোল্ডারে|এ} {কী কী আছে|কোন ফাইল আছে} {দেখাও|বলো|}
+{ডাউনলোডের|ডেস্কটপের|সি ড্রাইভের} {গেমের|কাজের|ভিডিওর} {ফোল্ডার|ফাইল} খোলো
+
+[account]
+{check|open|show|read} my @acc {messages|notifications|inbox|account|orders|feed|profile}
+{log in|sign in|login} to {my |}@acc{ and @do| for me|}
+{send|text|message|write} {a message to |}@friend on {whatsapp|instagram|telegram|messenger|linkedin}{ that i will be late| saying happy birthday| hi|}
+{reply to|send an email to|mail} @friend {from my gmail|that i am sick today|about the meeting}
+{post|upload|share} {this|this photo|a story|my picture|a status} {on|to} {my |}{instagram|facebook|linkedin|twitter|whatsapp status}
+{order|buy|get} {a pizza|milk|a phone case|this book|dinner|groceries|a birthday gift} {from|on} {swiggy|zomato|amazon|flipkart|blinkit|zepto}
+{book|cancel|reschedule} {a|my} {train ticket|flight|bus|cab|movie ticket|hotel} {to @city|from @city to @city|on irctc|on makemytrip|for sunday}
+{track|return|cancel} my {order|parcel|package|refund} {on @acc|from amazon|}
+{apply|fill the form} for {a job|an internship|this course} on {linkedin|naukri|internshala|the college portal}
+{do i have|are there} any {unread|new} {emails|messages|notifications} {on|in} {my |}@acc
+{pay|recharge} my {electricity bill|mobile|credit card bill} {on|through} {paytm|phonepe|google pay|amazon}
+{follow|unfollow|like|comment on} {@friend's post|this page|virat kohli} on {instagram|facebook|twitter|linkedin}
+{submit|upload} my {assignment|homework} {on|to} {google classroom|the college portal|moodle}
+{mera|meri|mere} @acc {khol ke dekho|check karo|kholo|me login karo|ke messages padho|ka order dekho}
+@friend ko {whatsapp|insta|telegram|mail} {pe|par|} {message|msg|mail} {bhejo|kar do|karo}{ ki main nahi aaunga| ki late hoga| happy birthday|}
+{amazon|flipkart|myntra|swiggy|zomato|blinkit} se {pizza|shoes|mobile cover|khana|doodh|kitab} {order karo|mangwao|mangwa do|khareedo}
+{train|bus|flight|movie} ki ticket {book karo|book kar do|cancel karo} {@city ke liye|kal ke liye|}
+{insta|facebook|linkedin|twitter} {pe|par} {photo|story|status|post} {dalo|daal do|upload karo|laga do}
+{मेरे|मेरा} {जीमेल|व्हाट्सएप|इंस्टाग्राम|फेसबुक|अमेज़न} {खोलकर देखो|पर नए मैसेज देखो|का ऑर्डर देखो|में लॉगिन करो}
+{मम्मी|पापा|प्रिया|अमित|सर} को {व्हाट्सएप|ईमेल|मैसेज} {भेजो|करो|कर दो}
+{ट्रेन|बस|फ्लाइट} का टिकट {बुक करो|बुक कर दो|कैंसिल करो}
+{स्विगी|ज़ोमैटो|अमेज़न|फ्लिपकार्ट} से {खाना|पिज़्ज़ा|किताब|जूते} {मंगवाओ|ऑर्डर करो}
+amar @acc {check koro|khule dekho|e login koro|er message gulo poro|e notun kichu eseche kina dekho}
+@friend ke {whatsapp|messenger|mail|instagram} e {message|msg|mail} {pathao|kore dao|koro}
+{amazon|flipkart|zomato|swiggy|blinkit} theke {pizza|khabar|juto|boi|dudh} {order koro|order kore dao|anao}
+{train|bus|flight|cinema} er ticket {kete dao|book koro|cancel koro} {@city jabar|kalker|}
+{instagram|facebook|linkedin} e {photo|story|post|status} {dao|upload koro|diye dao}
+আমার {জিমেল|ফেসবুক|হোয়াটসঅ্যাপ|ইনস্টাগ্রাম|আমাজন} {খুলে দেখো|চেক করো|এ লগইন করো|এ নতুন মেসেজ এসেছে কিনা দেখো}
+{মাকে|বাবাকে|রাহুলকে|স্যারকে|দিদিকে} {হোয়াটসঅ্যাপে মেসেজ|মেইল|মেসেঞ্জারে মেসেজ} {পাঠাও|করে দাও}
+{ট্রেনের|বাসের|সিনেমার} টিকিট {কেটে দাও|বুক করো|বাতিল করো}
+{জোম্যাটো|ফ্লিপকার্ট|আমাজন} থেকে {খাবার|বই|জামা} {অর্ডার করো|আনিয়ে দাও}
+
+[build]
+{make|build|create|design|generate|code} {me |}{a |an |}{simple |modern |beautiful |interactive |colourful |}@thing{ for my shop| in html| with animation| for school| for my project|}
+{i want|i need} {a |an |}@thing {made|that works on mobile|with my name on it|for my college fest}
+{make|create|draw} a {chart|graph|diagram|infographic|flowchart} {of|for|about} {monthly sales|@concept|my marks|the water cycle}
+{write and build|develop|program} {a |}{website|web page|web app|game|tool} {for|about} {@topic|my bakery|a gym|kids|my cricket team}
+{prepare|make} a {report|project file|document|study plan|presentation} {on|about} @topic
+{turn this into|convert this idea to} a {web page|app|poster|game}
+{ek |}{accha sa |simple |}@thing {bana do|banao|bana ke do|bana de|design karo|chahiye bana ke}
+{mere|meri} {dukaan|school|project|channel|shaadi} ke liye {website|poster|logo page|card|app|page} {banao|bana do|bana dijiye}
+@topic {par|pe} {ek |}{project report|chart|poster|website} {banao|bana do|taiyar karo}
+{वेबसाइट|गेम|ऐप|पोस्टर|कैलकुलेटर|डैशबोर्ड|निमंत्रण पत्र|चार्ट|टाइमर} {बनाओ|बना दो|बनाकर दो|तैयार करो}
+{मेरी दुकान|मेरे स्कूल|मेरे प्रोजेक्ट} के लिए {वेबसाइट|पोस्टर|पेज|लोगो} {बनाओ|बना दो}
+{ekta |}{sundor |simple |}@thing {baniye dao|banao|toiri koro|toiri kore dao|bana}
+amar {dokan|school|project|channel|biye} er jonno {website|poster|card|app|page} {banao|baniye dao|toiri koro}
+@topic niye {ekta |}{project report|chart|poster|website} {banao|toiri kore dao}
+{একটা |}{সুন্দর |সহজ |}{ওয়েবসাইট|গেম|অ্যাপ|পোস্টার|ক্যালকুলেটর|ড্যাশবোর্ড|কার্ড|চার্ট|টাইমার} {বানাও|বানিয়ে দাও|তৈরি করো|তৈরি করে দাও}
+আমার {দোকানের|স্কুলের|প্রজেক্টের} জন্য {ওয়েবসাইট|পোস্টার|পেজ} {বানাও|বানিয়ে দাও}
+
+[talk]
+{explain|what is|define|tell me about|describe} @concept{ in simple words| with an example| briefly| for a kid|}
+{what is the difference between|compare} {ram and rom|speed and velocity|java and python|mitosis and meiosis|http and https}
+{why|how} {is the sky blue|do planes fly|do we dream|does a battery work|do magnets work|is math useful}
+{write|draft|compose} {a |an |}{poem|essay|email|letter|speech|story|caption|paragraph|application|joke} {about|for|on} {my school|friendship|rain|leave|my mother|teachers day|@concept}
+{translate|say} {this sentence|good morning|i love you|how are you|where is the station} {in|to|into} {hindi|bengali|french|tamil|english}
+{correct|rewrite|improve|shorten|summarize} {this sentence|my paragraph|the text above|this email}: i goes to school daily
+{hi|hello|hey|good morning|good night|thanks|thank you|bye|how are you|whats up|who are you|who made you|what can you do}
+{i am|im|i feel} {sad|bored|stressed about exams|so happy today|lonely|tired|angry|scared of the result}
+{tell me a joke|give me advice|motivate me|give me ideas for a birthday party|suggest a name for my dog|help me make a decision|what should i eat today|how do i study better}
+{how do i|how can i} {learn coding|lose weight|make tea|talk to a girl|prepare for an interview|wake up early}
+@concept {kya hai|kya hota hai|samjhao|simple bhasha me samjhao|ke baare me batao|matlab}
+{ek |}{joke|kahani|shayari|kavita|essay|application|paheli} {sunao|likho|likh do|likh ke do}
+{kaise ho|kya haal hai|tum kaun ho|tum kya kar sakte ho|namaste|shukriya|bore ho raha hu|mood kharab hai|mujhe neend nahi aa rahi|kya karu yaar|exam ki tension hai}
+{isko|is line ko} {english|hindi|bengali} me {translate karo|likho}: aaj mausam accha hai
+@concepthi {क्या है|क्या होता है|समझाओ|के बारे में बताओ|का मतलब बताओ|आसान भाषा में समझाओ}
+{एक |}{चुटकुला|कहानी|कविता|निबंध|पत्र|शायरी} {सुनाओ|लिखो|लिखकर दो}
+{कैसे हो|तुम कौन हो|नमस्ते|धन्यवाद|मैं उदास हूँ|मुझे डर लग रहा है|तुम क्या कर सकते हो}
+@concept {ki|ki jinis|bujhiye dao|somporke bolo|sohoj kore bojhao|mane ki}
+{ekta |}{joke|golpo|kobita|chithi|rochona|dhadha} {bolo|lekho|likhe dao|shonao}
+{kemon acho|tumi ke|ki khobor|nomoskar|dhonnobad|mon kharap|bhalo lagche na|ki korbo bolo to|porikkha niye tension hocche|ghum asche na}
+@conceptbn {কী|কাকে বলে|বুঝিয়ে দাও|সম্পর্কে বলো|সহজ করে বোঝাও}
+{একটা |}{জোকস|গল্প|কবিতা|চিঠি|রচনা|ধাঁধা} {বলো|লেখো|লিখে দাও|শোনাও}
+{কেমন আছ|তুমি কে|কী খবর|নমস্কার|ধন্যবাদ|মন খারাপ|ভালো লাগছে না|তুমি কী কী পারো}
+
+[calc]
+{what is|whats|calculate|compute|how much is|solve} {25 + 37|340 / 8|12 * 19|15% of 2400|7 to the power 5|the square root of 1764|99 - 47.5|3/4 + 5/6|45 percent of 900|2x + 5 = 17|the factorial of 12}
+{convert|change} {5 miles to km|100 usd to inr at 88|3 feet to cm|10 kg to pounds|37 celsius to fahrenheit|2 hours to seconds|1 gb to mb|500 grams to ounces|15 acres to hectares}
+{emi|interest|simple interest|compound interest} {on|for} {5 lakh|20000|a loan of 3 lakh|50000 rupees} at {9|11.5|7} {percent|%} for {2|5|20} years
+{what is the |find the |}{average|mean|median|sum|standard deviation} of {12, 45, 67, 33|3 5 7 9 11|88 92 79}
+{how many days|how many weeks} {between 5 march and 19 july|until 15 august|from 1 january to 31 may}
+{if|when} i save {200|1000|50} {a day|per month|every week} how much {in a year|after 5 years|in 6 months}
+{split|divide} {1200|3450} {between|among} {4|6|9} {people|friends}
+{area|volume|perimeter} of a {circle with radius 7|rectangle 12 by 9|sphere of radius 3|triangle with base 10 and height 6}
+{25|340|12|999} {ka|ko} {square|cube|table|8 se divide|15 percent|aadha} {kitna hai|kya hoga|batao|karo}
+{2000|50000|3 lakh} {pe|par|ka} {10|18|7.5} {percent|pratishat} {kitna hota hai|byaj kitna hoga|discount kitna hoga|kitna hua}
+{45 aur 67 jodo|1200 me se 345 ghatao|12 guna 15 kitna|800 ko 5 se bhag do|10 din me 1500 to 30 din me kitna}
+{५० और ३०|45 और 67|12 और 9} {का जोड़|का गुणा|का अंतर} {कितना है|बताओ|निकालो}
+{दो हज़ार|5000|एक लाख} का {10|18|7} प्रतिशत {कितना होता है|कितना होगा|बताओ}
+{25|340|12|999} {er|ke} {square|cube|namta|8 diye bhag|15 percent|ordhek|borgo} {koto|koto hobe|koro|bolo}
+{2000|50000|3 lakh} takar {10|18|7.5} {percent|shotangsho} {koto|sud koto|chhar koto hobe}
+{45 ar 67 jog koro|1200 theke 345 biyog koro|12 gun 15 koto|800 ke 5 diye bhag korle koto|78 56 90 er average koto}
+{২৫|৩৪০|১২|১০০} {আর|কে|এর} {৪৫ যোগ করলে|৮ দিয়ে ভাগ করলে|১৫ শতাংশ|বর্গ|৬ দিয়ে গুণ} {কত|কত হবে|কত হয়}
+{৫০০০|এক লাখ|দুই হাজার} টাকার {১০|৭|১৮} শতাংশ {কত|সুদ কত|কত হবে}
+
+[remind]
+remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorrow at @time|every @day}{ to @todo|}
+{set|put|add|create} {a |an |}{reminder|alarm|daily reminder|schedule} {for @time|for @day at @time|to @todo at @time|every morning at @time}
+{wake me up|ping me|notify me|tell me} {at @time|tomorrow at @time|every day at @time}{ to @todo|}
+{every day|every morning|every night|each @day|daily at @time|on weekdays} {send me|give me|check|email me} {the news|a motivational quote|the weather|a quiz question|gold prices|cricket scores|a new english word}
+{schedule|automate} {a daily news summary|a weekly report|this every @day|a study plan reminder every evening}
+{dont let me forget|i must not forget} to @todo {at @time|on @day}
+{mujhe |}{kal|roz|har subah|har raat|shaam ko|aaj raat} {@time |5 baje |9 baje |}{yaad dilana|yaad dila dena|reminder dena|utha dena} {@todo|dawai leni hai|bill bharna hai|padhna hai|}
+{har roz|har somvar|roz raat|har sunday|roz 8 baje} {mujhe |}{news|mausam|quote|ek sawaal|report} {bhejo|bhejna|dena|bataya karo}
+{alarm|reminder} {laga do|set karo|lagao} {kal subah 6 baje ka|5 baje ka|exam wale din ka|@time}
+{मुझे |}{कल|रोज़|हर सुबह|शाम को|हर रविवार} {5 बजे|सुबह 7 बजे|रात 9 बजे} {याद दिलाना|याद दिला देना|जगा देना|रिमाइंडर लगाओ|खबर भेजना}
+{हर दिन|हर सोमवार|रोज़ सुबह} मुझे {समाचार|मौसम|एक सुविचार} {भेजो|भेजना|बताना}
+{kal|roj|protidin|roj sokale|aj rate} {6 tay|9 tar somoy|bikel 5 tay|@time|} {mone koriye dio|mone koriye debe|reminder dio|deke dio} {@todo|osudh khete hobe|porte boshte|}
+{proti robibar|protidin|roj rate|proti sombar} {amake |}{news|khobor|abohawa|ekta quote|report} {pathabe|pathio|dio|bolbe}
+{alarm|reminder} {lagao|dao|set koro} {kal sokal 6 tar|bikel 5 tar|@time}
+{আমাকে |}{কাল|রোজ|প্রতিদিন|আজ রাতে|প্রতি সোমবার} {সকাল ৬টায়|বিকেল ৫টায়|রাত ৯টায়} {মনে করিয়ে দিও|ডেকে দিও|রিমাইন্ডার দিও|মনে করিয়ে দেবে}
+{প্রতিদিন|রোজ সকালে|প্রতি শুক্রবার} আমাকে {খবর|আবহাওয়া|একটা উক্তি} {পাঠাবে|পাঠিও|দিও}
+
+[remember]
+{remember|keep in mind|note|save|memorize} that {my birthday is on 5 june|i live in @city|i am vegetarian|my name is rohan|i study in @class|my exam is in march|my dog is called bruno|i hate long answers}
+{from now on|always|in future|never} {answer in hindi|call me boss|keep your answers short|use simple english|give links with every answer|use tables|reply in bengali|say sorry}
+{my name is @friend|my favourite singer is @singer|my sister is called riya|my blood group is b positive|i am left handed}, {remember it|please remember|dont forget it|save this}
+{save|store|note down} {my roll number|my blood group|my address|my shoe size|my anniversary date|this about me}: {27|b positive|@city|9|12 june}
+{forget|update} what you know about {my address|my job|my exam}
+{yaad rakhna|yaad rakho|dhyan rakhna|note kar lo} {ki |}{main @city me rehta hu|mera birthday 5 june ko hai|mujhe teekha pasand hai|main @class me hu|mera naam rohan hai|mujhe chhote jawab pasand hai}
+{hamesha|aage se|ab se|abse} {hindi me|bengali me|chhota|simple english me|table me} {jawab dena|reply karna|batana|likhna}
+{mujhe boss bulana|mera naam rohan hai yaad rakhna|mera blood group b positive hai save karo|mera birthday save kar lo 5 june}
+{याद रखना|याद रखो|ध्यान रखना|नोट कर लो} कि {मैं दिल्ली में रहता हूँ|मेरा जन्मदिन ५ जून को है|मुझे मीठा पसंद है|मेरा नाम रोहन है|मुझे मूंगफली से एलर्जी है}
+{अब से|हमेशा|आगे से} {हिंदी में|छोटा|आसान भाषा में} जवाब {देना|दो}
+{mone rakhbe|mone rekho|mone rakho|note koro} {je |}{ami @city te thaki|amar jonmodin 5 june|amar jhal bhalo lage|ami @class e pori|amar naam rohan|amar priyo rong nil}
+{ekhon theke|sob somoy|er por theke} {bangla te|chhoto kore|sohoj bhashay|table e} {uttor dio|uttor debe|likhbe|bolbe}
+{amar jonmodin 5 june|amar blood group b positive|amar bhaier naam rony}, {mone rakhbe|save koro|eta mone rekho}
+{মনে রাখবে|মনে রেখো|মনে রাখো|নোট করো} {যে |}{আমি কলকাতায় থাকি|আমার জন্মদিন ৫ জুন|আমার নাম রোহন|আমি নিরামিষ খাই|আমার বাদামে অ্যালার্জি আছে}
+{এখন থেকে|সব সময়|এরপর থেকে} {বাংলায়|সহজ ভাষায়|সংক্ষেপে} উত্তর {দেবে|দিও}
+
+[other]
+{yes|yeah|ok|okay|sure|no|nope|yes do it|go ahead|continue|carry on|do it|please do|not now|leave it|stop|cancel|wait|again|try again|once more}
+{the second one|the first link|that one|both|all of them|the last one|not this one|something else|another one|more|show more|5 more|next}
+{this is wrong|thats not what i asked|it does not work|the link is broken|you gave old ones|wrong answer|this is not correct|you did not do it|why did you stop}
+{what|why|how|really|are you sure|what do you mean|what happened|is it done|done|finished|and then|so what now}
+{make it shorter|make it bigger|change the colour to blue|add my name|in hindi please|explain the second point|what about page 3|and in 2025}
+{haan|ha|nahi|theek hai|thik hai|kar do|karo|aur|aur do|aage badho|ruko|rehne do|phir se karo|doosra wala|pehla wala|ye nahi|sab}
+{galat hai|ye galat hai|kaam nahi kar raha|link nahi khul raha|maine ye nahi manga|kya hua|kyu|kaise|pakka|ho gaya kya|isko chhota karo}
+{हाँ|नहीं|ठीक है|कर दो|और दो|रुको|फिर से करो|दूसरा वाला|यह गलत है|क्या हुआ|क्यों|हो गया क्या}
+{hyan|ha|na|thik ache|koro|kore dao|aro|aro dao|thamo|thak|abar koro|ditiyo ta|prothom ta|eta na|sob gulo}
+{bhul hoyeche|eta bhul|kaj korche na|link khulche na|ami eta chaini|ki holo|keno|kibhabe|hoye geche|eta chhoto koro}
+{হ্যাঁ|না|ঠিক আছে|করো|করে দাও|আরো দাও|থামো|আবার করো|দ্বিতীয়টা|এটা ভুল|কী হলো|কেন|হয়ে গেছে}

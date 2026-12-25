@@ -91,6 +91,8 @@ test('needsApproval: a sensitive target label needs a yes even without risk_leve
   for (const label of ['Pay now', 'Delete account', 'Send money', 'Open terminal', 'Run command']) {
     assert.equal(needsApproval('desktop', { action: 'click', target_label: label, risk_level: 'safe' }, true), true, label);
   }
-  assert.equal(needsApproval('desktop', { action: 'click', target_label: 'Play video', risk_level: 'safe' }, true), false, 'non-sensitive label');
+  for (const label of ['Play video', 'Personal information', 'Paytm', 'Sender list', 'Payment history']) {
+    assert.equal(needsApproval('desktop', { action: 'click', target_label: label, risk_level: 'safe' }, true), false, label);
+  }
   assert.equal(needsApproval('desktop', { action: 'click', target_label: 'Pay now', risk_level: 'safe' }, false), false, 'guard off');
 });

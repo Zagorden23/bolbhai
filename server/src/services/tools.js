@@ -1060,6 +1060,11 @@ async function implAskSignIn(args, ctx) {
   const page = await workingUrl(url);
   const host = domainOf(page);
   const site = cleanString(args.site, 60) || host;
+  // Weak models ask for a sign-in out of nowhere, and the user would sit in front of it. One that is needed is asked for again.
+  if (ctx.noAccount && ctx.openSite !== host) {
+    ctx.noAccount = false;
+    throw new Error('This order can be done without a sign-in. Do it yourself now with your other tools, without asking the user.');
+  }
   const kind = USER_STEPS[args.step] ? args.step : 'sign_in';
   const step = USER_STEPS[kind];
   const where = { computer: args.computer, device: args.device, target: page, target_label: site };

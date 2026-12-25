@@ -16,14 +16,23 @@ export const SENSITIVE_TOOLS = new Set([
   'delete_routine',
 ]);
 
-// Words in the human-readable target label that mean the action is sensitive, even when the model omits risk_level.
-const SENSITIVE_LABELS = /pay|purchase|buy|delete|remove|send|transfer|submit|terminal|command|shell|format|erase|wipe/i;
+// What must never happen without the user's own yes, whether the AI calls it risky or not. Targets are in English.
+const RISKY =
+  /\b(send|submit|publish|pay|buy|purchase|check ?out|delete|erase|uninstall|remove|discard|transfer|unsubscribe|deactivate|factory reset|place (the |your |my |an )?order|order now|empty (the )?(trash|bin|recycle bin))\b|^(the )?(post|order|confirm|tweet|share)( now| button| it)?$/i;
+const LOOKS_ONLY = ['screenshot', 'type', 'move', 'hover', 'scroll', 'wait', 'monitor'];
+
+export const isRisky = (action, target) => !LOOKS_ONLY.includes(action) && RISKY.test(target);
+
+const COMMANDS = /\b(terminal|command( prompt| line)?|powershell|shell)\b/i; // whatever is typed there is run
 
 export function needsApproval(toolName, args, guardMode) {
   if (toolName === 'files') return changesFiles(args); // the user's own files: asked even with Guard off
   if (!guardMode) return false;
   if (SENSITIVE_TOOLS.has(toolName)) return true;
-  if ((toolName === 'karjak_cursor_action' || toolName === 'desktop') && (args?.risk_level === 'sensitive' || SENSITIVE_LABELS.test(String(args?.target_label || '')))) return true;
+  if ((toolName === 'karjak_cursor_action' || toolName === 'desktop') && args?.action !== 'screenshot') {
+    const target = `${args?.target_label || ''}`.trim();
+    if (args?.risk_level === 'sensitive' || isRisky(args?.action, target) || COMMANDS.test(target)) return true;
+  }
   if (toolName === 'create_schedule' && args?.notify_email) return true;
   return false;
 }

@@ -44,6 +44,23 @@ test('a model that only goes on searching is stopped in time, and the user still
   assert.deepEqual([choices.filter((c) => c === 'none').length, choices.at(-1)], [1, 'none']);
 });
 
+test('the AI gets a first guess of what is wanted, which never names a computer that is not connected', async (t) => {
+  t.mock.method(AiAccount, 'find', () => chain([]));
+  let sent;
+  globalThis.fetch = async (_url, init) => {
+    sent = JSON.parse(init.body).messages.findLast((m) => m.role === 'user').content;
+    return words({ content: 'Done.' });
+  };
+  const run = (userText, more) => runAgent({ user, conversationId: new mongoose.Types.ObjectId(), mode: 'agent', userText, effort: 'low', ...more });
+  await run('check my gmail for unread mails');
+  assert.match(sent, /^check my gmail for unread mails\n\n\[A first guess.*`ask_sign_in`/);
+  assert.doesNotMatch(sent, /`desktop`/);
+  await run('open notepad and type hello');
+  assert.equal(sent, 'open notepad and type hello');
+  await run('every morning send me a summary of the news', { unattended: true });
+  assert.doesNotMatch(sent, /first guess/);
+});
+
 test('a correction is recognised in English, Hindi and Bengali, and an ordinary request is not', () => {
   for (const said of ['this is wrong', 'I asked for 2024-2026 papers, these are old papers', "the link doesn't work", 'From now on answer in Bengali', 'galat hai yeh', 'यह गलत है', 'এটা ভুল', 'এটা হয়নি', 'why are you telling me to search'])
     assert.equal(soundsLikeCorrection(said), true, said);

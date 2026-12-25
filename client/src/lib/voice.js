@@ -268,7 +268,7 @@ export function startTalk(on) {
   const screen = liveScreen(on.picture);
   const hands = liveHands({
     screen,
-    on: { work: on.work, ask: on.ask, marks: on.marks, stop: on.stopTask },
+    on: { work: on.work, ask: on.ask, marks: on.marks, stop: on.stopTask, dryRun: on.dryRun },
     say: {
       turn(picture, text) {
         shownAt = Date.now();

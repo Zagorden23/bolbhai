@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { inflateSync } from 'node:zlib';
-import { androidKeys, adbText, changedBoxes, createRunner, createView, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
+import { androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
   changeablePath, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
 
 test('keysToVk maps combos, function keys and punctuation', () => {
@@ -47,7 +47,7 @@ function fakeNative() {
 test('takeover: user mouse moves between agent steps stop the run, and stay stopped', async () => {
   const native = fakeNative();
   let takeovers = 0;
-  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000 }), () => takeovers++);
+  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000 }), () => takeovers++, 0);
   await run({ action: 'screenshot', runId: 'r1' });
   native.state.cursor = [600, 600]; // the user grabs the mouse while the model thinks
   await assert.rejects(run({ action: 'click', x: 200, y: 200, runId: 'r1' }), /took over/);
@@ -59,7 +59,7 @@ test('takeover: user mouse moves between agent steps stop the run, and stay stop
 test('takeover: a new run or an approved step is not a takeover; screenshots do not reset the baseline', async () => {
   const native = fakeNative();
   let takeovers = 0;
-  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000 }), () => takeovers++);
+  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000 }), () => takeovers++, 0);
   await run({ action: 'click', x: 200, y: 200, runId: 'r1' });
   native.state.cursor = [800, 50]; // user clicks into BolBhai to start the next task
   await run({ action: 'click', x: 300, y: 300, runId: 'r2' });
@@ -478,12 +478,13 @@ test('Mac: text its keyboard cannot type is pasted, and text is never part of th
 });
 
 /** A PC that writes down what it is asked to do. `changedAt` is a place that looks different from the last picture. */
-function livePc(changedAt = '') {
+function livePc(changedAt = '', patience = 0) {
   const log = [];
-  const state = { cursor: [0, 0], log, changedAt, typed: null };
+  const state = { cursor: [0, 0], log, changedAt, typed: null, idle: [0] };
   const native = { async call(line) {
     const [op, ...rest] = line.split(' ');
     if (op === 'pos') return state.cursor.join(' ');
+    if (op === 'idle') return String(state.idle.length > 1 ? state.idle.shift() : state.idle[0]);
     if (op === 'still') return rest.join(',') === state.changedAt ? '0' : '1';
     if (op === 'view' && state.blind) throw new Error('The screen is locked.');
     if (op === 'view') return '1280 800 full PICTURE';
@@ -494,7 +495,7 @@ function livePc(changedAt = '') {
     return state.cursor.join(' ');
   } };
   let takeovers = 0;
-  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000, monitors: 1 }), () => (takeovers += 1));
+  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000, monitors: 1 }), () => (takeovers += 1), patience);
   return { state, log, run, takeovers: () => takeovers };
 }
 
@@ -561,6 +562,37 @@ test('the user takes the mouse during a long text: the rest is not typed, and no
   }
 });
 
+test('the user uses the mouse for a moment: the step is left out, and after a new look the task goes on', async () => {
+  const click = (id, x) => ({ id, action: 'click', x, y: x, runId: 'talk' });
+  const { state, log, run, takeovers } = livePc('', 5000);
+  await run(click('a', 100));
+  state.cursor = [700, 700];
+  state.idle = [0, 900, 3100]; // still busy, still busy, done
+  await assert.rejects(run(click('b', 200)), /is done now.*Look at the screen again/);
+  assert.deepEqual(log.filter((l) => l.startsWith('click')).length, 1, 'the step was planned for a screen that may be gone');
+  assert.ok(log.some((l) => l.startsWith('say') && l.includes('Esc twice')), 'the user is told how to stop it');
+  await run(click('c', 300));
+  assert.equal(takeovers(), 0);
+  assert.deepEqual(state.cursor, [300, 300]);
+});
+
+test('while BolBhai waits for the user, Esc twice, Stop and a user who goes on all end the task', async () => {
+  const click = { id: 'b', steps: [{ action: 'click', x: 200, y: 200 }], runId: 'talk' };
+  for (const [patience, end, error, told] of [
+    [5000, (run) => run.stop(), /took over/, 0], // Esc twice has told BolBhai already
+    [5000, (run) => run.takeBack('b'), /^Stopped/, 0],
+    [300, () => {}, /took over/, 1],
+  ]) {
+    const { state, log, run, takeovers } = livePc('', patience);
+    await run({ id: 'a', action: 'click', x: 100, y: 100, runId: 'talk' });
+    state.cursor = [700, 700];
+    setTimeout(() => end(run), 50);
+    assert.match((await run(click)).error, error);
+    assert.equal(takeovers(), told);
+    assert.equal(log.filter((l) => l.startsWith('click')).length, 1);
+  }
+});
+
 test('Esc twice ends the steps on this computer itself, also when BolBhai cannot be reached', async () => {
   const { state, log, run } = livePc();
   state.typed = () => run.stop();
@@ -584,4 +616,44 @@ test('marks for the real screen: in its pixels, with text that cannot break the 
   assert.deepEqual(lines[0], ['box', '200', '500', '100', '100', '200', '500', '1', '#6fdc98', 'one two three']);
   assert.deepEqual(lines[1].slice(0, 7), ['arrow', '0', '0', '0', '0', '2000', '1000']);
   assert.deepEqual([lines[2][0], lines[2][9]], ['text', 'note']);
+});
+
+test('patchChanged: a mostly changed place counts, a quiet or barely changed one does not', () => {
+  const w = 100;
+  const h = 60;
+  const blank = (fill = 0) => Buffer.alloc(w * h * 3, fill);
+  assert.equal(patchChanged(blank(), blank(), w, h, 50, 30), false);
+  assert.equal(patchChanged(blank(), blank(255), w, h, 50, 30), true);
+  const spot = blank();
+  for (let y = 25; y < 35; y += 1) for (let x = 45; x < 55; x += 1) spot.fill(255, (y * w + x) * 3, (y * w + x) * 3 + 3);
+  assert.equal(patchChanged(blank(), spot, w, h, 50, 30), false, 'a small change inside the patch is not most of it');
+  assert.equal(patchChanged(null, blank(), w, h, 50, 30), true, 'unknown compares as changed');
+  assert.equal(patchChanged(blank(), Buffer.alloc(10), w, h, 50, 30), true, 'a different size compares as changed');
+});
+
+test('Linux: still() compares the place with the last View, like Windows', posix, async (t) => {
+  const { PATH, XDG_SESSION_TYPE } = process.env;
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'bolbhai-still-'));
+  t.after(() => {
+    process.env.PATH = PATH;
+    if (XDG_SESSION_TYPE) process.env.XDG_SESSION_TYPE = XDG_SESSION_TYPE;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  delete process.env.XDG_SESSION_TYPE;
+  process.env.PATH = dir;
+  writeFileSync(path.join(dir, 'xdotool'), '', { mode: 0o755 });
+  writeFileSync(path.join(dir, 'import'), '', { mode: 0o755 });
+  const state = { fill: 0 };
+  const rgb = () => Buffer.alloc(1280 * 800 * 3, state.fill);
+  const backend = await linuxBackend(async (file) => {
+    if (file === 'xdotool') return '1920 1080\n';
+    if (file === 'import') return rgb();
+    if (file === 'convert') return Buffer.from('/9j/');
+    return '';
+  });
+  assert.equal(await backend.still(960, 540), true, 'no View yet, so nothing to compare with');
+  await backend.view('');
+  assert.equal(await backend.still(960, 540), true, 'the place looks the same');
+  state.fill = 255;
+  assert.equal(await backend.still(960, 540), false, 'the whole screen changed at that place');
 });

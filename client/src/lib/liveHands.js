@@ -30,7 +30,7 @@ export const saidYes = (text) => only(text, YES);
 export const saidNo = (text) => wordsOf(text).length <= 8 && wordsOf(text).some((w) => NO.has(w));
 export const saidStop = (text) => only(text, STOP);
 // A change of mind while steps run: "no wait, the other one". It takes the old steps back at once,
-/ a newer request cancels the queued ones; a plain answer to the voice is not one.
+// a newer request cancels the queued ones; a plain answer to the voice is not one.
 const REDIRECT = set('instead actually change changed different other');
 /** The user is steering away from what is running, in their own words. */
 export const saidRedirect = (text) => {
@@ -253,6 +253,34 @@ export function liveHands({ screen, say, on }) {
   /** A sentence of the user in writing, with the screen they see. */
   const write = (text) => say.turn(screen.take(), `${text} [Speak ${languageOf(text)}.]`);
 
+  /**
+   * A plain wish typed in the talk ("scroll down", "open Notepad"): done at once through the same
+   * server gate as model steps, with no model round-trip. False when it is not one known action,
+   * or something is already running or waiting: then the words go to the voice as before.
+   */
+  const instant = (text) => {
+    if (held || busy || screen.covered()) return false;
+    const target = screen.aim();
+    if (!target) return false;
+    const hit = matchInstant(text, { lastScroll: lastInstant, now });
+    if (!hit) return false;
+    if (fresh) Object.assign(order, { run: newRunId(), calls: 0, idle: 0 });
+    fresh = false;
+    order.calls += 1;
+    device = target.name;
+    const scrolled = hit.steps.find((s) => s.action === 'scroll');
+    if (scrolled) lastInstant = { direction: scrolled.direction, amount: scrolled.amount, at: now };
+    const dry = dryRunOn();
+    carry({ device, steps: hit.steps.map(describe) }, target.cloud, async () => {
+      if (!target.seen && hit.steps.some((s) => !['open', 'wait', 'monitor'].includes(s.action))) {
+        await screen.open(order.run);
+        return { look: `This is the screen of "${device}". Nothing was done yet, because nobody had seen it. The wish can be said or typed again now.` };
+      }
+      return screen.act({ run: order.run, steps: hit.steps, ...(dry ? { dryRun: true } : {}) });
+    });
+    return true;
+  };
+
   /** What the user says or types. */
   const heard = (piece) => {
     const isNew = voiceAt >= wordsAt;
@@ -318,6 +346,7 @@ export function liveHands({ screen, say, on }) {
       voiceAt = now; // typing is always a sentence of its own
       heard(text);
       if (held) held.said += ` ${text}`;
+      if (instant(text)) return;
       write(text);
     },
     write,

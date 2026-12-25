@@ -256,8 +256,8 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
         {computer.online ? (
           <>
             Ask in <strong>Act</strong> mode, e.g. “open the browser and find tomorrow’s weather”. <BrandName /> takes a screenshot, then clicks and
-            types for real, checking a fresh screenshot after every step. To stop it, press <strong>Stop</strong>, move that computer’s mouse or touch
-            that phone’s screen. To use the device yourself from here, press <strong>Control</strong>.
+            types for real, checking a fresh screenshot after every step. To stop it, press <strong>Stop</strong>, or on the device itself press Esc
+            twice (Windows), move the mouse (Mac, Linux) or touch the screen (phone). On Windows it waits while you use the mouse yourself. To use the device yourself from here, press <strong>Control</strong>.
           </>
         ) : (
           <>

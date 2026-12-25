@@ -4,7 +4,8 @@
 //   node bolbhai-bridge.mjs --server https://your-bolbhai-host --token <pairing token from BolBhai>
 // Works on Windows, macOS and Linux (X11). Add --android to control an Android phone or tablet over adb instead,
 // from a computer or from the phone itself (Termux). One run of this program is one device.
-// Stop any time: move the mouse or touch the phone while BolBhai is acting (Windows also: Esc twice), or press Ctrl+C.
+// Stop any time: press Esc twice on Windows, move the mouse on a Mac or Linux, touch the phone, or press Ctrl+C.
+// On Windows, BolBhai waits while you use the mouse yourself, and goes on when you are done.
 // On Windows it goes on without its window: the B icon next to the clock shows that and disconnects it. Add --here to
 // keep it in the window. Without --server and --token it connects as it did the last time.
 // No npm install needed (Node 18 or newer).
@@ -22,6 +23,7 @@ const VERSION = '2.2.0';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
+const HANDS_OFF_MS = 3000; // no mouse and no key for this long: the user is done
 const USER_HOLD_MS = 30_000; // the AI waits this long after you last controlled the device yourself
 
 const argv = process.argv.slice(2);
@@ -69,8 +71,10 @@ public static class BB {
   [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUT i);
 
   [StructLayout(LayoutKind.Sequential)] struct POINT { public int X; public int Y; }
+  [StructLayout(LayoutKind.Sequential)] struct LASTINPUT { public uint size; public uint time; }
   [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr extra; }
   [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr extra; }
   [StructLayout(LayoutKind.Explicit)] struct UNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
@@ -108,6 +112,13 @@ public static class BB {
   }
 
   static string Pos() { POINT p; GetCursorPos(out p); return (p.X - A.X) + " " + (p.Y - A.Y); }
+
+  // For how many ms nobody has touched the mouse or the keyboard.
+  static string Idle() {
+    var i = new LASTINPUT { size = 8 };
+    if (!GetLastInputInfo(ref i)) return "0";
+    return unchecked((uint)Environment.TickCount - i.time).ToString();
+  }
 
   // Looks at another monitor from now on; 0 is the main one. Returns its size and how many there are.
   static string Area(int n) {
@@ -520,6 +531,7 @@ public static class BB {
         if ("move click drag scroll type keys draw say".Split(' ').Contains(p[0])) NotInGame();
         switch (p[0]) {
           case "pos": res = Pos(); break;
+          case "idle": res = Idle(); break;
           case "shot": res = Shot(int.Parse(p[1])); break;
           case "view": res = View(int.Parse(p[1]), p[2] == "1"); break;
           case "area": res = Area(int.Parse(p[1])); break;
@@ -686,10 +698,12 @@ const PACE = { careful: { wait: 1.5, glide: 450, gap: 400 }, balanced: { wait: 1
  * without a mouse pointer), move, click, drag, scroll, type, key, open, openPath and stop. A phone has watch() and
  * touched() instead of a pointer to notice that its user took over. view(have) is a picture with only what changed since
  * the one called `have`. Without it they get whole screenshots. mark() and quiet(ms) wait for the screen to settle,
- * still(x, y) says whether a place looks as in the last view, and say(text) shows what BolBhai does.
+ * still(x, y) says whether a place looks as in the last view, and say(text) shows what BolBhai does. idle() says for how
+ * many ms the user has touched nothing; only a backend with another way to stop, such as Esc twice, may have it, because
+ * with it a moved mouse is a pause and not a stop.
  * `steps` is a command with several steps, from the live talk: it ends with one picture, also when a step did not work.
  */
-export function createRunner(backend, onTakeover) {
+export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolBhai's server gives a step 45 s
   // Where the agent last left (or first saw) the cursor in the current run. Any move away from it
   // before the agent's next input means the user took over. A new run, or a step the user just
   // approved in the browser (cmd.fresh), starts a new baseline, because the user moved the mouse on purpose.
@@ -710,14 +724,29 @@ export function createRunner(backend, onTakeover) {
     return { ...shot, cursor: at ? { x: Math.round((at[0] / width) * 1000), y: Math.round((at[1] / height) * 1000) } : null };
   }
 
-  async function checkUser() {
+  /** Waits while the user uses the mouse and keyboard. False when they go on for long, or want no more of this. */
+  async function userIsDone(id) {
+    await backend.say?.('waiting for you. Esc twice stops.');
+    for (const until = performance.now() + patienceMs; performance.now() < until; await sleep(250)) {
+      if (takenBack.has(id) || stoppedRun === runId) return false;
+      if ((await backend.idle()) >= HANDS_OFF_MS) return true;
+    }
+    return false;
+  }
+
+  async function checkUser(id) {
     if (performance.now() - heldAt < USER_HOLD_MS) throw new Error('The user is controlling this device themselves right now. Stop and ask how to continue.');
     if (stoppedRun === runId) throw new Error('The user took over this run. Stop and ask how to continue.');
     const at = await backend.cursor();
     const moved = at && baseline && Math.hypot(at[0] - baseline[0], at[1] - baseline[1]) > TAKEOVER_PX;
     if (moved || backend.touched?.()) {
+      if (backend.idle && (await userIsDone(id))) {
+        baseline = await backend.cursor();
+        throw new Error('The user used the mouse themselves and is done now, so this step was left out or not finished. Look at the screen again and go on with the task.');
+      }
+      if (takenBack.has(id)) throw new Error('Stopped.');
+      if (stoppedRun !== runId) onTakeover();
       stoppedRun = runId;
-      onTakeover();
       throw new Error(`The user ${moved ? 'moved the mouse' : 'touched the screen'} and took over. Stop and ask how to continue.`);
     }
     baseline ||= at;
@@ -798,7 +827,7 @@ export function createRunner(backend, onTakeover) {
     /** Before each step, and before each part of a long text: is this still wanted? */
     const go = async (acting = true) => {
       if (takenBack.has(cmd.id)) throw new Error('Stopped.');
-      if (acting && !cmd.remote) await checkUser();
+      if (acting && !cmd.remote) await checkUser(cmd.id);
     };
     let done = 0;
     let error = '';
@@ -879,6 +908,27 @@ export function changedBoxes(before, now, width) {
   return boxes;
 }
 
+/**
+ * Whether the patch around (cx, cy) in an RGB picture has mostly changed since `before` — the same test the
+ * Windows helper makes in Still(): a pixel counts when its channels together moved by more than 90, and the
+ * place has changed when more than half of the patch has. cx/cy are in the picture's own pixels.
+ */
+export function patchChanged(before, now, width, height, cx, cy) {
+  if (!before || !now || before.length !== now.length || !width || !height) return true;
+  const x0 = Math.max(0, Math.round(cx) - 24), x1 = Math.min(width, Math.round(cx) + 25);
+  const y0 = Math.max(0, Math.round(cy) - 12), y1 = Math.min(height, Math.round(cy) + 13);
+  let all = 0;
+  let other = 0;
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) {
+      const at = (y * width + x) * 3;
+      all += 1;
+      if (Math.abs(now[at] - before[at]) + Math.abs(now[at + 1] - before[at + 1]) + Math.abs(now[at + 2] - before[at + 2]) > 90) other += 1;
+    }
+  }
+  return all > 0 && other * 2 > all;
+}
+
 /** The changed parts of a picture as PNGs. Null when there is no picture of the same size to compare with. */
 function pngParts(before, { rgb, width, height }) {
   if (before?.width !== width || before.height !== height) return null;
@@ -948,6 +998,7 @@ export function windowsBackend(native, screen) {
     say: (text) => native.call(`say ${b64(`BolBhai: ${text}`)}`).catch(() => {}), // only a note; the step itself says what is wrong
     draw: (marks, ms) => native.call(`draw ${b64(markLines(marks, screen))} ${ms}`),
     cursor: async () => (await native.call('pos')).split(' ').map(Number),
+    idle: async () => Number(await native.call('idle')),
     move: (x, y, glide = 0) => native.call(`move ${x} ${y} ${glide}`),
     click: (x, y, button, count, glide = 0) => native.call(`click ${x} ${y} ${button} ${count} ${glide}`),
     drag: (x, y, toX, toY, glide = 0) => native.call(`drag ${x} ${y} ${toX} ${toY} ${glide}`),
@@ -1184,6 +1235,11 @@ export async function linuxBackend(run = exec) {
       const data = await run('import', ['-window', 'root', '-resize', `${w}x`, '-quality', '70', 'jpg:-'], { encoding: 'buffer' });
       return shot('jpeg', data, w, Math.round((screen.height * w) / screen.width));
     },
+    async still(x, y) {
+      if (!viewed) return true; // no View yet: nothing to compare with, like the Windows helper
+      const rgb = await run('import', ['-window', 'root', '-resize', `${viewed.width}x`, '-depth', '8', 'rgb:-'], { encoding: 'buffer' });
+      return !patchChanged(viewed.rgb, rgb, viewed.width, viewed.height, (x * viewed.width) / screen.width, (y * viewed.height) / screen.height);
+    },
     async cursor() {
       const out = String(await xdo('getmouselocation', '--shell'));
       return [Number(/X=(\d+)/.exec(out)[1]), Number(/Y=(\d+)/.exec(out)[1])];
@@ -1393,6 +1449,13 @@ export async function androidBackend(serial, run = exec) {
       const parts = changes && pngParts(before, viewed);
       return parts ? { parts, width: viewed.width, height: viewed.height } : whole(viewed);
     }),
+    async still(x, y) {
+      if (!viewed) return true; // no View yet: nothing to compare with, like the Windows helper
+      const cx = (x * viewed.width) / screen.width;
+      const cy = (y * viewed.height) / screen.height;
+      const now = await capture();
+      return !patchChanged(viewed.rgb, now.rgb, viewed.width, viewed.height, cx, cy);
+    },
     cursor: async () => null,
     watch,
     touched: () => touched,
@@ -2122,7 +2185,7 @@ async function main() {
   if (process.platform === 'darwin') {
     console.log('On a Mac, allow this terminal under System Settings → Privacy & Security → Screen Recording and Accessibility, then run the command again.');
   }
-  const takeover = android ? "touch the phone's screen while it acts" : WINDOWS ? 'press Esc twice, move your mouse while it acts' : 'move your mouse while it acts';
+  const takeover = android ? "touch the phone's screen while it acts" : WINDOWS ? 'press Esc twice' : 'move your mouse while it acts';
   console.log(`Stop: ${takeover}${TRAY ? '' : ', or press Ctrl+C here'}.\n`);
 
   /** Marks on the screen, or a part of it seen large. */
@@ -2151,7 +2214,7 @@ async function main() {
 
   // steady: this bridge asks for the next step while it still works on one, so BolBhai always knows that it is there.
   // live: it takes several steps at once, drags, and ends a command in the middle. marks: it can draw on its screen.
-  const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&steady=1&live=1&marks=${backend.draw ? 1 : 0}&monitors=${screen.monitors || 1}&boot=${crypto.randomUUID()}`;
+  const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&steady=1&live=1&marks=${backend.draw ? 1 : 0}&still=${backend.still ? 1 : 0}&monitors=${screen.monitors || 1}&boot=${crypto.randomUUID()}`;
   let backoff = 1000;
   let announced = false;
   let work = Promise.resolve();

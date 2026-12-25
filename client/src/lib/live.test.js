@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { languageOf, liveHands, saidNo, saidStop, saidYes } from './liveHands.js';
+import { languageOf, liveHands, saidNo, saidRedirect, saidStop, saidYes } from './liveHands.js';
 import { difference, pickScreen } from './liveScreen.js';
 
 /** A talk with a fake screen and a fake voice. `run(ms, loud)` lets time pass, 40 ms at a time. */
 function talk({ seen = true, act = async () => ({}) } = {}) {
   const log = [];
   let now = 1_000_000;
-  const it = { log, covered: false, news: false, moved: false, playing: false, target: { name: 'Laptop', cloud: false, seen }, act, asked: null, work: null, stops: 0 };
+  const it = { log, covered: false, news: false, moved: false, playing: false, dry: false, target: { name: 'Laptop', cloud: false, seen }, act, asked: null, work: null, stops: 0 };
   const screen = {
     tick() {},
     covered: () => it.covered,
@@ -30,7 +30,7 @@ function talk({ seen = true, act = async () => ({}) } = {}) {
     answer: (call, response, scheduling) => log.push(['answer', response.error || 'ok', scheduling]),
     playing: () => it.playing,
   };
-  const hands = liveHands({ screen, say, on: { work: (w) => (it.work = w), ask: (q) => (it.asked = q), marks() {}, stop: () => (it.stops += 1) } });
+  const hands = liveHands({ screen, say, on: { work: (w) => (it.work = w), ask: (q) => (it.asked = q), marks() {}, stop: () => (it.stops += 1), dryRun: () => it.dry } });
   it.run = async (ms, loud = false) => {
     for (let t = 0; t < ms; t += 40) {
       hands.tick((now += 40), loud);
@@ -369,4 +369,49 @@ test('a change is seen where it is, and a blinking cursor is none', () => {
   assert.equal(difference(black(), box(150, 85, 20, 10)), 200);
   assert.ok(difference(black(), box(150, 85, 20, 10), { x: 500, y: 500 }) > 100);
   assert.equal(difference(black(), box(150, 85, 20, 10), { x: 0, y: 1000 }), 0);
+});
+
+test('a plain wish typed in the talk is done at once, without the voice round-trip', async () => {
+  const t = talk();
+  t.hands.typed('scroll down');
+  await t.run(2000);
+  assert.equal(t.acts().length, 1);
+  assert.deepEqual(t.acts()[0].steps, [{ action: 'scroll', target: 'Scroll down', direction: 'down', amount: 5 }]);
+  assert.match(t.turns()[0], /steps are done/);
+  t.hands.typed('again');
+  await t.run(2000);
+  assert.equal(t.acts()[1].steps[0].amount, 5, 'again repeats the last typed scroll');
+});
+
+test('a typed wish with a second job still goes to the voice', async () => {
+  const t = talk();
+  t.hands.typed('open the mail and read it');
+  await t.run(200);
+  assert.equal(t.acts().length, 0);
+  assert.match(t.turns()[0], /open the mail and read it/);
+});
+
+test('a change of mind while steps run takes them back at once', async () => {
+  assert.equal(saidRedirect('no wait the other one'), true);
+  assert.equal(saidRedirect('yes that one is fine'), false);
+  assert.equal(saidRedirect('open the other window please'), true);
+  const t = talk({ act: () => new Promise(() => {}) });
+  t.computer();
+  await t.run(40);
+  assert.equal(t.hands.working(), true);
+  t.hands.heard('yes that one is fine');
+  assert.equal(t.stops, 0, 'an answer to the voice is not a redirect');
+  t.hands.heard(' no actually the other one');
+  assert.equal(t.stops, 1);
+  assert.equal(t.hands.working(), false);
+});
+
+test('in a dry run the steps are only shown, and the voice says nothing was done', async () => {
+  const t = talk({ act: async () => ({ dryRun: true, wouldDo: 'Click New' }) });
+  t.dry = true;
+  await t.says('Click New');
+  t.computer();
+  await t.run(3000);
+  assert.equal(t.acts()[0].dryRun, true);
+  assert.match(t.turns()[0], /dry run.*Click New/s);
 });

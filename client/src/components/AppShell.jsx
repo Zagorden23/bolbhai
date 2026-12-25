@@ -361,7 +361,7 @@ export default function AppShell() {
         onConfirm={confirmDelete}
         loading={deleteBusy}
         title="Delete this conversation?"
-        message={`“${deleting?.title || ''}” and all of its messages will be permanently removed. Artifacts and memories it created stay in your Library.`}
+        message={`“${deleting?.title || ''}” with all of its messages and the files you sent in it will be permanently removed. Artifacts and memories it created stay in your Library.`}
         confirmLabel="Delete chat"
       />
     </div>

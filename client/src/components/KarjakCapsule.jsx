@@ -73,7 +73,7 @@ export default function KarjakCapsule() {
   const talkRef = useRef(null);
   // A call outlives many renders, so its callbacks read the page from here.
   const nowRef = useRef({});
-  nowRef.current = { path: location.pathname };
+  nowRef.current = { path: location.pathname, mode };
   const lastEscRef = useRef(0);
 
   useEffect(() => {
@@ -152,10 +152,12 @@ export default function KarjakCapsule() {
   };
 
   const launch = (text, launchMode) => {
+    // A typed dry run opens Karjak Live in Guide, which also only shows; the true dry run is in the live talk.
+    const typedMode = launchMode === 'dry' ? 'guide' : launchMode;
     if (nowRef.current.path === '/karjak') {
-      window.dispatchEvent(new CustomEvent('bb:karjak-command', { detail: { text, mode: launchMode } }));
+      window.dispatchEvent(new CustomEvent('bb:karjak-command', { detail: { text, mode: typedMode } }));
     } else {
-      navigate('/karjak', { state: { launchPrompt: text, launchMode } });
+      navigate('/karjak', { state: { launchPrompt: text, launchMode: typedMode } });
     }
   };
 
@@ -172,6 +174,7 @@ export default function KarjakCapsule() {
       found: (found) => update({ found }),
       task: ({ task, mode: taskMode }) => launch(String(task || ''), taskMode === 'act' ? 'act' : 'guide'),
       stopTask: stopWork,
+      dryRun: () => nowRef.current.mode === 'dry',
       picture: (screen) => {
         update({ screen });
         tellStage({ screen });
@@ -288,11 +291,11 @@ export default function KarjakCapsule() {
           <button
             type="button"
             className={`sd-cap-mode ${mode === 'act' ? 'is-act' : 'is-guide'}`}
-            onClick={() => setMode((m) => (m === 'guide' ? 'act' : 'guide'))}
-            title="Toggle Guide (Show) vs Act (Do)"
+            onClick={() => setMode((m) => (m === 'guide' ? 'act' : m === 'act' ? 'dry' : 'guide'))}
+            title="Guide (show), Act (do), or Dry run (the voice shows its plan and does nothing)"
           >
             {mode === 'act' ? <MousePointerClick size={13} /> : <Eye size={13} />}
-            <span>{mode === 'act' ? 'Act' : 'Guide'}</span>
+            <span>{mode === 'act' ? 'Act' : mode === 'dry' ? 'Dry run' : 'Guide'}</span>
           </button>
         )}
 
@@ -325,7 +328,7 @@ export default function KarjakCapsule() {
             ref={inputRef}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder={talk ? 'Say it, or type it here…' : `Ask BolBhai to ${mode === 'act' ? 'do something' : 'guide you on screen'}…`}
+            placeholder={talk ? 'Say it, or type it here…' : `Ask BolBhai to ${mode === 'act' ? 'do something' : mode === 'dry' ? 'preview the steps, without doing them' : 'guide you on screen'}…`}
             aria-label={talk ? 'Type to BolBhai' : 'Karjak quick command'}
           />
           <button type="submit" className="sd-cap-send" title={talk ? 'Send' : 'Run in Karjak Live'} aria-label={talk ? 'Send' : 'Run in Karjak Live'}>

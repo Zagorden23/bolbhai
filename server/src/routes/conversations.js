@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { Conversation } from '../models/Conversation.js';
 import { Message } from '../models/Message.js';
 import { Artifact } from '../models/Artifact.js';
+import { Asset } from '../models/Asset.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, cleanString, escapeRegex, HttpError } from '../utils/validate.js';
 import { modelChoice } from '../services/providers.js';
@@ -99,19 +100,14 @@ conversationsRouter.delete(
   '/:id',
   asyncHandler(async (req, res) => {
     const convo = await ownedConversation(req);
-    // Delete files that only this conversation references, so a deleted chat does not leave storage behind.
-    const orphanAssetIds = await Message.aggregate([
-      { $match: { conversationId: convo._id, userId: req.user._id } },
-      { $unwind: '$attachments' },
-      { $group: { _id: '$attachments.assetId', convos: { $addToSet: '$conversationId' } } },
-      { $match: { convos: { $size: 1 } } },
-      { $group: { _id: null, ids: { $push: '$_id' } } },
-    ]);
-    const assetIds = (orphanAssetIds[0]?.ids || []).filter(Boolean);
+    // Its files go with it, except those that another chat uses too.
+    const mine = { userId: req.user._id };
+    const sent = await Message.distinct('attachments.assetId', { ...mine, conversationId: convo._id });
+    const kept = sent.length ? await Message.distinct('attachments.assetId', { ...mine, conversationId: { $ne: convo._id }, 'attachments.assetId': { $in: sent } }) : [];
     await Promise.all([
-      Message.deleteMany({ conversationId: convo._id, userId: req.user._id }),
-      Conversation.deleteOne({ _id: convo._id, userId: req.user._id }),
-      assetIds.length ? Asset.deleteMany({ _id: { $in: assetIds }, userId: req.user._id }) : Promise.resolve(),
+      Message.deleteMany({ ...mine, conversationId: convo._id }),
+      Conversation.deleteOne({ ...mine, _id: convo._id }),
+      Asset.deleteMany({ ...mine, _id: { $in: sent, $nin: kept } }),
     ]);
     res.json({ ok: true });
   }),

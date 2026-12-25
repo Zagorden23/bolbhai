@@ -6,7 +6,7 @@ import { recordAudit } from './agent.js';
 import { cloudCommand } from './cloudComputer.js';
 import { bridgeStatus, sendDesktopCommand, trackRun } from './desktopBridge.js';
 import { activeRuns } from './runs.js';
-import { requestApproval, resolveApproval } from './safetyGate.js';
+import { isRisky, requestApproval, resolveApproval } from './safetyGate.js';
 import { desktopCommand, pickComputer, screenAnswer, screenMarks } from './tools.js';
 import { NO_PICTURES, picturesAllowed } from './traffic.js';
 
@@ -15,10 +15,6 @@ import { NO_PICTURES, picturesAllowed } from './traffic.js';
 const MAX_STEPS = 8;
 const ORDER_MS = 10 * 60_000;
 const MARKS_MS = 12_000;
-
-// What must never happen without the user's own yes, whether the AI calls it risky or not. Targets are in English.
-const RISKY =
-  /\b(send|submit|publish|pay|buy|purchase|check ?out|delete|erase|uninstall|remove|discard|transfer|unsubscribe|deactivate|factory reset|place (the |your |my |an )?order|order now|empty (the )?(trash|bin|recycle bin))\b|^(the )?(post|order|confirm|tweet|share)( now| button| it)?$/i;
 
 /** The steps of one call as the computers take them, checked. Text with a place is a click there first, and with `replace` the old text goes. */
 export function liveCommands(steps) {
@@ -40,7 +36,7 @@ export function liveCommands(steps) {
       amount: number || undefined,
       ms: number * 1000,
     });
-    const named = !['type', 'move', 'scroll', 'wait', 'monitor'].includes(cmd.action) && RISKY.test(label);
+    const named = isRisky(cmd.action, label);
     const risky = named || (String(step.risky) === 'true' && !/\bsave\b/i.test(label)); // the AI calls saving risky now and then
     const before = steps[i - 1];
     if (cmd.action === 'type' && replace && step.x == null && (!before || before.action === 'type')) {
@@ -161,6 +157,26 @@ export async function liveAct(user, body, gone) {
     if (!answer.approved) return { rejected: true };
     agreed = true;
     ({ device, steps: commands, left } = answer.args);
+  }
+
+  // A dry run only shows the plan: the same checks as a real call, but nothing is carried out,
+  // held, or rotated away, so previewing can never cancel the talk it previews.
+  if (!body.token && body.dryRun === true && Array.isArray(body.steps)) {
+    try {
+      const all = liveCommands(body.steps);
+      const cmds = foreseeable(all);
+      recordAudit(user._id, {
+        runId: run,
+        kind: 'cursor',
+        mode: 'act',
+        title: `Dry run: ${cmds.map(describeStep).join(', ') || 'steps'}`.slice(0, 180),
+        detail: inWords(cmds).slice(0, 600),
+        status: 'ok',
+      });
+      return { dryRun: true, wouldDo: inWords(cmds, 60), steps: cmds.map(describeStep) };
+    } catch (err) {
+      return { dryRun: true, error: cleanString(err.message, 400) };
+    }
   }
 
   const { signal } = orderOf(user._id, run);

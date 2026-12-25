@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchInstant } from './instantCommands.js';
+import { laterOrder, matchInstant } from './instantCommands.js';
 
 const NOW = 1_000_000;
 
@@ -47,4 +47,18 @@ test('a click needs a known pointer place', () => {
   assert.equal(matchInstant('click here', { now: NOW }), null);
   const hit = matchInstant('click here', { now: NOW, pointer: { x: 250, y: 750 } });
   assert.deepEqual([hit.steps[0].action, hit.steps[0].x, hit.steps[0].y], ['click', 250, 750]);
+});
+
+test('"then ..." is an order for after the running one, in the languages people mix', () => {
+  for (const [said, order] of [
+    ['then open youtube', 'open youtube'],
+    ['After that, send it to Rahul', 'send it to Rahul'],
+    ["when you're done close the tab", 'close the tab'],
+    ['uske baad gaana chalao', 'gaana chalao'],
+    ['aur phir chrome kholo', 'chrome kholo'],
+    ['उसके बाद नोटपैड खोलो', 'नोटपैड खोलो'],
+    ['tarpor gaan chalao', 'gaan chalao'],
+    ['তারপর একটা গান চালাও', 'একটা গান চালাও'],
+  ]) assert.equal(laterOrder(said), order, said);
+  for (const said of ['open youtube', 'fir se chalao', 'फिर से चलाओ', 'thenga', 'firefox kholo', 'open it and then close it', 'then', '']) assert.equal(laterOrder(said), '', said);
 });

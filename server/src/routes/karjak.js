@@ -5,6 +5,7 @@ import { Routine } from '../models/Routine.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
 import { cleanEffort } from '../services/effort.js';
+import { auditJsonl } from '../services/flightRecorder.js';
 
 export const karjakRouter = Router();
 karjakRouter.use(requireAuth);
@@ -81,6 +82,23 @@ karjakRouter.get(
     res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="bolbhai-flight-recorder-${new Date().toISOString().slice(0, 10)}.md"`);
     res.send(md);
+  }),
+);
+
+// The same record as JSONL, oldest first, so a run can be replayed line by line outside BolBhai.
+karjakRouter.get(
+  '/report.jsonl',
+  asyncHandler(async (req, res) => {
+    const filter = { userId: req.user._id };
+    const runId = cleanString(req.query.runId, 60);
+    if (runId) filter.runId = runId;
+    if (req.query.kind && req.query.kind !== 'all') filter.kind = String(req.query.kind);
+    const limit = Math.min(1000, Math.max(1, Number.parseInt(req.query.limit, 10) || 500));
+    const events = await AuditEvent.find(filter).sort({ createdAt: 1 }).limit(limit).lean();
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="bolbhai-flight-recorder.jsonl"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(auditJsonl(events));
   }),
 );
 

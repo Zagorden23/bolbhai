@@ -12,6 +12,7 @@ export default function ApprovalCard({ approval, onClose, onAnswer, inline = fal
   const { notify } = useApp();
   const [busy, setBusy] = useState(false);
   const [left, setLeft] = useState(0);
+  const [opened, setOpened] = useState(!approval.url); // first the page, then "I'm signed in"
   const theirs = Boolean(approval.done);
   const Icon = theirs ? LogIn : ShieldAlert;
 
@@ -41,7 +42,7 @@ export default function ApprovalCard({ approval, onClose, onAnswer, inline = fal
   };
 
   return (
-    <div className={`sd-approval-pill ${inline ? 'is-inline' : ''}`} role="alertdialog" aria-label={theirs ? 'Your turn' : 'Safety confirmation'} aria-describedby="approval-detail">
+    <div className={`sd-approval-pill ${inline ? 'is-inline' : ''} ${theirs ? 'is-turn' : ''}`} role="alertdialog" aria-label={theirs ? 'Your turn' : 'Safety confirmation'} aria-describedby="approval-detail">
       <div className="sd-approval-copy">
         <span className="sd-approval-kicker">
           <Icon size={12} /> {approval.label || 'Safety Gate'} · {left > 90 ? `${Math.ceil(left / 60)} min` : `${left}s`}
@@ -56,11 +57,11 @@ export default function ApprovalCard({ approval, onClose, onAnswer, inline = fal
           {theirs ? "I can't" : 'Reject'}
         </button>
         {approval.url ? (
-          <a className="btn btn-sm" href={approval.url} target="_blank" rel="noreferrer">
+          <a className={`btn btn-sm ${opened ? 'btn-outline' : 'btn-primary'}`} href={approval.url} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
             <ExternalLink size={13} /> Open the page
           </a>
         ) : null}
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => answer(true)} disabled={busy}>
+        <button type="button" className={`btn btn-sm ${opened ? 'btn-primary' : 'btn-outline'}`} onClick={() => answer(true)} disabled={busy}>
           {busy ? <Loader2 size={13} className="spin" /> : <Check size={13} />} {approval.done || 'Approve'}
         </button>
       </div>

@@ -1,13 +1,14 @@
 import path from 'node:path';
 import mongoose from 'mongoose';
 import { Router } from 'express';
-import { ROOT_DIR } from '../config.js';
+import { BREVO_API_KEY, GEMINI_API_KEY, KILO_API_KEY, OPENROUTER_API_KEY, ROOT_DIR } from '../config.js';
 import { Device } from '../models/Device.js';
 import { requireAuth } from '../middleware/auth.js';
 import { HttpError, asyncHandler, cleanString } from '../utils/validate.js';
 import { cancelApprovalsForUser } from '../services/safetyGate.js';
 import { chromeBridge } from '../services/chromeBridge.js';
-import { cloudStatus } from '../services/cloudComputer.js';
+import { cloudAvailable, cloudStatus } from '../services/cloudComputer.js';
+import { buildDoctor, deviceDoctor } from '../services/doctor.js';
 import { BRIDGE_VERSION, activeDevice, addDevice, computerMode, deviceByToken, deviceStarted, listDevices, removeDevice, renewDevice, selectDevice } from '../services/computers.js';
 import {
   bridgeStatus,
@@ -132,6 +133,33 @@ bridgeRouter.get(
   }),
 );
 
+// One readiness snapshot: database, which keys are set (never their values), every computer with its
+// bridge version and abilities, and plain-word checks for what is missing,
+// all from status the server already keeps.
+bridgeRouter.get(
+  '/doctor',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const devices = await listDevices(req.user);
+    const activeId = activeDevice(req.user);
+    res.json(
+      buildDoctor({
+        version: BRIDGE_VERSION,
+        database: mongoose.connection.readyState === 1 ? 'connected' : 'down',
+        keys: { gemini: Boolean(GEMINI_API_KEY), openrouter: Boolean(OPENROUTER_API_KEY), kilo: Boolean(KILO_API_KEY), mail: Boolean(BREVO_API_KEY) },
+        mode: computerMode(req.user),
+        cloudAvailable: cloudAvailable(),
+        devices: devices.map((d) => {
+          const { info, lastSeen } = bridgeStatus(d.id);
+          return { id: d.id, name: d.name, online: d.online, info, lastSeen, platform: d.platform, screen: d.screen, bridgeVersion: BRIDGE_VERSION };
+        }),
+        activeDeviceId: activeId,
+        engines: bridgeStatus(activeId).engines,
+      }),
+    );
+  }),
+);
+
 bridgeRouter.post(
   '/refresh-models',
   requireAuth,
@@ -162,6 +190,12 @@ async function requireBridge(req, res, next) {
   }
 }
 
+// The same snapshot for this one computer, with the pairing token: how the server sees this bridge.
+bridgeRouter.get('/device-doctor', requireBridge, (req, res) => {
+  const { online, info, lastSeen } = bridgeStatus(req.deviceId);
+  res.json({ doctor: deviceDoctor({ id: req.deviceId, name: req.device.name, online, info, lastSeen, bridgeVersion: BRIDGE_VERSION }) });
+});
+
 bridgeRouter.get('/poll', requireBridge, (req, res) => {
   const info = {
     screen: cleanString(req.query.screen, 20),
@@ -173,6 +207,7 @@ bridgeRouter.get('/poll', requireBridge, (req, res) => {
     steady: req.query.steady === '1', // bridge 2.1+: goes on polling while it carries out a step
     live: req.query.live === '1', // bridge 2.2+: several steps in one command, which can be taken back
     marks: req.query.marks === '1', // it can draw on its own screen
+    stillguard: req.query.still === '1', // bridge 2.2+: holds back a first click at a changed place
     monitors: Math.min(9, Math.max(1, Number(req.query.monitors) || 1)),
   };
   if (bridgeStatus(req.deviceId).info?.boot !== info.boot) {

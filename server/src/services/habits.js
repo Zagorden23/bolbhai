@@ -20,9 +20,9 @@ export function keyWords(text) {
 }
 
 /** Two requests are the same habit when they share at least 60% of their words. */
-function alike(a, b) {
+export function alike(a, b, least = 0.6) {
   const shared = a.filter((w) => b.includes(w)).length;
-  return shared / (a.length + b.length - shared || 1) >= 0.6;
+  return shared / (a.length + b.length - shared || 1) >= least;
 }
 
 function mostCommon(list) {

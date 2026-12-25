@@ -6,6 +6,7 @@ import {
   AppWindow,
   BookmarkPlus,
   Camera,
+  Clock,
   Download,
   Eraser,
   Eye,
@@ -27,6 +28,7 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
 import KarjakOverlay from '../components/KarjakOverlay.jsx';
@@ -40,6 +42,7 @@ import { BrandName, withBrand } from '../components/Logo.jsx';
 import Orrery from '../components/Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api, followRun, newRunId, streamChat } from '../lib/api.js';
+import { laterOrder } from '../lib/instantCommands.js';
 import { screenSharing } from '../lib/deviceControl.js';
 import { blindfold, setBlindfold, shareLive } from '../lib/liveScreen.js';
 import { useComputer } from '../lib/useComputer.js';
@@ -253,6 +256,8 @@ export default function KarjakStudio() {
   const [annotations, setAnnotations] = useState([]);
   const [cursor, setCursor] = useState({ visible: false, x: 500, y: 500, label: '', clicking: false, thinking: false });
   const [approvals, setApprovals] = useState([]);
+  // Orders that wait for the running one. shortcut: kept in this page, so a reload forgets them; keep them on the server when people ask for that.
+  const [later, setLater] = useState([]);
 
   // Conversation / Streaming
   const [conversationId, setConversationId] = useState(null);
@@ -534,6 +539,7 @@ export default function KarjakStudio() {
 
   const stopRun = () => {
     endRun();
+    setLater([]);
     setStreaming(false);
     setStatusNote('');
     setApprovals([]);
@@ -613,6 +619,13 @@ export default function KarjakStudio() {
     }
 
     setDockTab('live'); // an order by voice shows its answer whichever tab is open
+
+    const waiting = streaming && laterOrder(trimmed);
+    if (waiting) {
+      setLater((list) => [...list, { id: newRunId(), text: waiting, mode: overrideOpts.mode || mode }]);
+      setInput('');
+      return;
+    }
 
     // Mid-task interruption & steering: cleanly abort active stream before launching new instruction
     if (streaming) {
@@ -769,6 +782,7 @@ export default function KarjakStudio() {
               setApprovals((list) => list.filter((a) => a.token !== ev.token));
             } else if (ev.type === 'error') {
               tellVoice('The task on screen failed.', ev.message);
+              setLater([]); // they were meant for after a task that worked
               updateAssistant((m) => ({
                 ...m,
                 status: 'error',
@@ -802,6 +816,7 @@ export default function KarjakStudio() {
         updateAssistant((m) => ({ ...m, status: 'stopped' }));
       } else {
         notify(err?.message || 'Karjak run failed.', 'error');
+        setLater([]);
         updateAssistant((m) => ({
           ...m,
           status: 'error',
@@ -837,6 +852,14 @@ export default function KarjakStudio() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /* The running task has ended: the next waiting order begins. */
+  useEffect(() => {
+    if (streaming || !later.length) return;
+    setLater(later.slice(1));
+    sendCommand(later[0].text, { mode: later[0].mode });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streaming, later]);
 
   /* Handle commands dispatched from the Floating Capsule */
   useEffect(() => {
@@ -894,6 +917,15 @@ export default function KarjakStudio() {
   );
 
   const hasScreen = stageSource === 'desktop' && desktopReady && (onCloud || Boolean(desktopFrame?.image));
+
+  const approvalCard = approvals[0] ? (
+    <ApprovalCard
+      key={approvals[0].token}
+      inline={Boolean(approvals[0].done)}
+      approval={approvals[0]}
+      onClose={() => setApprovals((list) => list.filter((a) => a.token !== approvals[0].token))}
+    />
+  ) : null;
 
   return (
     <div className={cn('sd-page', hasScreen && 'has-screen')}>
@@ -1105,13 +1137,7 @@ export default function KarjakStudio() {
               </div>
             ) : null}
 
-            {approvals[0] ? (
-              <ApprovalCard
-                key={approvals[0].token}
-                approval={approvals[0]}
-                onClose={() => setApprovals((list) => list.filter((a) => a.token !== approvals[0].token))}
-              />
-            ) : null}
+            {approvals[0]?.done ? null : approvalCard}
           </div>
         </section>
 
@@ -1376,7 +1402,7 @@ export default function KarjakStudio() {
                         {desktop.online
                           ? `Connected (${desktop.info?.platform || 'desktop'} ${desktop.info?.screen || ''}).`
                           : withBrand('Not connected: BolBhai can only act inside the browser stage.')}{' '}
-                        On the computer, <code>Esc × 2</code> or moving your mouse stops a run instantly.
+                        On Windows, <code>Esc × 2</code> stops a run at once, and it waits while you use the mouse. On a Mac or Linux, moving the mouse stops it.
                       </>
                     )}
                   </span>
@@ -1388,6 +1414,21 @@ export default function KarjakStudio() {
             ) : null}
           </div>
 
+          {/* Something only the user can do, such as a sign-in, must not cover the screen they do it on. */}
+          {approvals[0]?.done ? approvalCard : null}
+          {later.length ? (
+            <ol className="sd-later" aria-label="Orders that wait for the running one">
+              {later.map((order) => (
+                <li key={order.id}>
+                  <Clock size={12} aria-hidden="true" />
+                  <span title={order.text}>{order.text}</span>
+                  <button type="button" className="icon-btn" onClick={() => setLater((list) => list.filter((o) => o.id !== order.id))} aria-label={`Remove: ${order.text}`}>
+                    <X size={13} />
+                  </button>
+                </li>
+              ))}
+            </ol>
+          ) : null}
           <form
             className="sd-composer"
             onSubmit={(e) => {
@@ -1418,7 +1459,7 @@ export default function KarjakStudio() {
                 }}
                 placeholder={
                   streaming
-                    ? 'Type to redirect BolBhai…'
+                    ? 'New order, or “then …”'
                     : mode === 'guide'
                       ? 'Ask how to do something…'
                       : 'Tell BolBhai what to do…'

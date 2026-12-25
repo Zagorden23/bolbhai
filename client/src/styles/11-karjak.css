@@ -1021,6 +1021,50 @@
   gap: 8px;
   flex-shrink: 0;
 }
+/* Three buttons and an explanation: too much for one row. */
+.sd-approval-pill.is-turn {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.is-turn .sd-approval-actions {
+  flex-wrap: wrap;
+}
+.is-turn .sd-approval-actions .btn {
+  flex: 1 1 auto;
+}
+.sd-dock-col > .sd-approval-pill {
+  margin: 0 14px 10px;
+}
+
+/* Orders waiting for the running one */
+.sd-later {
+  list-style: none;
+  margin: 0 14px 10px;
+  padding: 0;
+  max-height: 120px;
+  overflow: auto;
+  display: grid;
+  gap: 6px;
+}
+.sd-later li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(var(--amber-rgb), 0.28);
+  background: rgba(75, 44, 31, 0.5);
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.sd-later span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* Right Command Dock */
 .sd-dock-col {
