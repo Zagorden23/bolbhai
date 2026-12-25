@@ -25,6 +25,7 @@ import KarjakOverlay from '../components/KarjakOverlay.jsx';
 import CompanionCursor from '../components/CompanionCursor.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
+import { TOOL_COUNT } from '../lib/utils.js';
 
 const CAPABILITIES = [
   {
@@ -51,7 +52,7 @@ const CAPABILITIES = [
     icon: Globe,
     tint: 'blue',
     title: 'Live Web Search, Reader & DOM Inspector',
-    text: 'Searches live indexes, extracts primary sources, inspects real webpage DOM controls, and cites every claim inline.',
+    text: 'Searches live indexes, extracts primary sources, inspects real webpage DOM controls, and cites its sources inline.',
   },
   {
     icon: Layers,
@@ -62,7 +63,7 @@ const CAPABILITIES = [
   {
     icon: Clock,
     tint: 'orange',
-    title: '24/7 Autopilot & Flight Recorder',
+    title: 'Autopilot & Flight Recorder',
     text: 'Schedule recurring briefs that reach you by email, replay saved /run routines, and download a Flight Recorder log of every step.',
   },
 ];
@@ -198,7 +199,7 @@ export default function Landing() {
                 {liveStatus ? (
                   <>
                     {liveStatus.db ? 'online' : 'database offline'} ·{' '}
-                    {liveStatus.providerConfigured ? `${liveStatus.modelCount || 5} live AI models ready` : 'Bring any free AI account'} · v{liveStatus.version}
+                    {liveStatus.providerConfigured ? `${liveStatus.modelCount} live AI models ready` : 'Bring any free AI account'} · v{liveStatus.version}
                   </>
                 ) : (
                   <>
@@ -258,7 +259,7 @@ export default function Landing() {
                     <span className="pill pill-success">Not stored</span>
                   </div>
                   <div className="sd-landing-app-row">
-                    <span>23 real agent tools</span>
+                    <span>{TOOL_COUNT} real agent tools</span>
                     <span className="pill">Active</span>
                   </div>
                   <div className="sd-landing-app-row">
@@ -293,7 +294,7 @@ export default function Landing() {
 
         <section className="stat-strip" aria-label="BolBhai capabilities">
           <div className="stat">
-            <strong>23</strong>
+            <strong>{TOOL_COUNT}</strong>
             <span>real backend & visual tools</span>
           </div>
           <div className="stat">
@@ -305,8 +306,8 @@ export default function Landing() {
             <span>screen frames stored on disk</span>
           </div>
           <div className="stat">
-            <strong>24/7</strong>
-            <span>autopilot & routines</span>
+            <strong>Free</strong>
+            <span>AI models for everyone</span>
           </div>
         </section>
 

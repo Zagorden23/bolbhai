@@ -22,12 +22,13 @@ import { BrandName, withBrand, Logo } from '../components/Logo.jsx';
 import Orrery from '../components/Orrery.jsx';
 import { api } from '../lib/api.js';
 import { useApp } from '../context/AppContext.jsx';
+import { TOOL_COUNT } from '../lib/utils.js';
 
 const POINTS = [
   { icon: Globe, title: 'Researches the live web', text: 'Cited answers from sources it actually opened and read.' },
   { icon: MonitorUp, title: 'Sees your screen & images', text: 'Share a screenshot, paste an image or capture a frame.' },
   { icon: Layers, title: 'Builds real artifacts', text: 'Dashboards, docs, SVG and code you can preview and edit.' },
-  { icon: Clock, title: 'Runs on autopilot', text: 'Schedule briefs, monitors and reports — delivered on time.' },
+  { icon: Clock, title: 'Runs on autopilot', text: 'Schedule briefs, monitors and reports, and get them by email.' },
 ];
 
 const AVATAR_TINTS = ['#bf9274', '#9de8b8', '#aac9f0', '#d8bdf5'];
@@ -664,11 +665,11 @@ export default function AuthPage({ mode = 'signin' }) {
         </div>
         <div className="auth-art-foot">
           <span className="live-dot" />
-          <span>23 agent tools</span>
+          <span>{TOOL_COUNT} agent tools</span>
           <i />
           <span>6 work modes</span>
           <i />
-          <span>24/7 autopilot</span>
+          <span>scheduled tasks</span>
           <i />
           <span>
             <AudioLines size={13} /> voice · screen · code

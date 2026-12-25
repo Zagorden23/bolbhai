@@ -853,11 +853,11 @@ export default function Autopilot() {
               <Zap size={12} /> Autopilot
             </span>
             <h1 className="page-title">
-              Your workspace, <em>working while you sleep.</em>
+              Your workspace, <em>working on a schedule.</em>
             </h1>
             <p className="page-sub">
-              Schedule briefs, monitors and research sprints. <BrandName /> runs the full agent loop on time, files every result as a chat,
-              and can email you the summary.
+              Schedule briefs, monitors and research sprints. <BrandName /> runs the full agent loop, files every result as a chat,
+              and can email you the summary. On a free server, a task that falls due while nobody uses it runs as soon as somebody opens it.
             </p>
           </div>
           <div className="page-head-actions">

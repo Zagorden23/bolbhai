@@ -2,6 +2,9 @@ export function cn(...parts) {
   return parts.filter(Boolean).join(' ');
 }
 
+/** How many tools the AI has, for the public pages. server/src/services/tools.test.js compares it with the real list. */
+export const TOOL_COUNT = 28;
+
 export function initials(name = '') {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return 'B';

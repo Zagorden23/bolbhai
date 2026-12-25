@@ -1,7 +1,8 @@
 import { test, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import dns from 'node:dns/promises';
-import { executeTool } from './tools.js';
+import { executeTool, TOOL_SPECS } from './tools.js';
+import { TOOL_COUNT } from '../../../client/src/lib/utils.js';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -30,6 +31,10 @@ function stubSearch(bing, { wiki = [], news = [] } = {}) {
   return asked;
 }
 const search = async (query) => executeTool('web_search', { query, max_results: 3 }, { mode: 'agent' });
+
+test('the public pages name the real number of tools', () => {
+  assert.equal(TOOL_COUNT, Object.keys(TOOL_SPECS).length);
+});
 
 test('web search throws away unrelated pages and asks again with the key words', async () => {
   const good = ['Monsoon in India', 'India monsoon forecast', 'Monsoon rain map'];
