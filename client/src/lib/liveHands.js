@@ -48,6 +48,17 @@ export function languageOf(text) {
   return ENGLISH.test(text) ? 'English' : "the language of the user's last sentence";
 }
 
+const ASKS_TO_SAVE =
+  /\b(?:click|press|select|tap)\s+(?:the\s+)?["'“]?save\b|\b(?:and|then|please)\s+save\b|(?:^|[.!?]\s+)save\b|\bsave\s+(?:the|this|a|my|your|draft|file|note|document|changes?)\b|सेव\s*(?:कर|करो|करना)|সেভ\s*(?:কর|করো|করুন)/i;
+const LEAVES_UNSAVED =
+  /\b(?:unsaved|without saving|do not save|don['’]t save|skip (?:the )?sav(?:e|ing))\b|मत\s*सेव|সেভ\s*করবেন\s*না/i;
+const SAVE_DONE = /\b(?:ctrl\+s|cmd\+s|save)\b/i;
+
+/** Whether the user's request explicitly requires saving (and wasn't overridden by "without saving"). */
+export function requiresSave(text) {
+  const s = String(text || '').trim();
+  return Boolean(s && ASKS_TO_SAVE.test(s) && !LEAVES_UNSAVED.test(s));
+}
 const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', move: 'Point at', drag: 'Drag', type: 'Type into', key: 'Press', scroll: 'Scroll', open: 'Open', wait: 'Wait', monitor: 'Look at monitor' };
 const describe = ({ action, target, text }) => `${DOES[action] || action || ''} ${(['key', 'open', 'monitor'].includes(action) && text) || target || text || ''}`.trim();
 const RUNNING = { status: 'Running. The next picture shows the result.' };
@@ -206,6 +217,12 @@ export function liveHands({ screen, say, on }) {
   };
 
   const finish = (call) => {
+    // Goal-completion save guard: if the user explicitly asked to save and no save step was done yet, ask once.
+    if (active && !nudged && requiresSave(order.said) && !SAVE_DONE.test(order.did)) {
+      nudged = true;
+      say.answer(call, { error: 'Not finished yet: the user asked to save, and no save step has been carried out yet. Save first, check the screen, then call finish.' }, 'WHEN_IDLE');
+      return;
+    }
     say.answer(call, { status: 'ok' }, 'SILENT');
     if (!busy && !news && !held) halt();
   };

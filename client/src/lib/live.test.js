@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { languageOf, liveHands, saidNo, saidRedirect, saidStop, saidYes } from './liveHands.js';
+import { languageOf, liveHands, requiresSave, saidNo, saidRedirect, saidStop, saidYes } from './liveHands.js';
 import { difference, pickScreen } from './liveScreen.js';
 
 /** A talk with a fake screen and a fake voice. `run(ms, loud)` lets time pass, 40 ms at a time. */
@@ -414,4 +414,27 @@ test('in a dry run the steps are only shown, and the voice says nothing was done
   await t.run(3000);
   assert.equal(t.acts()[0].dryRun, true);
   assert.match(t.turns()[0], /dry run.*Click New/s);
+});
+
+test('requiresSave detects save intent in English, Hindi, and Bengali while honoring negations', () => {
+  assert.equal(requiresSave('Edit the note and save it'), true);
+  assert.equal(requiresSave('फाइल सेव करो'), true);
+  assert.equal(requiresSave('নোটটা সেভ করো'), true);
+  assert.equal(requiresSave('Close the tab without saving'), false);
+  assert.equal(requiresSave("Don't save the changes"), false);
+  assert.equal(requiresSave('Open Notepad and write hello'), false);
+});
+
+test('finish nudges once when the user asked to save and no save step ran yet', async () => {
+  const t = talk();
+  await t.says('Write hello and save the file');
+  t.computer([{ action: 'type', target: 'editor', text: 'hello' }]);
+  t.turn();
+  await t.run(2000);
+  t.hands.call({ id: '2', name: 'finish' });
+  assert.match(t.last()[1], /asked to save/i);
+  assert.equal(t.hands.working(), true, 'first finish nudge keeps the order open');
+  t.hands.call({ id: '3', name: 'finish' });
+  assert.equal(t.last()[1], 'ok', 'second finish is never blocked forever');
+  assert.equal(t.hands.working(), false);
 });

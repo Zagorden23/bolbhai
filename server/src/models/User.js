@@ -11,6 +11,19 @@ const otpSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const locationSchema = new mongoose.Schema(
+  {
+    lat: { type: Number },
+    lon: { type: Number },
+    accuracy: { type: Number, default: null },
+    label: { type: String, default: '', maxlength: 120 },
+    timezone: { type: String, default: '', maxlength: 80 },
+    source: { type: String, enum: ['gps', 'device', 'manual'], default: 'gps' },
+    updatedAt: { type: String, default: '' },
+  },
+  { _id: false },
+);
+
 const prefsSchema = new mongoose.Schema(
   {
     defaultMode: { type: String, enum: ['chat', 'agent', 'research', 'create', 'guide', 'act'], default: 'agent' },
@@ -20,6 +33,8 @@ const prefsSchema = new mongoose.Schema(
     voice: { type: String, enum: ['female', 'male'], default: 'female' },
     memoryEnabled: { type: Boolean, default: true },
     autoScreenContext: { type: Boolean, default: false },
+    locationAccess: { type: Boolean, default: true },
+    location: { type: locationSchema, default: null },
     guardMode: { type: Boolean, default: true },
     actionSpeed: { type: String, enum: SPEEDS, default: 'balanced' },
     instructions: { type: String, default: '', maxlength: 1500 }, // the user's own wishes for how BolBhai works
@@ -68,6 +83,8 @@ userSchema.methods.toPublic = function toPublic() {
       voice: this.prefs?.voice || 'female',
       memoryEnabled: this.prefs?.memoryEnabled !== false,
       autoScreenContext: Boolean(this.prefs?.autoScreenContext),
+      locationAccess: this.prefs?.locationAccess !== false,
+      location: this.prefs?.locationAccess === false ? null : this.prefs?.location || null,
       guardMode: this.prefs?.guardMode !== false,
       actionSpeed: this.prefs?.actionSpeed || 'balanced',
       instructions: this.prefs?.instructions || '',

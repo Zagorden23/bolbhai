@@ -20,7 +20,8 @@ import { hashPassword, verifyPassword } from '../utils/crypto.js';
 import { allCatalogModels, modelChoice } from '../services/providers.js';
 import { EFFORTS, SPEEDS } from '../services/effort.js';
 import { VOICES } from '../services/voice.js';
-import { cloudAvailable, eraseCloud } from '../services/cloudComputer.js';
+import { cloudAvailable, eraseCloud, syncCloudLocation } from '../services/cloudComputer.js';
+import { normalizeLocation, reverseGeocode } from '../services/location.js';
 import { COMPUTER_MODES } from '../services/computers.js';
 import { log } from '../utils/logger.js';
 import { isProd, SESSION_COOKIE } from '../config.js';
@@ -97,12 +98,27 @@ accountRouter.patch(
       prefs.actionSpeed = b.actionSpeed;
     }
     if (b.instructions !== undefined) prefs.instructions = cleanString(b.instructions, 1500);
-    for (const key of ['voiceOutput', 'memoryEnabled', 'autoScreenContext', 'guardMode']) {
+    for (const key of ['voiceOutput', 'memoryEnabled', 'autoScreenContext', 'guardMode', 'locationAccess']) {
       if (b[key] !== undefined) prefs[key] = Boolean(b[key]);
+    }
+    if (prefs.locationAccess === false) {
+      prefs.location = null;
+    } else if (b.location !== undefined) {
+      if (b.location === null) {
+        prefs.location = null;
+      } else {
+        const loc = normalizeLocation(b.location);
+        if (!loc) throw new HttpError(400, 'Invalid location coordinates.');
+        if (!loc.label) loc.label = await reverseGeocode(loc.lat, loc.lon);
+        prefs.location = loc;
+      }
     }
     req.user.prefs = prefs;
     req.user.markModified('prefs');
     await req.user.save();
+    if (prefs.locationAccess !== false && prefs.location) {
+      syncCloudLocation(req.user, prefs.location).catch(() => {});
+    }
     res.json({ user: req.user.toPublic() });
   }),
 );

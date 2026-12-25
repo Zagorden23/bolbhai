@@ -40,6 +40,13 @@ export function matchInstant(text, { lastScroll = null, pointer = null, now = Da
     return scroll(`Scroll ${lastScroll.direction} again`, lastScroll.direction, amount);
   }
 
+  // "scroll back" / "undo scroll" / "undo": reverse the last scroll while it is still fresh.
+  if (/^(?:scroll back|undo scroll|undo last scroll|undo)$/.test(s)) {
+    if (!lastScroll || now - lastScroll.at > 30_000) return null;
+    const opposite = lastScroll.direction === 'up' ? 'down' : 'up';
+    return scroll(`Undo scroll (${opposite})`, opposite, lastScroll.amount);
+  }
+
   // "page down", "next page", "go to the next screen"
   const pageDir = /^(page (up|down)|next page|previous page|another page|one more page|(go|move|scroll) (up|down) (a |one |half |full |the )?(page|screen)|(go|move|scroll) (up|down) page)$/;
   const page = pageDir.exec(s);

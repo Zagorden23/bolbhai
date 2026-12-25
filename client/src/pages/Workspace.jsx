@@ -46,6 +46,7 @@ import KarjakOverlay from '../components/KarjakOverlay.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api, followRun, newRunId, streamChat } from '../lib/api.js';
 import { screenSharing } from '../lib/deviceControl.js';
+import { cachedLocation } from '../lib/location.js';
 import { modelName } from '../lib/models.js';
 import { startDictation } from '../lib/voice.js';
 import VoiceWaveform from '../components/VoiceWaveform.jsx';
@@ -1067,6 +1068,9 @@ export default function Workspace() {
                 effort,
                 attachments: ready.map((a) => a.id),
                 timezone: localTimezone(),
+                ...(user?.prefs?.locationAccess !== false && (cachedLocation() || user?.prefs?.location)
+                  ? { location: cachedLocation() || user.prefs.location }
+                  : {}),
               },
               watch,
             ));

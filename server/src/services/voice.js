@@ -5,6 +5,7 @@ import { Message } from '../models/Message.js';
 import { HttpError } from '../utils/validate.js';
 import { computerMode, deviceList, deviceNotes, listDevices } from './computers.js';
 import { describeHabits, habitsOf } from './habits.js';
+import { describeLocationContext, effectiveLocation } from './location.js';
 import { ownGoogleKey } from './ownAi.js';
 import { streamChat } from './providers.js';
 import { TOOL_SPECS } from './tools.js';
@@ -22,7 +23,7 @@ const LIVE_MODELS = [
 const PLACE = { type: 'NUMBER', description: 'From 0 to 1000.' };
 
 /** The finders of the chat, for the voice. What they find appears on the user's screen (KarjakCapsule). */
-export const VOICE_FINDERS = ['find_papers', 'find_file', 'play_video'];
+export const VOICE_FINDERS = ['find_papers', 'find_file', 'play_video', 'get_weather'];
 
 /** A tool's parameters the way the voice service writes them: STRING instead of string. */
 const spoken = ({ type, items, properties, ...rest }) => ({
@@ -189,7 +190,7 @@ function screenRules(user, devices) {
   ].filter(Boolean);
 }
 
-function instructions({ user, now, devices, memories, habits, mood, soFar = [] }) {
+function instructions({ user, now, timezone, location, devices, memories, habits, mood, soFar = [] }) {
   const rules = memories.filter((m) => m.category === 'instruction');
   const known = memories.filter((m) => m.category !== 'instruction');
   return [
@@ -211,12 +212,13 @@ function instructions({ user, now, devices, memories, habits, mood, soFar = [] }
     '## What you can do',
     '- The user talks to you so that they do not have to do it themselves. Get it for them and never tell them to open a browser or to search for it. When they say that something is wrong, put it right at once, in another way than before.',
     '- find_papers for research papers, find_file for a PDF, a presentation, a book or any other document, play_video for a song or video. Say a short "one moment" and call it at once, on any device. The user then sees the result on the screen, with links and buttons. Say in one or two sentences what you found, and never read out links or a whole list. A song or video starts with one tap on its button, on a phone in the YouTube app: say that it is ready. When they want it on a connected computer, open its link there with the computer tool, action open.',
+    '- get_weather for current local time, live weather, and multi-day forecasts. Call it directly with no arguments for the user\'s current location (or with `place` for another city) and speak the current temperature, condition, and forecast concisely.',
     '- web_search for anything recent or uncertain, and for the address of a website. Say a short "let me check" first. Never invent facts, and trust recent results more than your memory.',
     '- start_task for work that is not done with the mouse, such as a document, a page or long research. Then say that you started it in Karjak Live. Never claim that something is done unless a picture, a tool or a report said so.',
     '- stop_task when the user wants running work to stop. Never say that you stop something without calling it.',
     ...screenRules(user, devices),
     '',
-    `It is ${now.toFormat('cccc, d LLLL yyyy, h:mm a')} for the user.`,
+    describeLocationContext({ location, timezone, now, locationAccess: user.prefs?.locationAccess !== false }),
     rules.length ? `\n## What the user has taught you, newest first. Follow it every time. Where two rules disagree, the newer one counts\n${rules.map((m) => `- ${m.content}`).join('\n')}` : '',
     known.length ? `\n## What you remember about the user\n${known.map((m) => `- ${m.content}`).join('\n')}` : '',
     habits ? `\n${habits}` : '',
@@ -226,7 +228,7 @@ function instructions({ user, now, devices, memories, habits, mood, soFar = [] }
 }
 
 /** Creates a pass for one voice call. The browser talks to Google with it, so the API key never leaves the server. */
-export async function createVoicePass({ user, timezone, attempt = 0, conversationId = null }) {
+export async function createVoicePass({ user, timezone, location = null, attempt = 0, conversationId = null }) {
   // The user's own key first, which has limits of its own.
   const keys = [await ownGoogleKey(user._id), GEMINI_API_KEY].filter(Boolean);
   if (!keys.length) throw new HttpError(503, 'Voice talk needs a Gemini API key on this server.', 'no_provider');
@@ -236,6 +238,7 @@ export async function createVoicePass({ user, timezone, attempt = 0, conversatio
 
   const now = DateTime.now().setZone(timezone);
   const devices = await listDevices(user);
+  const resolvedLocation = effectiveLocation(user, location, devices);
   const learning = user.prefs?.memoryEnabled !== false;
   let context = { memories: [], habits: '', mood: '' };
   if (learning) {
@@ -268,7 +271,7 @@ export async function createVoicePass({ user, timezone, attempt = 0, conversatio
           mediaResolution: 'MEDIA_RESOLUTION_HIGH', // the smaller sizes make the text on a screen unreadable
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: live.voices[voice] } } },
         },
-        systemInstruction: { parts: [{ text: instructions({ user, now, devices, ...context, soFar: soFar.reverse() }) }] },
+        systemInstruction: { parts: [{ text: instructions({ user, now, timezone, location: resolvedLocation, devices, ...context, soFar: soFar.reverse() }) }] },
         tools: [{ functionDeclarations: learning ? TOOLS : TOOLS.filter((t) => t.name !== 'save_memory') }],
         inputAudioTranscription: {},
         outputAudioTranscription: {},

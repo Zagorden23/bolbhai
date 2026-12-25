@@ -15,6 +15,7 @@ import {
   Laptop,
   Layers,
   Loader2,
+  MapPin,
   Mic,
   MonitorOff,
   MonitorUp,
@@ -45,6 +46,7 @@ import { api, followRun, newRunId, streamChat } from '../lib/api.js';
 import { laterOrder } from '../lib/instantCommands.js';
 import { screenSharing } from '../lib/deviceControl.js';
 import { blindfold, setBlindfold, shareLive } from '../lib/liveScreen.js';
+import { cachedLocation, syncBrowserLocation } from '../lib/location.js';
 import { useComputer } from '../lib/useComputer.js';
 import { EFFORTS } from '../lib/models.js';
 import { cn, formatDuration, localTimezone, speakText, timeAgo } from '../lib/utils.js';
@@ -229,13 +231,15 @@ function injectBridge(html) {
 
 export default function KarjakStudio() {
   const location = useLocation();
-  const { user, meta, notify } = useApp();
+  const { user, setUser, meta, notify } = useApp();
 
   const [mode, setMode] = useState(location.state?.launchMode || 'act');
   const [effort, setEffort] = useState(user?.prefs?.effort || 'auto');
   const [lastModel, setLastModel] = useState('');
   const [guardMode, setGuardMode] = useState(user?.prefs?.guardMode !== false);
   const [voiceOut, setVoiceOut] = useState(Boolean(user?.prefs?.voiceOutput));
+  const [geoBusy, setGeoBusy] = useState(false);
+  const [nowClock, setNowClock] = useState(() => new Date());
   const [dockTab, setDockTab] = useState('live');
 
   // Stage state: 'sandbox' | 'screen'
@@ -290,9 +294,17 @@ export default function KarjakStudio() {
 
   useEffect(() => {
     document.title = 'Karjak Live · BolBhai';
+    const tick = setInterval(() => setNowClock(new Date()), 30_000);
+    if (user?.prefs?.locationAccess !== false) {
+      syncBrowserLocation({ prompt: false }).then((res) => {
+        if (res?.user) setUser(res.user);
+      });
+    }
     return () => {
+      clearInterval(tick);
       document.title = 'BolBhai — The autonomous AI workspace';
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /* Load HTML library artifacts, timeline & routines */
@@ -808,7 +820,20 @@ export default function KarjakStudio() {
       await (resume
         ? followRun(runId, watch)
         : streamChat(
-            { runId, conversationId, message: trimmed, mode: activeMode, effort: activeEffort, guardMode, timezone: localTimezone(), inlineFrame, screenContext },
+            {
+              runId,
+              conversationId,
+              message: trimmed,
+              mode: activeMode,
+              effort: activeEffort,
+              guardMode,
+              timezone: localTimezone(),
+              ...(user?.prefs?.locationAccess !== false && (cachedLocation() || user?.prefs?.location)
+                ? { location: cachedLocation() || user.prefs.location }
+                : {}),
+              inlineFrame,
+              screenContext,
+            },
             watch,
           ));
     } catch (err) {
@@ -971,6 +996,31 @@ export default function KarjakStudio() {
             {visionHeld ? <EyeOff size={14} /> : <Eye size={14} />}
             {visionHeld ? 'Blindfold ON' : 'Vision Live'}
           </button>
+          {user?.prefs?.locationAccess !== false ? (
+            <button
+              type="button"
+              className={cn('btn btn-sm', user?.prefs?.location ? 'btn-outline' : 'btn-ghost')}
+              disabled={geoBusy}
+              onClick={async () => {
+                setGeoBusy(true);
+                const res = await syncBrowserLocation({ prompt: true });
+                setGeoBusy(false);
+                if (res?.error) notify(res.error, 'error');
+                else if (res?.user) {
+                  setUser(res.user);
+                  notify(`GPS synced: ${res.location?.label || 'Location ready'} (Voice, Chat & Cloud)`, 'success');
+                }
+              }}
+              title={
+                user?.prefs?.location?.label
+                  ? `GPS active: ${user.prefs.location.label} — click to refresh`
+                  : 'Share your browser GPS with Voice, Chat, Weather, and Cloud Computer'
+              }
+            >
+              {geoBusy ? <Loader2 size={13} className="spin" /> : <MapPin size={13} />}
+              {user?.prefs?.location?.label ? user.prefs.location.label.split(',')[0] : 'Share GPS'}
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn btn-ghost btn-sm"
@@ -1056,6 +1106,9 @@ export default function KarjakStudio() {
             </div>
 
             <div className="sd-stage-hud">
+              <span className="sd-hud-chip" title={localTimezone()}>
+                <Clock size={12} /> {nowClock.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+              </span>
               <span className="sd-hud-chip is-zero">
                 <ShieldCheck size={12} /> BolBhai stores no pictures
               </span>

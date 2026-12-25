@@ -5,6 +5,7 @@ import { needsApproval, requestApproval } from './safetyGate.js';
 import { cloudAvailable } from './cloudComputer.js';
 import { isDocument, readDocument } from './docText.js';
 import { computerMode, deviceList, deviceNotes, listDevices } from './computers.js';
+import { describeLocationContext, effectiveLocation } from './location.js';
 import { fileQuestion } from './pcFiles.js';
 import { openRouterKey } from './openRouter.js';
 import { ownModels } from './ownAi.js';
@@ -20,6 +21,7 @@ import { Artifact } from '../models/Artifact.js';
 import { Routine } from '../models/Routine.js';
 import { AuditEvent } from '../models/AuditEvent.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
+import { redact } from '../utils/redact.js';
 import { truncate, cleanString } from '../utils/validate.js';
 
 // Ceilings, not targets: a run ends as soon as the work is done. Act needs the most room: real desktop work is one
@@ -95,7 +97,10 @@ const SELF_CHECK =
   'Before this goes out, check your last answer against the original request. Look for wrong facts, missed parts and broken code, and use tools if you need to verify something. If it is complete and correct, reply with only: OK. Otherwise reply with only the correction the user needs.';
 
 export function recordAudit(userId, payload) {
-  AuditEvent.create({ userId, ...payload }).catch(() => {});
+  const safe = { ...payload };
+  if (typeof safe.title === 'string') safe.title = redact(safe.title);
+  if (typeof safe.detail === 'string') safe.detail = redact(safe.detail);
+  AuditEvent.create({ userId, ...safe }).catch(() => {});
 }
 
 function formatMemories(memories) {
@@ -148,7 +153,7 @@ const STAGE_RULES = [
   '- In ACT mode: you may combine `annotate_screen` (to show intent) with `karjak_cursor_action` (to move the AI Companion Cursor and click/type/select/scroll on interactive stage elements). When the user wants an interactive web tool, dashboard, or app built and operated live, create an HTML artifact with `create_artifact` and interact with it cleanly.',
 ];
 
-export async function buildSystemPrompt({ user, mode, effort, timezone, screenContext, desktopAllowed, unattended, held }) {
+export async function buildSystemPrompt({ user, mode, effort, timezone, location = null, screenContext, desktopAllowed, unattended, held }) {
   const now = DateTime.now().setZone(timezone);
   const memoryEnabled = user.prefs?.memoryEnabled !== false;
   let memories = [];
@@ -170,10 +175,11 @@ export async function buildSystemPrompt({ user, mode, effort, timezone, screenCo
   }
 
   const devices = unattended ? [] : await listDevices(user).catch(() => []);
+  const resolvedLocation = effectiveLocation(user, location, devices);
   const lines = [
     'You are BolBhai — a real-time, screen-aware autonomous AI agent. You see live screens, project interactive on-screen visual annotations, operate interfaces with your dedicated companion cursor, research the live web, run sandboxed JavaScript, build complete working apps/artifacts, remember user context, and automate recurring tasks.',
     '',
-    `Current date & time: ${now.toFormat('cccc, LLLL d, yyyy • h:mm a')} (${now.zoneName}; IANA zone: ${timezone}).`,
+    describeLocationContext({ location: resolvedLocation, timezone, now, locationAccess: user.prefs?.locationAccess !== false }),
     `User: ${user.name}.`, // not the email address: the AI does not need it, and free models may keep what they read
     `Mode: ${mode.toUpperCase()} — ${MODE_BLURB[mode] || MODE_BLURB.agent}`,
     `Effort: ${effort.replace('_', ' ')} — ${EFFORT_BLURB[effort]}`,
@@ -279,6 +285,8 @@ export function summarizePreview(name, args, result) {
       return d.count ? `${d.count} file${d.count === 1 ? '' : 's'} for “${truncate(args.query || '', 60)}”` : 'No file found';
     case 'play_video':
       return d.videos?.[0]?.title || 'No video found';
+    case 'get_weather':
+      return d.weather ? `${d.weather.location}: ${d.weather.current?.tempC ?? '—'}°C · ${d.weather.current?.condition || ''}` : 'Weather checked';
     case 'read_url':
       return `${d.title || d.source || 'Page'} · ${d.chars ?? 0} chars`;
     case 'web_inspect_dom':
@@ -410,6 +418,7 @@ export async function runAgent({
   screenContext = null,
   held = { kind: 'computer', os: '' },
   timezone = 'UTC',
+  location = null,
   signal,
   emit = () => {},
 }) {
@@ -439,7 +448,7 @@ export async function runAgent({
 
   let systemPrompt;
   try {
-    systemPrompt = await buildSystemPrompt({ user, mode, effort, timezone: tz, screenContext, desktopAllowed, unattended, held });
+    systemPrompt = await buildSystemPrompt({ user, mode, effort, timezone: tz, location, screenContext, desktopAllowed, unattended, held });
   } catch {
     systemPrompt = 'You are BolBhai, a real-time screen-aware autonomous AI agent.';
   }
@@ -537,6 +546,7 @@ export async function runAgent({
     noAccount: needsNoAccount(userText),
     mode,
     timezone: tz,
+    location,
     model, // the user's choice ('' = Auto), so schedules the agent creates are not pinned to today's model
     signal,
     emit,

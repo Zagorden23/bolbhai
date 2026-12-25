@@ -52,10 +52,12 @@ const TOKEN = String(link.token || '');
 const CSHARP = String.raw`
 using System;
 using System.Collections.Generic;
+using System.Device.Location;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -64,6 +66,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
+using UIA = System.Windows.Automation;
 
 public static class BB {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -100,15 +103,102 @@ public static class BB {
   [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
   static readonly Regex Games = new Regex(@"^(VALORANT|cs2|csgo|League of Legends|Fortnite|r5apex|TslGame|RainbowSix|cod\d*$|FC ?\d\d|FIFA ?\d\d|Overwatch|RustClient|EscapeFromTarkov|destiny2|GenshinImpact|RobloxPlayer)", RegexOptions.IgnoreCase);
 
+  static string FocusApp() {
+    try {
+      uint id;
+      GetWindowThreadProcessId(GetForegroundWindow(), out id);
+      if (id == 0) return "";
+      using (var p = Process.GetProcessById((int)id)) return p.ProcessName ?? "";
+    } catch { return ""; }
+  }
+
+  // Bounded read-only Windows Location query (returns "lat lon acc" or "" if Location Services is off/unavailable).
+  static string Geo() {
+    try {
+      using (var w = new GeoCoordinateWatcher(GeoPositionAccuracy.Default)) {
+        w.TryStart(false, TimeSpan.FromMilliseconds(1500));
+        var sw = Stopwatch.StartNew();
+        while (w.Position.Location.IsUnknown && sw.ElapsedMilliseconds < 1500 && w.Permission != GeoPositionPermission.Denied)
+          Thread.Sleep(75);
+        var c = w.Position.Location;
+        if (c.IsUnknown || double.IsNaN(c.Latitude) || double.IsNaN(c.Longitude)) return "";
+        double acc = double.IsNaN(c.HorizontalAccuracy) ? 0 : c.HorizontalAccuracy;
+        return string.Format(CultureInfo.InvariantCulture, "{0:F5} {1:F5} {2:F0}", c.Latitude, c.Longitude, acc);
+      }
+    } catch { return ""; }
+  }
+
   // Anti-cheat programs can ban a player for clicks, keys or drawings that come from another program.
   static void NotInGame() {
-    uint id;
     int state;
-    GetWindowThreadProcessId(GetForegroundWindow(), out id);
-    string name = "";
-    try { using (var p = Process.GetProcessById((int)id)) name = p.ProcessName; } catch (ArgumentException) { }
+    string name = FocusApp();
     if (Games.IsMatch(name) || (SHQueryUserNotificationState(out state) == 0 && state == 3))
       throw new Exception("A game is open in front. BolBhai never clicks, types or draws in games, because their anti-cheat programs can ban the player for that. Ask the user to leave the game first.");
+  }
+
+  // Read-only UIA focus check: never reads ValuePattern or TextPattern.
+  static bool IsPasswordFocused() {
+    try {
+      var el = UIA.AutomationElement.FocusedElement;
+      return el != null && el.Current.IsPassword;
+    } catch { return false; }
+  }
+
+  static readonly HashSet<int> InteractiveControlTypes = new HashSet<int> {
+    UIA.ControlType.Button.Id, UIA.ControlType.Hyperlink.Id, UIA.ControlType.TabItem.Id,
+    UIA.ControlType.MenuItem.Id, UIA.ControlType.CheckBox.Id, UIA.ControlType.RadioButton.Id,
+    UIA.ControlType.Edit.Id, UIA.ControlType.ComboBox.Id, UIA.ControlType.Slider.Id, UIA.ControlType.ListItem.Id
+  };
+
+  // Bounded read-only UIA scan of visible interactive controls in the foreground window (150ms cap, max 40).
+  // Password controls are skipped before reading their Name; ValuePattern/TextPattern are never accessed.
+  static string Controls() {
+    if (A.Width <= 0 || A.Height <= 0) return "";
+    var hwnd = GetForegroundWindow();
+    if (hwnd == IntPtr.Zero) return "";
+    var sb = new StringBuilder();
+    try {
+      var root = UIA.AutomationElement.FromHandle(hwnd);
+      if (root == null) return "";
+      var walker = UIA.TreeWalker.ControlViewWalker;
+      var queue = new Queue<Tuple<UIA.AutomationElement, int>>();
+      queue.Enqueue(Tuple.Create(root, 0));
+      var sw = Stopwatch.StartNew();
+      int count = 0, visited = 0;
+      while (queue.Count > 0 && count < 40 && visited < 250 && sw.ElapsedMilliseconds < 150) {
+        var item = queue.Dequeue();
+        var el = item.Item1;
+        int depth = item.Item2;
+        visited++;
+        try {
+          var cur = el.Current;
+          if (cur.IsPassword) continue;
+          if (!cur.IsOffscreen && InteractiveControlTypes.Contains(cur.ControlType.Id)) {
+            var r = cur.BoundingRectangle;
+            if (!r.IsEmpty && !double.IsNaN(r.X) && !double.IsInfinity(r.X) && r.Width >= 4 && r.Height >= 4) {
+              double left = r.Left - A.X, top = r.Top - A.Y;
+              if (left + r.Width > 0 && top + r.Height > 0 && left < A.Width && top < A.Height) {
+                int nx = Math.Max(0, Math.Min(1000, (int)Math.Round(left * 1000.0 / A.Width)));
+                int ny = Math.Max(0, Math.Min(1000, (int)Math.Round(top * 1000.0 / A.Height)));
+                int nw = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Width * 1000.0 / A.Width)));
+                int nh = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Height * 1000.0 / A.Height)));
+                string role = (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "");
+                string name = (cur.Name ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (name.Length > 80) name = name.Substring(0, 80);
+                sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\n');
+                count++;
+              }
+            }
+          }
+          if (depth < 10) {
+            for (var child = walker.GetFirstChild(el); child != null && visited < 250 && sw.ElapsedMilliseconds < 150; child = walker.GetNextSibling(child)) {
+              queue.Enqueue(Tuple.Create(child, depth + 1));
+            }
+          }
+        } catch { }
+      }
+    } catch { }
+    return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
   }
 
   static string Pos() { POINT p; GetCursorPos(out p); return (p.X - A.X) + " " + (p.Y - A.Y); }
@@ -281,6 +371,8 @@ public static class BB {
   }
 
   static void TypeText(string text) {
+    if (IsPasswordFocused())
+      throw new Exception("A password field is focused. BolBhai never reads or types into password fields — please enter it yourself.");
     foreach (char c in text) {
       if (c == '\r') continue;
       if (c == '\n') Send(Key(0x0D, 0, 0), Key(0x0D, 0, 2));
@@ -500,11 +592,20 @@ public static class BB {
     Forms.Application.Run();
   }
 
+  static void ClearMarks() {
+    if (marks != null) {
+      try { marks.BeginInvoke((Action)(() => marks.Hide())); } catch { }
+    }
+  }
+
   static void WatchEsc() {
     bool wasDown = false;
     while (true) {
       bool down = (GetAsyncKeyState(0x1B) & 0x8000) != 0;
-      if (down && !wasDown && DateTime.UtcNow.Ticks > Interlocked.Read(ref suppressEscUntil)) Emit("ESC");
+      if (down && !wasDown && DateTime.UtcNow.Ticks > Interlocked.Read(ref suppressEscUntil)) {
+        ClearMarks();
+        Emit("ESC");
+      }
       wasDown = down;
       Thread.Sleep(DateTime.UtcNow.Ticks - Interlocked.Read(ref lastStep) < TimeSpan.FromMinutes(10).Ticks ? 25 : 500); // spares the battery
     }
@@ -540,6 +641,10 @@ public static class BB {
           case "mark": before = Tiny(); break;
           case "quiet": Quiet(int.Parse(p[1])); break;
           case "draw": Draw(B64(p[1]), int.Parse(p[2])); break;
+          case "clear": ClearMarks(); break;
+          case "focus": res = FocusApp(); break;
+          case "geo": res = Geo(); break;
+          case "controls": res = Controls(); break;
           case "say": Say(B64(p[1])); break;
           case "move": Glide(int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3])); res = Pos(); break;
           case "click": Click(int.Parse(p[1]), int.Parse(p[2]), p[3], int.Parse(p[4]), int.Parse(p[5])); res = Pos(); break;
@@ -564,7 +669,7 @@ public static class BB {
 const PS_SCRIPT = `$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $program = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadLine()))
-Add-Type -TypeDefinition $program -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Linq, System.Core, Microsoft.CSharp
+Add-Type -TypeDefinition $program -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Linq, System.Core, Microsoft.CSharp, WindowsBase, UIAutomationClient, UIAutomationTypes, System.Device
 [BB]::Run($env:BOLBHAI_TRAY)`;
 
 /** With `startCommand` (what starts this bridge at sign-in, if you choose that) there is an icon next to the clock. */
@@ -714,14 +819,19 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
   let doubted = ''; // the place of a click that was held back because the screen had changed there
   const takenBack = new Set(); // ids of commands that BolBhai does not want any more
   const px = (n, size) => Math.max(0, Math.min(size - 1, Math.round((Number(n) / 1000) * size)));
-  const isActing = ({ action }) => action !== 'screenshot' && action !== 'wait';
+  const isActing = ({ action }) => action !== 'screenshot' && action !== 'wait' && action !== 'controls' && action !== 'clear_marks';
 
   async function screenshot(cmd) {
     const shot = (cmd.remote || cmd.steps) && backend.view ? await backend.view(cmd.have) : await backend.screenshot();
     const at = await backend.cursor();
     if (at && !baseline) baseline = at;
     const { width, height } = backend.screen;
-    return { ...shot, cursor: at ? { x: Math.round((at[0] / width) * 1000), y: Math.round((at[1] / height) * 1000) } : null };
+    const frontmostApp = backend.focusApp ? await backend.focusApp().catch(() => '') : '';
+    return {
+      ...shot,
+      cursor: at ? { x: Math.round((at[0] / width) * 1000), y: Math.round((at[1] / height) * 1000) } : null,
+      ...(frontmostApp ? { frontmostApp } : {}),
+    };
   }
 
   /** Waits while the user uses the mouse and keyboard. False when they go on for long, or want no more of this. */
@@ -770,7 +880,11 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
     const y = px(step.y, height);
     switch (a) {
       case 'screenshot':
+      case 'controls':
       case 'wait':
+        break;
+      case 'clear_marks':
+        await backend.clearMarks?.();
         break;
       case 'move':
         await backend.move(x, y, glide);
@@ -813,6 +927,15 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
   }
 
   async function run(cmd) {
+    if (!cmd.steps && cmd.action === 'clear_marks') {
+      await backend.clearMarks?.();
+      return { ok: true };
+    }
+    if (!cmd.steps && cmd.action === 'controls') {
+      const controls = backend.controls ? await backend.controls() : [];
+      const frontmostApp = backend.focusApp ? await backend.focusApp().catch(() => '') : '';
+      return { ok: true, controls, ...(frontmostApp ? { frontmostApp } : {}) };
+    }
     const steps = cmd.steps || [cmd];
     const pace = PACE[cmd.pace] || PACE.balanced;
     // cmd.remote is the user themselves, from another of their devices: the takeover rules are not for them.
@@ -967,6 +1090,27 @@ export function markLines(marks, { width, height }) {
     .join('\n');
 }
 
+/** Parses base64-decoded UIA TSV rows into reading-order numbered controls (0-1000), skipping password fields. */
+export function parseControlsTsv(raw, max = 40) {
+  const clamp = (v, min = 0) => Math.max(min, Math.min(1000, Math.round(Number(v) || 0)));
+  const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, n);
+  const items = [];
+  for (const line of String(raw || '').split(/\r?\n/)) {
+    if (!line) continue;
+    const [roleRaw, nameRaw, xRaw, yRaw, wRaw, hRaw] = line.split('\t');
+    const role = clean(roleRaw, 32);
+    if (!role || /password/i.test(role)) continue;
+    const name = clean(nameRaw, 80);
+    const x = clamp(xRaw, 0);
+    const y = clamp(yRaw, 0);
+    const w = clamp(wRaw, 1);
+    const h = clamp(hRaw, 1);
+    items.push({ role, name, x, y, w, h });
+  }
+  items.sort((a, b) => Math.floor(a.y / 18) - Math.floor(b.y / 18) || a.x - b.x);
+  return items.slice(0, max).map((c, idx) => ({ n: idx + 1, ...c }));
+}
+
 export function windowsBackend(native, screen) {
   const start = (target) => native.call(`open ${b64(target)}`);
   return {
@@ -997,6 +1141,14 @@ export function windowsBackend(native, screen) {
     quiet: (ms) => native.call(`quiet ${ms}`),
     say: (text) => native.call(`say ${b64(`BolBhai: ${text}`)}`).catch(() => {}), // only a note; the step itself says what is wrong
     draw: (marks, ms) => native.call(`draw ${b64(markLines(marks, screen))} ${ms}`),
+    clearMarks: () => native.call('clear'),
+    focusApp: () => native.call('focus').catch(() => ''),
+    geo: async () => {
+      const raw = await native.call('geo').catch(() => '');
+      const [lat, lon, acc] = String(raw || '').trim().split(/\s+/).map(Number);
+      return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon, accuracy: Number.isFinite(acc) ? acc : 0 } : null;
+    },
+    controls: async () => parseControlsTsv(Buffer.from(await native.call('controls'), 'base64').toString('utf8')),
     cursor: async () => (await native.call('pos')).split(' ').map(Number),
     idle: async () => Number(await native.call('idle')),
     move: (x, y, glide = 0) => native.call(`move ${x} ${y} ${glide}`),
@@ -2190,6 +2342,10 @@ async function main() {
 
   /** Marks on the screen, or a part of it seen large. */
   const look = async (cmd) => {
+    if (cmd.action === 'clear_marks') {
+      await backend.clearMarks?.();
+      return { ok: true };
+    }
     if (!backend[cmd.action]) throw new Error('This device cannot do that.');
     if (cmd.action === 'draw') {
       await backend.draw(cmd.marks || [], Math.max(1000, Math.min(120_000, Number(cmd.ms) || 20_000)));
@@ -2214,7 +2370,10 @@ async function main() {
 
   // steady: this bridge asks for the next step while it still works on one, so BolBhai always knows that it is there.
   // live: it takes several steps at once, drags, and ends a command in the middle. marks: it can draw on its screen.
-  const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&steady=1&live=1&marks=${backend.draw ? 1 : 0}&still=${backend.still ? 1 : 0}&monitors=${screen.monitors || 1}&boot=${crypto.randomUUID()}`;
+  const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } })();
+  const geo = await backend.geo?.().catch(() => null);
+  const geoParams = `${tz ? `&tz=${encodeURIComponent(tz)}` : ''}${geo ? `&lat=${geo.lat}&lon=${geo.lon}&acc=${geo.accuracy || 0}` : ''}`;
+  const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&steady=1&live=1&marks=${backend.draw ? 1 : 0}&still=${backend.still ? 1 : 0}&monitors=${screen.monitors || 1}&boot=${crypto.randomUUID()}${geoParams}`;
   let backoff = 1000;
   let announced = false;
   let work = Promise.resolve();
@@ -2242,7 +2401,7 @@ async function main() {
         run.takeBack(cmd.of);
         continue;
       }
-      if (cmd.action === 'draw' || cmd.action === 'zoom') {
+      if (cmd.action === 'draw' || cmd.action === 'zoom' || cmd.action === 'clear_marks') {
         // Beside the steps: it changes nothing on the device.
         look(cmd)
           .catch((err) => ({ ok: false, error: err.message }))

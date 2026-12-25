@@ -3,7 +3,9 @@ import rateLimit from 'express-rate-limit';
 import { requireAuth } from '../middleware/auth.js';
 import { log } from '../utils/logger.js';
 import { HttpError, asyncHandler } from '../utils/validate.js';
-import { cloudPass, cloudScreenshot, cloudStatus, eraseCloud, pauseCloud, startCloud } from '../services/cloudComputer.js';
+import { cloudPass, cloudScreenshot, cloudStatus, eraseCloud, pauseCloud, startCloud, syncCloudLocation } from '../services/cloudComputer.js';
+import { rememberLocation } from '../services/location.js';
+import { normalizeTimezone } from '../utils/scheduleUtils.js';
 
 export const cloudRouter = Router();
 cloudRouter.use(requireAuth);
@@ -52,6 +54,18 @@ cloudRouter.post(
   asyncHandler(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(await cloudPass(req.user, Boolean(req.body?.control)));
+  }),
+);
+
+// Sync browser/device GPS coordinates into the user's running cloud computer Chrome session.
+cloudRouter.post(
+  '/location',
+  asyncHandler(async (req, res) => {
+    const tz = req.body?.timezone ? normalizeTimezone(req.body.timezone) : '';
+    const loc = await rememberLocation(req.user, req.body, tz);
+    if (!loc) throw new HttpError(400, req.user.prefs?.locationAccess === false ? 'Location access is turned off in Settings.' : 'Valid latitude and longitude are required.');
+    const synced = await syncCloudLocation(req.user, loc);
+    res.json({ ok: true, synced, location: loc });
   }),
 );
 

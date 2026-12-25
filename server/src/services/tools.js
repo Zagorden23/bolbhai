@@ -6,12 +6,13 @@ import { Schedule } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
 import { cloudCommand } from './cloudComputer.js';
-import { computerMode, deviceId } from './computers.js';
+import { computerMode, deviceId, listDevices } from './computers.js';
+import { effectiveLocation, fetchWeather, geocodePlace } from './location.js';
 import { isDocument, MAX_DOCUMENT, readDocument } from './docText.js';
 import { readHtml } from './pageText.js';
 import { implFindPapers } from './papers.js';
 import { implFiles } from './pcFiles.js';
-import { requestApproval } from './safetyGate.js';
+import { deniedShellReason, requestApproval } from './safetyGate.js';
 import { sendDesktopCommand } from './desktopBridge.js';
 import { implWebSearch, readElsewhere } from './search.js';
 import { NO_PICTURES, picturesAllowed } from './traffic.js';
@@ -113,6 +114,17 @@ export const TOOL_SPECS = {
       type: 'object',
       properties: { query: { type: 'string', description: 'Name of the song or video, with singer, film or channel if known, e.g. "Kesariya Arijit Singh".' } },
       required: ['query'],
+    },
+  },
+  get_weather: {
+    description:
+      'Get the exact current local time, live weather conditions, and multi-day forecast (up to 7 days). Omit `place` to use the user\'s live GPS/device location automatically; pass `place` (city or region name) only when asking about another location.',
+    parameters: {
+      type: 'object',
+      properties: {
+        place: { type: 'string', description: 'Optional city/region name (e.g. "Kolkata" or "Tokyo"). Leave empty for the user\'s current location.' },
+        days: { type: 'integer', description: 'Number of forecast days (1-7). Default 3.' },
+      },
     },
   },
   run_javascript: {
@@ -304,7 +316,7 @@ export const TOOL_SPECS = {
       properties: {
         action: {
           type: 'string',
-          enum: ['screenshot', 'click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'open', 'monitor', 'wait'],
+          enum: ['screenshot', 'controls', 'clear_marks', 'click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'open', 'monitor', 'wait'],
         },
         computer: { type: 'string', enum: ['own', 'cloud'], description: 'own = one of the user\'s real computers or phones, cloud = their cloud computer. Left out: the one the user selected.' },
         device: { type: 'string', description: 'With computer "own": the name of the connected computer or phone to use. Left out: the selected one.' },
@@ -395,7 +407,7 @@ export const TOOL_SPECS = {
   },
 };
 
-const EVERYWHERE = ['web_search', 'find_papers', 'find_file', 'play_video', 'ask_sign_in'];
+const EVERYWHERE = ['web_search', 'find_papers', 'find_file', 'play_video', 'get_weather', 'ask_sign_in'];
 const MODE_TOOLS = {
   chat: [...EVERYWHERE, 'read_url', 'run_javascript', 'save_memory', 'search_memories'],
   agent: Object.keys(TOOL_SPECS),
@@ -930,7 +942,7 @@ async function implKarjakCursorAction(args, ctx) {
 }
 
 const DESKTOP_POINT_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll'];
-const DESKTOP_ACTIONS = ['screenshot', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'monitor', 'wait'];
+const DESKTOP_ACTIONS = ['screenshot', 'controls', 'clear_marks', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'monitor', 'wait'];
 
 /** Which computer an action is for: the one the AI was asked about, or the one the user selected. */
 export function pickComputer(user, wanted, device) {
@@ -973,6 +985,8 @@ export function desktopCommand(args = {}) {
     cmd.text = [args.text, ...Object.keys(args).filter((k) => k.startsWith('text_')).map((k) => args[k])].find((t) => t && typeof t === 'string') || '';
     if (!cmd.text) throw new Error('text is required for action=type.');
     if (cmd.text.length > 2000) throw new Error('Type at most 2,000 characters per action.');
+    const denied = deniedShellReason('type', cmd.text);
+    if (denied) throw new Error(denied);
   }
   if (action === 'key') {
     cmd.keys = cleanString(args.keys || args.text || '', 60);
@@ -1035,6 +1049,8 @@ async function implDesktop(args, ctx) {
       action,
       screenshot: image ? `${width}x${height}, attached below` : 'not returned',
       cursor: result.cursor || null,
+      ...(result.frontmostApp ? { frontmostApp: cleanString(result.frontmostApp, 80) } : {}),
+      ...(Array.isArray(result.controls) ? { controls: result.controls.slice(0, 40) } : {}),
       // Said again here because small models forget the same rule in their instructions.
       note: ctx.onPhone
         ? 'The user sees this screen on their PHONE, so that phone cannot scan a QR code shown on it. For a QR sign-in, tell them: press "Take control" above the screen and choose the other way in, such as "Log in with phone number".'
@@ -1176,6 +1192,32 @@ async function implDeleteRoutine(args, ctx) {
   return { content: { ok: true, deleted: doc.name }, display: { deleted: doc.name } };
 }
 
+async function implGetWeather(args, ctx) {
+  const days = clampInt(args.days, 1, 7, 3);
+  const place = cleanString(args.place || '', 100);
+  let target = null;
+  if (place) {
+    target = await geocodePlace(place, { signal: ctx.signal });
+    if (!target) throw new Error(`Could not find a place named "${place}". Check the spelling or include the country.`);
+  } else {
+    const devices = ctx.user ? await listDevices(ctx.user).catch(() => []) : [];
+    const loc = effectiveLocation(ctx.user, ctx.location, devices);
+    if (!loc) {
+      throw new Error(
+        ctx.user?.prefs?.locationAccess === false
+          ? 'Location access is off in Settings. Turn on Location & GPS in Settings or tell me a city name.'
+          : 'No GPS or device location has been shared yet. Click the Location button in Karjak Live or Settings to share browser GPS, or name a city.',
+      );
+    }
+    target = { lat: loc.lat, lon: loc.lon, label: loc.label, timezone: loc.timezone || ctx.timezone || '' };
+  }
+  const weather = await fetchWeather({ ...target, days, signal: ctx.signal });
+  return {
+    content: weather,
+    display: { weather },
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Executor                                                            */
 /* ------------------------------------------------------------------ */
@@ -1186,6 +1228,7 @@ const IMPLEMENTATIONS = {
   find_papers: implFindPapers,
   find_file: implFindFile,
   play_video: implPlayVideo,
+  get_weather: implGetWeather,
   run_javascript: implRunJavascript,
   create_artifact: implCreateArtifact,
   list_artifacts: implListArtifacts,
@@ -1267,6 +1310,7 @@ export const TOOL_LABELS = {
   find_papers: 'Research papers',
   find_file: 'Files',
   play_video: 'Video',
+  get_weather: 'Weather & time',
   run_javascript: 'Code sandbox',
   create_artifact: 'Create artifact',
   list_artifacts: 'List artifacts',

@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { hostPlatform } from './deviceControl.js';
 import { liveHands } from './liveHands.js';
 import { liveScreen } from './liveScreen.js';
+import { cachedLocation, requestBrowserLocation } from './location.js';
 import { localTimezone, stopSpeaking, voiceCall } from './utils.js';
 
 const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
@@ -354,7 +355,10 @@ export function startTalk(on) {
     } else {
       looking += 1;
       on.state('thinking', stream);
-      const { display, ...told } = await api.post('/voice/tool', { name, args, timezone: localTimezone() }).catch((err) => ({ error: err.message }));
+      const loc = cachedLocation() || (await requestBrowserLocation({ prompt: false, timeoutMs: 1200 }));
+      const { display, ...told } = await api
+        .post('/voice/tool', { name, args, timezone: localTimezone(), ...(loc ? { location: loc } : {}) })
+        .catch((err) => ({ error: err.message }));
       looking -= 1;
       if (display) on.found(display);
       response = told;
@@ -424,7 +428,8 @@ export function startTalk(on) {
 
   const connect = async (attempt) => {
     await saving; // a new line has to know what was said on the last one
-    const pass = await api.post('/voice/session', { attempt, conversationId, timezone: localTimezone() });
+    const loc = cachedLocation() || (await requestBrowserLocation({ prompt: false, timeoutMs: 1500 }));
+    const pass = await api.post('/voice/session', { attempt, conversationId, timezone: localTimezone(), ...(loc ? { location: loc } : {}) });
     if (ended) return;
     model = pass.model;
     const line = new WebSocket(`${LIVE_URL}?access_token=${pass.token}`);

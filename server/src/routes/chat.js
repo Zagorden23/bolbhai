@@ -19,6 +19,7 @@ import { freePcModel, runPcAgent, pcModelName, pcReady, pcResting } from '../ser
 import { resolveApproval, cancelApprovalsForUser } from '../services/safetyGate.js';
 import { trackRun, stopRuns } from '../services/desktopBridge.js';
 import { heldDevice } from '../services/computers.js';
+import { rememberLocation } from '../services/location.js';
 import { abortConversation, abortRun, activeRuns, createRun, findRun } from '../services/runs.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
 import { log } from '../utils/logger.js';
@@ -87,6 +88,7 @@ async function answer(req, res, run) {
   const mode = MODES.includes(req.body?.mode) ? req.body.mode : req.user.prefs?.defaultMode || 'agent';
   const guardMode = req.body?.guardMode !== undefined ? Boolean(req.body.guardMode) : req.user.prefs?.guardMode !== false;
   const timezone = normalizeTimezone(req.body?.timezone || 'UTC');
+  const location = req.body?.location ? await rememberLocation(req.user, req.body.location, timezone) : null;
 
   // Ephemeral zero-retention live frame (never persisted to MongoDB)
   let inlineFrame = null;
@@ -243,6 +245,7 @@ async function answer(req, res, run) {
       inlineFrame,
       screenContext,
       timezone,
+      location,
       held: heldDevice(req.body?.device, req.get('user-agent')),
       signal: run.ac.signal,
       emit: run.push,

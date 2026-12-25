@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { inflateSync } from 'node:zlib';
-import { androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
+import { androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, parseControlsTsv, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
   changeablePath, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
 
 test('keysToVk maps combos, function keys and punctuation', () => {
@@ -484,6 +484,7 @@ function livePc(changedAt = '', patience = 0) {
   const native = { async call(line) {
     const [op, ...rest] = line.split(' ');
     if (op === 'pos') return state.cursor.join(' ');
+    if (op === 'focus') return '';
     if (op === 'idle') return String(state.idle.length > 1 ? state.idle.shift() : state.idle[0]);
     if (op === 'still') return rest.join(',') === state.changedAt ? '0' : '1';
     if (op === 'view' && state.blind) throw new Error('The screen is locked.');
@@ -656,4 +657,53 @@ test('Linux: still() compares the place with the last View, like Windows', posix
   assert.equal(await backend.still(960, 540), true, 'the place looks the same');
   state.fill = 255;
   assert.equal(await backend.still(960, 540), false, 'the whole screen changed at that place');
+});
+
+test('parseControlsTsv sorts in reading order, clamps coords, numbers controls, and skips password roles', () => {
+  const raw = [
+    'Button\tSubmit\t500\t200\t120\t40',
+    'Edit\tSearch\t100\t50\t300\t30',
+    'Button\tCancel\t300\t205\t100\t40',
+    'PasswordBox\tSecret\t100\t100\t200\t30',
+    'Button\tBad\x07Label\t-10\t1200\t0\t2000',
+  ].join('\n');
+  const parsed = parseControlsTsv(raw);
+  assert.equal(parsed.length, 4);
+  assert.deepEqual(
+    parsed.map((c) => [c.n, c.role, c.name, c.x, c.y]),
+    [
+      [1, 'Edit', 'Search', 100, 50],
+      [2, 'Button', 'Cancel', 300, 205],
+      [3, 'Button', 'Submit', 500, 200],
+      [4, 'Button', 'Bad Label', 0, 1000],
+    ],
+  );
+  assert.equal(parsed[3].w, 1);
+  assert.equal(parsed[3].h, 1000);
+});
+
+test('Windows runner supports controls, clear_marks, and frontmostApp propagation on screenshots', async () => {
+  const calls = [];
+  const tsv = Buffer.from('Button\tSave\t400\t300\t80\t30\n', 'utf8').toString('base64');
+  const native = {
+    async call(line) {
+      calls.push(line);
+      if (line === 'pos') return '100 100';
+      if (line === 'focus') return 'WindowsTerminal';
+      if (line === 'controls') return tsv;
+      if (line === 'clear') return '';
+      if (line.startsWith('shot')) return '1280 800 /9j/';
+      return '100 100';
+    },
+  };
+  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000 }), () => {}, 0);
+  const shot = await run({ action: 'screenshot', runId: 'r1' });
+  assert.equal(shot.frontmostApp, 'WindowsTerminal');
+  const ctrl = await run({ action: 'controls', runId: 'r1' });
+  assert.equal(ctrl.ok, true);
+  assert.equal(ctrl.frontmostApp, 'WindowsTerminal');
+  assert.deepEqual(ctrl.controls, [{ n: 1, role: 'Button', name: 'Save', x: 400, y: 300, w: 80, h: 30 }]);
+  const clr = await run({ action: 'clear_marks', runId: 'r1' });
+  assert.deepEqual(clr, { ok: true });
+  assert.ok(calls.includes('clear'));
 });

@@ -5,6 +5,7 @@ import { log } from '../utils/logger.js';
 import { azure, azureConfigured, runIn } from './azureSandbox.js';
 import { seal, unseal } from './cloudIdentity.js';
 import { actionRecords, encodeRecords } from './cloudInput.js';
+import { effectiveLocation } from './location.js';
 
 // One private Linux computer per user, in the cloud: nothing to install, and every device the user is signed
 // in on sees the same one. The live picture goes straight from the cloud computer to the browser, because this
@@ -199,6 +200,27 @@ async function start(uid) {
   return s;
 }
 
+/** Pushes the user's permitted GPS coordinates + timezone into Chrome inside their running cloud computer. */
+export async function syncCloudLocation(user, rawLocation = null) {
+  if (!cloudAvailable() || user?.prefs?.locationAccess === false) return false;
+  const loc = effectiveLocation(user, rawLocation);
+  if (!loc) return false;
+  const s = await current(String(user._id)).catch(() => null);
+  if (s?.state !== 'running') return false;
+  try {
+    await runIn(s.sandboxId, '/usr/local/bin/bolbhai-geo', [
+      String(loc.lat),
+      String(loc.lon),
+      String(loc.accuracy ?? 50),
+      loc.timezone || '',
+    ]);
+    return true;
+  } catch (err) {
+    log.warn('Cloud GPS sync skipped', err?.message);
+    return false;
+  }
+}
+
 /** Starts, wakes or simply returns the user's cloud computer. Two devices asking at once share one start. */
 export function startCloud(user) {
   if (!cloudAvailable()) return Promise.reject(new HttpError(503, 'Cloud computers are not set up on this server.', 'cloud_off'));
@@ -207,6 +229,10 @@ export function startCloud(user) {
     starting.set(
       uid,
       start(uid)
+        .then((s) => {
+          syncCloudLocation(user).catch(() => {});
+          return s;
+        })
         .catch((err) => {
           if (err instanceof HttpError) throw err;
           log.error('Cloud computer start failed', err?.message);

@@ -19,6 +19,9 @@ import {
   sendDesktopCommand,
   stopRuns,
 } from '../services/desktopBridge.js';
+import { User } from '../models/User.js';
+import { normalizeLocation, rememberLocation } from '../services/location.js';
+import { normalizeTimezone } from '../utils/scheduleUtils.js';
 import { desktopCommand, screenAnswer } from '../services/tools.js';
 import { NO_PICTURES, picturesAllowed } from '../services/traffic.js';
 
@@ -197,11 +200,18 @@ bridgeRouter.get('/device-doctor', requireBridge, (req, res) => {
 });
 
 bridgeRouter.get('/poll', requireBridge, (req, res) => {
+  const tz = req.query.tz ? normalizeTimezone(String(req.query.tz)) : '';
+  const loc =
+    req.query.lat !== undefined && req.query.lon !== undefined
+      ? normalizeLocation({ lat: req.query.lat, lon: req.query.lon, accuracy: req.query.acc, timezone: tz, source: 'device' })
+      : null;
   const info = {
     screen: cleanString(req.query.screen, 20),
     platform: cleanString(req.query.platform, 20),
     version: cleanString(req.query.version, 20),
     boot: cleanString(req.query.boot, 40),
+    timezone: tz,
+    location: loc,
     agents: req.query.agents === '1', // bridge 1.1+: can run OpenCode and Antigravity
     files: req.query.files === '1', // bridge 1.2+: can find, open, move and delete files
     steady: req.query.steady === '1', // bridge 2.1+: goes on polling while it carries out a step
@@ -212,6 +222,16 @@ bridgeRouter.get('/poll', requireBridge, (req, res) => {
   };
   if (bridgeStatus(req.deviceId).info?.boot !== info.boot) {
     deviceStarted(req.device, info.platform).catch(() => {}); // the user can still pick it by hand
+    if (loc) {
+      User.findById(req.bridgeUserId)
+        .then((u) => {
+          if (!u || u.prefs?.locationAccess === false) return;
+          const prev = u.prefs?.location;
+          const freshBrowserGps = prev?.source === 'gps' && prev.updatedAt && Date.now() - Date.parse(prev.updatedAt) < 15 * 60_000;
+          if (!freshBrowserGps) return rememberLocation(u, loc, tz);
+        })
+        .catch(() => {});
+    }
   }
   pollForCommand(req.deviceId, info, res);
 });

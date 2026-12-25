@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Copy, Download, ExternalLink, FileText, Play } from 'lucide-react';
+import { Check, ChevronDown, Clock, CloudRain, CloudSun, Copy, Download, Droplets, ExternalLink, FileText, MapPin, Play, Wind } from 'lucide-react';
 import { heldDevice } from '../lib/deviceControl.js';
 import { copyText } from '../lib/utils.js';
 
@@ -91,10 +91,83 @@ function Video({ videos, live }) {
   );
 }
 
-/** What BolBhai found for the user: papers, files, web pages or a video, with everything one tap away. `short`: one list of several. */
+/** Clean meteorological card for current conditions, local clock, and multi-day forecast. */
+function WeatherCard({ weather }) {
+  const cur = weather.current || {};
+  const days = Array.isArray(weather.forecast) ? weather.forecast : [];
+  return (
+    <div className="found found-weather">
+      <div className="weather-top">
+        <div className="weather-place">
+          <span className="weather-loc">
+            <MapPin size={13} aria-hidden="true" />
+            <strong>{weather.location}</strong>
+          </span>
+          {weather.localTime ? (
+            <span className="weather-clock">
+              <Clock size={12} aria-hidden="true" />
+              {weather.localTime}
+            </span>
+          ) : null}
+        </div>
+        <div className="weather-now">
+          <span className="weather-temp">
+            {cur.tempC != null ? `${Math.round(cur.tempC)}°` : '—'}
+          </span>
+          <div className="weather-cond">
+            <strong>{cur.condition || 'Live weather'}</strong>
+            <span>
+              {cur.feelsLikeC != null ? `Feels ${Math.round(cur.feelsLikeC)}°C` : ''}
+            </span>
+          </div>
+        </div>
+      </div>
+      <div className="weather-metrics">
+        {cur.humidityPct != null ? (
+          <span>
+            <Droplets size={12} aria-hidden="true" /> {Math.round(cur.humidityPct)}% humidity
+          </span>
+        ) : null}
+        {cur.windKmh != null ? (
+          <span>
+            <Wind size={12} aria-hidden="true" /> {Math.round(cur.windKmh)} km/h
+          </span>
+        ) : null}
+        {cur.precipitationMm > 0 ? (
+          <span>
+            <CloudRain size={12} aria-hidden="true" /> {cur.precipitationMm} mm
+          </span>
+        ) : null}
+        {weather.timezone ? (
+          <span className="weather-tz">
+            <CloudSun size={12} aria-hidden="true" /> {weather.timezone}
+          </span>
+        ) : null}
+      </div>
+      {days.length ? (
+        <div className="weather-days">
+          {days.slice(0, 5).map((d) => (
+            <div key={d.date} className="weather-day">
+              <span className="weather-day-name">{d.day}</span>
+              <span className="weather-day-cond">{d.condition}</span>
+              <span className="weather-day-range">
+                <strong>{d.maxC != null ? `${Math.round(d.maxC)}°` : '—'}</strong>
+                <span>{d.minC != null ? `${Math.round(d.minC)}°` : '—'}</span>
+              </span>
+              {d.rainChancePct != null ? <span className="weather-day-rain">{d.rainChancePct}% rain</span> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** What BolBhai found for the user: papers, files, web pages, weather or a video, with everything one tap away. `short`: one list of several. */
 export default function Found({ display, live = false, pages = false, short = false }) {
   const [copied, setCopied] = useState(false);
   const [all, setAll] = useState(false);
+  if (display.weather) return <WeatherCard weather={display.weather} />;
   if (display.videos?.length) return <Video videos={display.videos} live={live} />;
   const items = [display.papers, display.files, pages && display.sources?.slice(0, 4).map((s) => ({ ...s, link: s.url }))].find(Array.isArray);
   if (!items?.length) return null;

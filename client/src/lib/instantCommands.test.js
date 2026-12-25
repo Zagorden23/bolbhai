@@ -43,6 +43,18 @@ test('again repeats the last scroll while it is fresh, and only then', () => {
   assert.equal(matchInstant('again', { now: NOW }), null);
 });
 
+test('scroll back and undo scroll reverse the last fresh scroll', () => {
+  const lastDown = { direction: 'down', amount: 7, at: NOW };
+  for (const phrase of ['scroll back', 'undo scroll', 'undo last scroll', 'undo']) {
+    const hit = matchInstant(phrase, { now: NOW + 1000, lastScroll: lastDown });
+    assert.deepEqual(hit.steps, [{ action: 'scroll', target: 'Undo scroll (up)', direction: 'up', amount: 7 }], phrase);
+  }
+  const lastUp = { direction: 'up', amount: 4, at: NOW };
+  assert.equal(matchInstant('scroll back', { now: NOW + 1000, lastScroll: lastUp }).steps[0].direction, 'down');
+  assert.equal(matchInstant('scroll back', { now: NOW + 60_000, lastScroll: lastDown }), null);
+  assert.equal(matchInstant('scroll back', { now: NOW }), null);
+});
+
 test('a click needs a known pointer place', () => {
   assert.equal(matchInstant('click here', { now: NOW }), null);
   const hit = matchInstant('click here', { now: NOW, pointer: { x: 250, y: 750 } });

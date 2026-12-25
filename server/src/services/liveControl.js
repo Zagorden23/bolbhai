@@ -6,7 +6,7 @@ import { recordAudit } from './agent.js';
 import { cloudCommand } from './cloudComputer.js';
 import { bridgeStatus, sendDesktopCommand, trackRun } from './desktopBridge.js';
 import { activeRuns } from './runs.js';
-import { isRisky, requestApproval, resolveApproval } from './safetyGate.js';
+import { deniedShellReason, isRisky, looksLikeSecretText, isSensitiveLabel, requestApproval, resolveApproval } from './safetyGate.js';
 import { desktopCommand, pickComputer, screenAnswer, screenMarks } from './tools.js';
 import { NO_PICTURES, picturesAllowed } from './traffic.js';
 
@@ -36,16 +36,17 @@ export function liveCommands(steps) {
       amount: number || undefined,
       ms: number * 1000,
     });
-    const named = isRisky(cmd.action, label);
+    const named = isRisky(cmd.action, label, { keys: cmd.keys, text: cmd.text });
+    const unwaivable = (cmd.action === 'type' && looksLikeSecretText(cmd.text)) || (cmd.action !== 'screenshot' && isSensitiveLabel(label));
     const risky = named || (String(step.risky) === 'true' && !/\bsave\b/i.test(label)); // the AI calls saving risky now and then
     const before = steps[i - 1];
     if (cmd.action === 'type' && replace && step.x == null && (!before || before.action === 'type')) {
       throw new Error(`Nothing was done: "${label}" has no place, so the text could go anywhere. Give x and y of the field with every text that replaces the old one.`);
     }
     const there = before?.action === 'click' && Math.hypot(before.x - step.x, before.y - step.y) < 15; // clicked already
-    const at = cmd.action === 'type' && step.x != null && step.y != null && !there ? [{ ...desktopCommand({ action: 'click', x: step.x, y: step.y, target_label: label }), risky: false }] : [];
-    const old = cmd.action === 'type' && replace ? [{ ...desktopCommand({ action: 'key', keys: 'ctrl+a', target_label: label }), risky: false }] : [];
-    return [...at, ...old, { ...cmd, risky }];
+    const at = cmd.action === 'type' && step.x != null && step.y != null && !there ? [{ ...desktopCommand({ action: 'click', x: step.x, y: step.y, target_label: label }), risky: false, unwaivable: false }] : [];
+    const old = cmd.action === 'type' && replace ? [{ ...desktopCommand({ action: 'key', keys: 'ctrl+a', target_label: label }), risky: false, unwaivable: false }] : [];
+    return [...at, ...old, { ...cmd, risky, unwaivable }];
   });
 }
 
@@ -119,7 +120,7 @@ async function targetOf(user, device) {
 async function carryOut(user, target, commands, { pace, have, run, fresh, signal }) {
   const mac = target.info?.platform === 'darwin';
   const steps = await Promise.all(
-    commands.map(async ({ risky, ...step }) => {
+    commands.map(async ({ risky, unwaivable, ...step }) => {
       if (step.action === 'open') return { ...step, target: await workingUrl(step.target) };
       return mac && step.keys === 'ctrl+a' ? { ...step, keys: 'cmd+a' } : step;
     }),
@@ -193,7 +194,7 @@ export async function liveAct(user, body, gone) {
     }
     if (activeRuns(user._id).some((r) => r.mode === 'act' || r.mode === 'guide')) throw new Error('A task is running in Karjak Live now and may use the same screen. Wait for its report, or end it with stop_task.');
     target = await targetOf(user, device);
-    const first = user.prefs?.guardMode === false ? -1 : commands.findIndex((c, i) => c.risky && !(agreed && i === 0));
+    const first = commands.findIndex((c, i) => (c.unwaivable || (user.prefs?.guardMode !== false && c.risky)) && !(agreed && i === 0));
     const now = first < 0 ? commands : commands.slice(0, first);
     if (now.length) result = await carryOut(user, target, now, { pace: user.prefs?.actionSpeed, have, run, fresh: agreed, signal: AbortSignal.any([signal, gone]) });
     if (first >= 0 && !result.error) {

@@ -20,6 +20,7 @@ import {
   Layers,
   Loader2,
   Mail,
+  MapPin,
   MessageSquare,
   MonitorUp,
   MousePointerClick,
@@ -41,6 +42,7 @@ import Orrery from '../components/Orrery.jsx';
 import { EFFORTS, isPcModel, LEVELS, modelName, useBridge } from '../lib/models.js';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
+import { clearCachedLocation, syncBrowserLocation } from '../lib/location.js';
 import { cn, downloadBlob, formatDateTime, initials } from '../lib/utils.js';
 
 const AVATAR_COLORS = ['#bf9274', '#d69674', '#e6ceb0', '#9de8b8', '#9b6c4f', '#aac9f0', '#d8bdf5', '#b68260', '#ffaac6', '#ff8985'];
@@ -73,6 +75,7 @@ function prefsFromUser(user) {
     voice: p.voice || 'female',
     memoryEnabled: p.memoryEnabled !== false,
     autoScreenContext: Boolean(p.autoScreenContext),
+    locationAccess: p.locationAccess !== false,
     guardMode: p.guardMode !== false,
     actionSpeed: p.actionSpeed || 'balanced',
     instructions: p.instructions || '',
@@ -260,6 +263,7 @@ export default function Settings() {
   const [prefsBusy, setPrefsBusy] = useState(false);
   const [prefsError, setPrefsError] = useState('');
   const [prefsSaved, setPrefsSaved] = useState(false);
+  const [geoBusy, setGeoBusy] = useState(false);
   const [chosenMode, setChosenMode] = useState(''); // shown until the next status check confirms it
   const computerMode = chosenMode || bridge?.mode;
 
@@ -826,6 +830,58 @@ export default function Settings() {
                         checked={prefs.autoScreenContext}
                         onChange={(v) => setPrefs((p) => ({ ...p, autoScreenContext: v }))}
                       />
+                      <div className={cn('pref-toggle-row', prefs.locationAccess && 'is-on')}>
+                        <span className="pref-toggle-icon tint-mint">
+                          <MapPin size={17} />
+                        </span>
+                        <div className="pref-toggle-copy">
+                          <strong>Device location &amp; Cloud GPS</strong>
+                          <span>
+                            {prefs.locationAccess
+                              ? user?.prefs?.location?.label
+                                ? `Active: ${user.prefs.location.label} — shared with Voice, Chat, weather forecasts, and your Cloud Computer browser.`
+                                : 'Enabled — share your browser GPS so Voice, Chat, weather forecasts, and your Cloud Computer browser know your location.'
+                              : 'Off — BolBhai will not store or share your GPS location.'}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {prefs.locationAccess ? (
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              disabled={geoBusy}
+                              onClick={async () => {
+                                setGeoBusy(true);
+                                const res = await syncBrowserLocation({ prompt: true });
+                                setGeoBusy(false);
+                                if (res?.error) notify(res.error, 'error');
+                                else if (res?.user) {
+                                  setUser(res.user);
+                                  notify(`Location updated: ${res.location?.label || 'GPS synced'}`, 'success');
+                                }
+                              }}
+                            >
+                              {geoBusy ? <Loader2 size={13} className="spin" /> : <MapPin size={13} />}
+                              {user?.prefs?.location ? 'Refresh GPS' : 'Share GPS'}
+                            </button>
+                          ) : null}
+                          <label className="switch" title="Device location & Cloud GPS">
+                            <input
+                              type="checkbox"
+                              checked={prefs.locationAccess}
+                              onChange={(e) => {
+                                const on = e.target.checked;
+                                if (!on) clearCachedLocation();
+                                setPrefs((p) => ({ ...p, locationAccess: on }));
+                              }}
+                              aria-label="Device location and Cloud GPS"
+                            />
+                            <span className="switch-track">
+                              <span className="switch-thumb" />
+                            </span>
+                          </label>
+                        </div>
+                      </div>
                       <ToggleRow
                         icon={ShieldCheck}
                         tint="mint"

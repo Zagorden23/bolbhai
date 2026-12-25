@@ -8,6 +8,7 @@ import { deriveTitle, summarizePreview } from '../services/agent.js';
 import { keepLesson, lessonIn, soundsLikeCorrection } from '../services/lessons.js';
 import { liveAct, liveMarks, liveZoom } from '../services/liveControl.js';
 import { executeTool, TOOL_LABELS } from '../services/tools.js';
+import { rememberLocation } from '../services/location.js';
 import { createVoicePass, MOODS, transcribe, VOICE_FINDERS } from '../services/voice.js';
 import { log } from '../utils/logger.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
@@ -32,7 +33,9 @@ voiceRouter.post(
   asyncHandler(async (req, res) => {
     const attempt = Math.max(0, Math.min(9, Math.trunc(Number(req.body?.attempt)) || 0));
     const conversationId = mongoose.isObjectIdOrHexString(req.body?.conversationId) ? req.body.conversationId : null;
-    res.json(await createVoicePass({ user: req.user, timezone: normalizeTimezone(req.body?.timezone), attempt, conversationId }));
+    const timezone = normalizeTimezone(req.body?.timezone);
+    const location = req.body?.location ? await rememberLocation(req.user, req.body.location, timezone) : null;
+    res.json(await createVoicePass({ user: req.user, timezone, location, attempt, conversationId }));
   }),
 );
 
@@ -58,7 +61,9 @@ voiceRouter.post(
     const name = req.body?.name;
     if (!['web_search', 'save_memory', ...VOICE_FINDERS].includes(name)) throw new HttpError(400, 'Voice talk cannot use that tool.');
     const startedAt = Date.now();
-    const result = await executeTool(name, req.body?.args, { mode: 'chat', user: req.user, timezone: normalizeTimezone(req.body?.timezone) });
+    const timezone = normalizeTimezone(req.body?.timezone);
+    const location = req.body?.location ? await rememberLocation(req.user, req.body.location, timezone) : null;
+    const result = await executeTool(name, req.body?.args, { mode: 'chat', user: req.user, timezone, location });
     const userId = String(req.user._id);
     if (name !== 'save_memory' && !result.isError) {
       const args = Object(req.body.args);

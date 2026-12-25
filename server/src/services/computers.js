@@ -30,6 +30,8 @@ export async function listDevices(user) {
       name: d.name,
       platform: info?.platform || d.platform,
       screen: info?.screen || '',
+      timezone: info?.timezone || '',
+      location: info?.location || null,
       online,
       monitors: info?.monitors || 1,
       outdated: online && info?.version !== BRIDGE_VERSION, // the connect command always downloads the newest one
