@@ -16,7 +16,7 @@ import { asyncHandler, cleanString, isEmail, HttpError } from '../utils/validate
 import { SESSION_COOKIE, SESSION_IDLE_MS, isProd, MAIL_CONFIGURED, EXPOSE_DEV_OTP } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 import { sendOtpEmail, mailConfigured, logMailFailure } from '../services/mailer.js';
-import { newCaptcha, requireCaptcha } from '../services/captcha.js';
+import { newPuzzle, requireCaptcha, solvePuzzle } from '../services/captcha.js';
 import { publicConfig } from '../config.js';
 import { providerStatus } from '../services/providers.js';
 
@@ -36,6 +36,25 @@ const otpLimiter = rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { error: 'Too many code requests. Please wait a few minutes and try again.' },
+});
+
+// The server draws the pictures itself, which is work for it.
+const puzzleLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many puzzles. Please wait a few minutes and try again.' },
+});
+
+// A program can answer the question in words too, so there are only a few of them.
+const wordsLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  skip: (req) => req.query.kind !== 'words',
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'No more questions for now. Please use the pictures, or try again in an hour.' },
 });
 
 // Counts per account, not per IP address, so a bot that guesses one password from many addresses is stopped too.
@@ -194,12 +213,13 @@ authRouter.get('/config', (req, res) => {
   });
 });
 
-authRouter.get(
-  '/captcha',
-  asyncHandler(async (req, res) => {
-    res.set('Cache-Control', 'no-store').json(await newCaptcha());
-  }),
-);
+authRouter.get('/captcha', puzzleLimiter, wordsLimiter, (req, res) => {
+  res.set('Cache-Control', 'no-store').json(newPuzzle(req.query.kind));
+});
+
+authRouter.post('/captcha', (req, res) => {
+  res.json({ pass: solvePuzzle(req.body) });
+});
 
 authRouter.get('/me', requireAuth, (req, res) => {
   res.json({ user: req.user.toPublic() });

@@ -1,39 +1,77 @@
-import crypto from 'node:crypto';
-import { promisify } from 'node:util';
-import { JWT_SECRET } from '../config.js';
-import { safeEqual } from '../utils/crypto.js';
+import { randomInt } from 'node:crypto';
+import { randomToken } from '../utils/crypto.js';
 import { HttpError } from '../utils/validate.js';
+import { NAMES, drawSheet } from './captchaArt.js';
 
-// The work behind the “I’m not a robot” box: the browser finds a hidden number by trying them all, which takes a PC a
-// fraction of a second. A person does not notice it, but a bot pays it again for every password it guesses and every
-// mail it causes. It slows bots down; it does not prove that a person is there.
-const ROUNDS = 5000;
-const MAX = 600;
+// The puzzle behind the “I’m not a robot” box: nine pictures, and the user picks all that show one thing. It stops
+// ordinary bots. A bot that is made for this site and uses AI can still solve it; the code by email is the real lock.
 const LIFE_MS = 10 * 60 * 1000;
+const USES = 5; // so that a wrong password does not bring up a new puzzle
 
-const pbkdf2 = promisify(crypto.pbkdf2);
-const sign = (salt, expires, n) => crypto.createHmac('sha256', JWT_SECRET).update(`captcha|${salt}|${expires}|${n}`).digest('hex');
+// shortcut: this process alone knows the open puzzles and the passes; keep them in the database once there is a second server.
+export const puzzles = new Map(); // id → { answer, until }
+const passes = new Map(); // id → { left, until }
 
-// shortcut: this process alone remembers the used answers; keep them in the database once there is a second server.
-const used = new Map(); // salt → when it runs out
-
-export async function newCaptcha() {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const expires = Date.now() + LIFE_MS;
-  const n = crypto.randomInt(MAX);
-  const challenge = (await pbkdf2(String(n), salt, ROUNDS, 32, 'sha256')).toString('hex');
-  return { salt, expires, challenge, rounds: ROUNDS, max: MAX, signature: sign(salt, expires, n) };
+function keep(map, value) {
+  const now = Date.now();
+  for (const [id, { until }] of map) if (until < now) map.delete(id);
+  const id = randomToken(16);
+  map.set(id, { ...value, until: now + LIFE_MS });
+  return id;
 }
 
-/** Lets a request through only with a right answer that nobody used before. */
+function shuffled(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = randomInt(i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+function pictures() {
+  const [thing, ...others] = shuffled(NAMES);
+  const right = randomInt(2, 5);
+  // The other tiles repeat things too. Otherwise the thing that is there several times would be the answer.
+  const tiles = shuffled(Array.from({ length: 9 }, (_, i) => (i < right ? thing : others[randomInt(4)])));
+  return {
+    thing,
+    image: `data:image/png;base64,${drawSheet(tiles).toString('base64')}`,
+    answer: tiles.flatMap((name, i) => (name === thing ? [i] : [])).join(''),
+  };
+}
+
+const NUMBERS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+
+/** For people who cannot see the pictures: a screen reader can read this out. */
+function sum() {
+  const [a, b] = [randomInt(12), randomInt(12)];
+  return { question: `How much is ${NUMBERS[a]} plus ${NUMBERS[b]}?`, answer: String(a + b + 2) };
+}
+
+export function newPuzzle(kind) {
+  const { answer, ...shown } = kind === 'words' ? sum() : pictures();
+  return { id: keep(puzzles, { answer }), ...shown };
+}
+
+/** What a right answer gives: it lets a few requests through. */
+export const newPass = () => keep(passes, { left: USES });
+
+/** Each puzzle can be tried once. */
+export function solvePuzzle({ id, answer } = {}) {
+  const puzzle = puzzles.get(id);
+  puzzles.delete(id);
+  if (!(puzzle?.until > Date.now())) throw new HttpError(400, 'That took too long. Please try this new one.', 'puzzle');
+  if (puzzle.answer !== answer) throw new HttpError(400, 'That was not right. Please try this new one.', 'puzzle');
+  return newPass();
+}
+
+/** Lets a request through only with a pass that is not used up. */
 export function requireCaptcha(req, res, next) {
-  const { expires, signature, n, ...rest } = req.body?.captcha || {};
-  const salt = String(rest.salt);
-  const now = Date.now();
-  for (const [old, until] of used) if (until < now) used.delete(old);
-  if (!(expires > now) || used.has(salt) || !safeEqual(signature, sign(salt, expires, n))) {
+  const pass = passes.get(req.body?.captcha);
+  if (!(pass?.until > Date.now() && pass.left > 0)) {
     return next(new HttpError(400, 'Please tick “I’m not a robot” again.', 'captcha'));
   }
-  used.set(salt, expires);
+  pass.left -= 1;
   return next();
 }

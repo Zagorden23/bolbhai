@@ -8,7 +8,7 @@ process.env.BREVO_API_KEY = 'stand-in';
 process.env.BREVO_SENDER_EMAIL = 'bolbhai@example.test';
 const { createApp } = await import('../app.js');
 const { User } = await import('../models/User.js');
-const { solveCaptcha } = await import('../../../client/src/lib/captcha.js');
+const { newPass, puzzles } = await import('../services/captcha.js');
 
 const hasDb = await mongoose
   .connect(`mongodb://127.0.0.1:27017/bolbhai_auth_test_${process.pid}`, { serverSelectionTimeoutMS: 1500 })
@@ -46,18 +46,17 @@ async function call(path, body, cookie = '') {
   });
   return { ...(await res.json()), status: res.status, cookie: res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ') };
 }
-const captcha = async () => solveCaptcha(await call('/captcha'));
 const mailedCode = () => /\d{6}/.exec(mails.at(-1).subject)[0];
 const wrongCode = () => (mailedCode() === '123456' ? '654321' : '123456');
 const password = 'Testpass123';
-const signIn = async (email) => call('/login', { email, password, captcha: await captcha() });
+const signIn = async (email) => call('/login', { email, password, captcha: newPass() });
 const waited = (email, slot) => User.updateOne({ email }, { [`${slot}.lastSentAt`]: new Date(0) });
 
 let people = 0;
 /** Signs up and in. */
 async function newPerson() {
   const email = `person${(people += 1)}@example.test`;
-  const { ticket } = await call('/register', { name: 'Asha', email, password, captcha: await captcha() });
+  const { ticket } = await call('/register', { name: 'Asha', email, password, captcha: newPass() });
   const { cookie } = await call('/code', { ticket, code: mailedCode() });
   return { email, cookie };
 }
@@ -65,7 +64,11 @@ async function newPerson() {
 test('a new account is signed in only after the code from its email', { skip }, async () => {
   const account = { name: 'Asha', email: 'new@example.test', password };
   assert.equal((await call('/register', account)).code, 'captcha');
-  const made = await call('/register', { ...account, captcha: await captcha() });
+  const { id, image } = await call('/captcha');
+  assert.match(image, /^data:image\/png;base64,/);
+  assert.equal((await call('/captcha', { id: 'made-up', answer: '0' })).code, 'puzzle');
+  const { pass } = await call('/captcha', { id, answer: puzzles.get(id).answer });
+  const made = await call('/register', { ...account, captcha: pass });
   assert.equal(made.status, 201);
   assert.equal(made.cookie, '');
   assert.equal(mails.at(-1).to[0].email, account.email);
@@ -75,11 +78,17 @@ test('a new account is signed in only after the code from its email', { skip }, 
   assert.equal((await call('/me', undefined, inside.cookie)).status, 200);
 });
 
+test('there are only a few captcha questions in words, because a program can answer them', async () => {
+  for (let i = 0; i < 10; i += 1) assert.ok((await call('/captcha?kind=words')).question);
+  assert.equal((await call('/captcha?kind=words')).status, 429);
+  assert.equal((await call('/captcha')).status, 200);
+});
+
 test('every sign-in needs the captcha, the password and a code of its own', { skip }, async () => {
   const { email, cookie } = await newPerson();
   const firstCode = mailedCode();
   assert.equal((await call('/login', { email, password })).code, 'captcha');
-  assert.equal((await call('/login', { email, password: 'Wrongpass1', captcha: await captcha() })).status, 401);
+  assert.equal((await call('/login', { email, password: 'Wrongpass1', captcha: newPass() })).status, 401);
   assert.equal(mails.length, 1, 'a wrong password sends no mail');
 
   const step = await signIn(email);
@@ -127,7 +136,7 @@ test('a new password needs its own code and ends the sign-in that is waiting', {
   const { ticket } = await signIn(email);
   const signinCode = mailedCode();
   assert.equal((await call('/otp/request', { email })).code, 'captcha');
-  assert.equal((await call('/otp/request', { email, captcha: await captcha() })).sent, true);
+  assert.equal((await call('/otp/request', { email, captcha: newPass() })).sent, true);
   const resetCode = mailedCode();
   if (signinCode !== resetCode) {
     assert.equal((await call('/code', { ticket, code: resetCode })).status, 400);
@@ -141,7 +150,7 @@ test('a new password needs its own code and ends the sign-in that is waiting', {
 
 test('an account gets ten codes an hour, however the address of the request is written', { skip }, async () => {
   const email = 'nobody@example.test';
-  const ask = async (path) => (await call(path, { email, captcha: await captcha() })).status;
+  const ask = async (path) => (await call(path, { email, captcha: newPass() })).status;
   assert.deepEqual(await Promise.all(Array.from({ length: 10 }, () => ask('/otp/request'))), Array(10).fill(200));
   assert.equal(await ask('/OTP/Request/'), 429);
 });

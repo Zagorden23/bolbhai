@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { BrandName, withBrand, Logo } from '../components/Logo.jsx';
 import Orrery from '../components/Orrery.jsx';
-import { CaptchaBox, useCaptcha } from '../components/Captcha.jsx';
+import { CaptchaBox, CaptchaPuzzle, useCaptcha } from '../components/Captcha.jsx';
 import { api } from '../lib/api.js';
 import { useApp } from '../context/AppContext.jsx';
 import { TOOL_COUNT } from '../lib/utils.js';
@@ -688,6 +688,7 @@ export default function AuthPage({ mode = 'signin' }) {
           Your workspace is private to you. Export or erase your data anytime from Settings.
         </p>
       </main>
+      {captcha.open && <CaptchaPuzzle done={captcha.open.done} />}
     </div>
   );
 }

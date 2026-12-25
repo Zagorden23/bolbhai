@@ -1,6 +1,5 @@
 /* Local API smoke test. Run with the dev server on :5000 and BREVO_API_KEY disabled. */
 import zlib from 'node:zlib';
-import { solveCaptcha } from '../client/src/lib/captcha.js';
 
 const BASE = process.env.TEST_BASE || 'http://127.0.0.1:5000';
 let cookie = '';
@@ -40,10 +39,14 @@ async function api(path, { method = 'GET', body, form, raw = false, headers = {}
   return { status: res.status, data, headers: res.headers };
 }
 
-/** Signs up or in like the pages do: the captcha, the password, then the code, which the answer shows without a mail service. */
+const NUMBERS = 'zero one two three four five six seven eight nine ten eleven twelve'.split(' ');
+
+/** Signs up or in like the pages do: the captcha (its question in words), the password, then the code, which the answer shows without a mail service. */
 async function enter(path, body) {
-  const captcha = await solveCaptcha((await api('/api/auth/captcha')).data);
-  const step = await api(path, { method: 'POST', body: { ...body, captcha } });
+  const { id, question } = (await api('/api/auth/captcha?kind=words')).data;
+  const [, a, b] = /(\w+) plus (\w+)/.exec(question).map((word) => NUMBERS.indexOf(word));
+  const { pass } = (await api('/api/auth/captcha', { method: 'POST', body: { id, answer: String(a + b) } })).data;
+  const step = await api(path, { method: 'POST', body: { ...body, captcha: pass } });
   if (!step.data.ticket) return step;
   return api('/api/auth/code', { method: 'POST', body: { ticket: step.data.ticket, code: step.data.devCode } });
 }

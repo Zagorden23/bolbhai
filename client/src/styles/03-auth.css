@@ -464,6 +464,56 @@
   align-items: flex-start;
 }
 
+/* The puzzle behind the “I’m not a robot” box */
+.puzzle {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  transition: opacity 0.16s var(--ease);
+}
+
+.puzzle.is-busy {
+  opacity: 0.45;
+}
+
+.puzzle > * {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+}
+
+.puzzle > button {
+  touch-action: manipulation; /* quick taps on two pictures are no zoom */
+  background-size: 306% 306%; /* a little more than three pictures, so that no neighbour shows at the edges */
+  transition: transform 0.16s var(--ease), box-shadow 0.16s var(--ease);
+}
+
+.puzzle > [aria-pressed='true'] {
+  transform: scale(0.84);
+  box-shadow: 0 0 0 4px var(--amber);
+}
+
+.puzzle svg {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--choco);
+  color: var(--on-choco);
+}
+
+.puzzle-note {
+  color: #ffb6b0;
+}
+
+.puzzle-other {
+  margin-right: auto;
+  font-size: 12.5px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .auth-orb,
   .auth-card,
