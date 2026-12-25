@@ -124,7 +124,8 @@ function BarChart({ bars, unit, label, onPick }) {
   );
 }
 
-function Learned({ habits, onSetUp, onDismiss }) {
+function Learned({ learned, onSetUp, onDismiss }) {
+  const { habits, orders, rules, newestRule } = learned;
   if (!habits) {
     return (
       <p className="insight-note">
@@ -134,10 +135,13 @@ function Learned({ habits, onSetUp, onDismiss }) {
   }
   const topics = Array.isArray(habits.topics) ? habits.topics : [];
   const suggestions = Array.isArray(habits.suggestions) ? habits.suggestions : [];
+  const tested = Array.isArray(learned.testedModels) ? learned.testedModels : [];
   const facts = [
+    orders > 0 && `From ${amount(orders, ['order', 'orders'])} of yours, BolBhai learned what you mean and which way works.`,
     habits.busyFrom != null && `You are usually busiest from ${hourLabel(habits.busyFrom)} to ${hourLabel((habits.busyFrom + 3) % 24)}.`,
     habits.mode && `You work mostly in ${habits.mode[0].toUpperCase()}${habits.mode.slice(1)} mode.`,
     topics.length > 0 && `You often ask about ${topics.join(', ')}.`,
+    tested.length > 0 && `BolBhai tested ${amount(tested.length, ['new AI model', 'new AI models'])} by itself: ${tested.join(', ')}.`,
   ].filter(Boolean);
   return (
     <>
@@ -151,6 +155,13 @@ function Learned({ habits, onSetUp, onDismiss }) {
         <p className="insight-note">
           Nothing yet. <BrandName /> starts to see your rhythm after a few days of chats.
         </p>
+      )}
+      {rules > 0 ? (
+        <p className="insight-note">
+          You taught BolBhai {amount(rules, ['rule', 'rules'])}. The newest: “{newestRule}” <Link to="/library?tab=memories">See all in the Library</Link>.
+        </p>
+      ) : (
+        <p className="insight-note">When an answer is wrong, say so or press Bad under it, and BolBhai learns a rule from it.</p>
       )}
       {suggestions.map((s) => (
         <article key={s.prompt} className="insight-idea">
@@ -387,13 +398,13 @@ export default function Insights() {
                 <h2>
                   What <BrandName /> learned
                 </h2>
-                <p>From your own requests in the last 30 days.</p>
+                <p>From your own chats.</p>
               </div>
             </div>
             <div className="insight-card">
               {learned ? (
                 <SectionBoundary>
-                  <Learned habits={learned.habits} onSetUp={(template) => navigate('/autopilot', { state: { template } })} onDismiss={dismiss} />
+                  <Learned learned={learned} onSetUp={(template) => navigate('/autopilot', { state: { template } })} onDismiss={dismiss} />
                 </SectionBoundary>
               ) : (
                 <div className="bar-loading" aria-hidden="true" />

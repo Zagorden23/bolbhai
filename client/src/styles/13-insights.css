@@ -30,6 +30,10 @@
   color: var(--text-2);
 }
 
+.insight-facts + .insight-note {
+  margin-top: 12px;
+}
+
 .insight-idea {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

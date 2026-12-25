@@ -11,7 +11,8 @@ import { findModel, isPcModel, modelChoice, NO_MODEL, resolveModel } from '../se
 import { openRouterKey } from '../services/openRouter.js';
 import { ownModels } from '../services/ownAi.js';
 import { autoEffort, cleanEffort, wantsFetching } from '../services/effort.js';
-import { keepLesson, lessonIn } from '../services/lessons.js';
+import { keepLesson, lessonIn, soundsUnhappy } from '../services/lessons.js';
+import { noteModel } from '../services/modelRecords.js';
 import { ratingOf } from '../services/modelRatings.js';
 import { runAgent, extractFinalText, deriveTitle, pastTurns } from '../services/agent.js';
 import { freePcModel, runPcAgent, pcModelName, pcReady, pcResting } from '../services/pcAgent.js';
@@ -143,6 +144,7 @@ async function answer(req, res, run) {
 
   // Load prior history before writing the new user message.
   let history = [];
+  let last = null; // the answer before this message
   if (convo) {
     // Sorted by the index alone, because a long chat is too large to sort in memory.
     const newestFirst = Message.find({ conversationId: convo._id, userId: req.user._id })
@@ -151,7 +153,12 @@ async function answer(req, res, run) {
       .select('role content status attachments blocks.display.papers blocks.display.files blocks.display.videos')
       .lean()
       .cursor();
-    history = await pastTurns(newestFirst, HISTORY_CHARS);
+    [history, last] = await Promise.all([
+      pastTurns(newestFirst, HISTORY_CHARS),
+      Message.findOne({ conversationId: convo._id, userId: req.user._id, role: 'assistant' }).sort({ createdAt: -1 }).select('model status rating').lean(),
+    ]);
+    // One more unhappy user for the model that gave it, unless they have marked it already.
+    if (last?.status === 'done' && !last.rating && soundsUnhappy(message)) noteModel(last.model, { bad: 1 });
   }
 
   if (!convo) {
@@ -194,7 +201,7 @@ async function answer(req, res, run) {
   const lesson = pcModel
     ? Promise.resolve('')
     : ownModels(req.user._id)
-        .then((own) => lessonIn({ user: req.user, said: message, before: history.filter((m) => m.role === 'user').map((m) => m.content), model: pcOff ? '' : choice, key: openRouterKey(req.user), own }))
+        .then((own) => lessonIn({ user: req.user, said: message, marked: last?.rating === -1, before: history.filter((m) => m.role === 'user').map((m) => m.content), model: pcOff ? '' : choice, key: openRouterKey(req.user), own }))
         .catch((err) => log.warn('No lesson from this message', err?.message));
 
   // --- SSE stream begins. A dropped connection only stops the watching, not the run (services/runs.js). ---

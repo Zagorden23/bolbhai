@@ -1,5 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import dns from 'node:dns/promises';
 import mongoose from 'mongoose';
 
 process.env.GEMINI_API_KEY = 'test-key';
@@ -7,7 +8,7 @@ mongoose.set('bufferCommands', false); // no database here: what is only nice to
 const { AiAccount } = await import('../models/AiAccount.js');
 const { Memory } = await import('../models/Memory.js');
 const { runAgent } = await import('./agent.js');
-const { keepLesson, lessonIn, soundsLikeCorrection } = await import('./lessons.js');
+const { keepLesson, lessonIn, soundsLikeCorrection, soundsUnhappy } = await import('./lessons.js');
 const { MODEL_CATALOG } = await import('./providers.js');
 for (const m of MODEL_CATALOG) m.released = '2099-01-01'; // these tests are not about the age of a model
 
@@ -61,11 +62,63 @@ test('the AI gets a first guess of what is wanted, which never names a computer 
   assert.doesNotMatch(sent, /first guess/);
 });
 
+test('a link that the AI made up is opened first, and a dead one is put right before the run ends', async (t) => {
+  t.mock.method(AiAccount, 'find', () => chain([]));
+  t.mock.method(dns, 'lookup', async (host) => {
+    if (host.endsWith('nowhere.org')) throw new Error('ENOTFOUND');
+    return [{ address: '93.184.216.34', family: 4 }];
+  });
+  const opened = [];
+  const told = [];
+  let answers;
+  globalThis.fetch = async (url, init) => {
+    if (init?.body) {
+      told.push(JSON.parse(init.body).messages.at(-1).content);
+      const next = answers.shift();
+      return next ? words({ content: next }) : new Response('', { status: 429 });
+    }
+    opened.push(String(url));
+    if (/oembed/.test(url)) return new Response('Bad Request', { status: 400 });
+    return new Response('', { status: /gone/.test(url) ? 404 : /shy/.test(url) ? 403 : 200 });
+  };
+  const run = async (...said) => {
+    opened.length = 0;
+    told.length = 0;
+    answers = said;
+    const out = await runAgent({ user, conversationId: new mongoose.Types.ObjectId(), mode: 'agent', userText: 'Give me the form, not https://user.org/old', effort: 'low' });
+    return [out.status, ...out.blocks.map((b) => b.text)];
+  };
+  const good = 'See [the form](https://good.org/form_(new)), https://user.org/old and [this](https://shy.org/x). `https://gone.org/code` https://api.example.com/gone';
+  assert.deepEqual(await run(good), ['done', good]);
+  assert.deepEqual(opened, ['https://good.org/form_(new)', 'https://shy.org/x'], 'not the one from the user, and not the one in code');
+
+  const bad = 'Here: [form](https://gone.org/f.pdf), https://nowhere.org/a and https://youtu.be/abcdefghijk.';
+  assert.deepEqual(await run(bad, 'The form is at https://good.org/f.pdf'), ['done', bad, '**After checking:** The form is at https://good.org/f.pdf']);
+  assert.match(told.at(-1), /do not open: https:\/\/gone\.org\/f\.pdf https:\/\/nowhere\.org\/a https:\/\/youtu\.be\/abcdefghijk \./);
+  const short = 'Here: https://gone.org/f.pdf';
+  const plain = ['done', short, '**After checking:** this link does not work: https://gone.org/f.pdf'];
+  assert.deepEqual(await run(short, 'OK'), plain);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2099-01-02T12:00:00Z') });
+  const cut = run(short); // then every model is at its limit
+  for (let i = 0; i < 400; i += 1) {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(1000);
+  }
+  assert.deepEqual(await cut, plain, 'the answer still counts');
+});
+
 test('a correction is recognised in English, Hindi and Bengali, and an ordinary request is not', () => {
   for (const said of ['this is wrong', 'I asked for 2024-2026 papers, these are old papers', "the link doesn't work", 'From now on answer in Bengali', 'galat hai yeh', 'यह गलत है', 'এটা ভুল', 'এটা হয়নি', 'why are you telling me to search'])
     assert.equal(soundsLikeCorrection(said), true, said);
   for (const said of ['Play Kesariya', 'What is the capital of Japan?', 'মৌসুমি বায়ু কী?', 'Give me the NCERT book', `This is wrong ${'x'.repeat(1500)}`])
     assert.equal(soundsLikeCorrection(said), false, said);
+});
+
+test('a complaint about the last answer is told from a wish for the future and from a question about mistakes', () => {
+  for (const said of ['this is wrong', "the link doesn't work", 'galat hai yeh', 'यह गलत है', 'এটা হয়নি', 'too long', 'I asked for 2024 papers'])
+    assert.equal(soundsUnhappy(said), true, said);
+  for (const said of ['From now on answer in Bengali', 'always give me links', "what's wrong with my code?", "if you don't mind, make it blue", 'hamesha hindi mein bolo'])
+    assert.equal(soundsUnhappy(said), false, said);
 });
 
 test('a correction becomes one short rule, made only from the words of the user', async (t) => {
@@ -85,6 +138,10 @@ test('a correction becomes one short rule, made only from the words of the user'
   sent = null;
   assert.equal(await ask({ user: { ...user, prefs: { memoryEnabled: false } } }), '');
   assert.equal(await ask({ said: 'Thanks!' }), '');
+  assert.equal(sent, null);
+  await ask({ said: 'only from 2024', marked: true });
+  assert.match(sent[1].content, /NEWEST: only from 2024$/, 'they had marked the answer as bad');
+  sent = null;
   assert.equal(sent, null, 'nothing is sent when memory is off or there is nothing to learn');
 
   const saved = [];

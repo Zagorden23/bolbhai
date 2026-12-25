@@ -4,6 +4,8 @@ import { PORT, MONGODB_URI, isProd } from './config.js';
 import { startScheduler, stopScheduler } from './services/scheduler.js';
 import { startCloudSweeper, stopCloudSweeper } from './services/cloudComputer.js';
 import { startTraffic, stopTraffic } from './services/traffic.js';
+import { loadRecords } from './services/modelRecords.js';
+import { tryNewModels } from './services/newModels.js';
 import { keepFreeModelsFresh } from './services/providers.js';
 import { log } from './utils/logger.js';
 
@@ -35,7 +37,8 @@ async function main() {
   startScheduler();
   startCloudSweeper();
   await startTraffic(server);
-  keepFreeModelsFresh();
+  await loadRecords().catch((err) => log.warn(`The records of the AI models were not read: ${err?.message}`));
+  keepFreeModelsFresh(tryNewModels);
 
   let closing = false;
   const shutdown = async (signal) => {

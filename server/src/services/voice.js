@@ -217,7 +217,7 @@ function instructions({ user, now, devices, memories, habits, mood, soFar = [] }
     ...screenRules(user, devices),
     '',
     `It is ${now.toFormat('cccc, d LLLL yyyy, h:mm a')} for the user.`,
-    rules.length ? `\n## What the user has taught you. Follow it every time\n${rules.map((m) => `- ${m.content}`).join('\n')}` : '',
+    rules.length ? `\n## What the user has taught you, newest first. Follow it every time. Where two rules disagree, the newer one counts\n${rules.map((m) => `- ${m.content}`).join('\n')}` : '',
     known.length ? `\n## What you remember about the user\n${known.map((m) => `- ${m.content}`).join('\n')}` : '',
     habits ? `\n${habits}` : '',
     mood ? `\n${mood}` : '',

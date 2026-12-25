@@ -10,8 +10,10 @@ import { openRouterKey } from './openRouter.js';
 import { ownModels } from './ownAi.js';
 import { autoEffort, checksItself, cleanEffort, stepLimit } from './effort.js';
 import { describeHabits, habitsOf } from './habits.js';
-import { doneBefore } from './recipes.js';
-import { hintFor, needsNoAccount } from './understand.js';
+import { deadLinks, newLinks } from './links.js';
+import { noteModel } from './modelRecords.js';
+import { doneBefore, pastOrders } from './recipes.js';
+import { hintFor, needsNoAccount, understand } from './understand.js';
 import { describeMood, lastMood } from './voice.js';
 import { Memory } from '../models/Memory.js';
 import { Artifact } from '../models/Artifact.js';
@@ -156,7 +158,7 @@ export async function buildSystemPrompt({ user, mode, effort, timezone, screenCo
   let mood = null;
   try {
     const queries = [
-      memoryEnabled ? Memory.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(40).lean() : Promise.resolve([]),
+      memoryEnabled ? Memory.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(100).lean() : Promise.resolve([]),
       Artifact.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(10).lean(),
       Routine.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(10).lean(),
       memoryEnabled ? habitsOf(user, timezone) : null,
@@ -250,7 +252,7 @@ export async function buildSystemPrompt({ user, mode, effort, timezone, screenCo
   if (user.prefs?.instructions) lines.push('', '## How the user wants you to work', user.prefs.instructions);
   const rules = memories.filter((m) => m.category === 'instruction');
   const known = memories.filter((m) => m.category !== 'instruction');
-  if (rules.length) lines.push('', '## What this user has taught you. Follow it every time, unless they ask for something else now', formatMemories(rules));
+  if (rules.length) lines.push('', '## What this user has taught you, newest first. Follow it every time, unless they ask for something else now. Where two rules disagree, the newer one counts', formatMemories(rules));
   if (known.length) lines.push('', '## Remembered user context', formatMemories(known));
   const learned = habits && describeHabits(habits, now);
   if (learned) lines.push('', learned);
@@ -364,6 +366,11 @@ export async function assetParts(assets, signal) {
   for (const asset of assets) {
     const mime = String(asset.mime || '').toLowerCase();
     const data = asset.data || Buffer.alloc(0);
+    const textExt = /\.([a-z0-9]+)$/i.exec(String(asset.name || ''))?.[1].toLowerCase();
+    const isText =
+      mime.startsWith('text/') ||
+      /json|csv|xml|javascript|markdown/.test(mime) ||
+      ['txt','md','csv','json','js','jsx','ts','tsx','py','html','css','xml','yaml','yml','log','ini','toml','cfg','sh','bat','rb','go','rs','java','kt','swift','c','cpp','h','hpp','sql','graphql'].includes(textExt);
     if (mime.startsWith('image/')) {
       if (data.length) {
         images.push({ mimeType: asset.mime, data: data.toString('base64') });
@@ -371,11 +378,6 @@ export async function assetParts(assets, signal) {
       } else {
         text.push(`- Image attached: ${asset.name} (it is empty).`);
       }
-    const textExt = /\.[a-z0-9]+$/i.exec(String(asset.name || ''))?.[1]?.toLowerCase();
-    const isText =
-      mime.startsWith('text/') ||
-      /json|csv|xml|javascript|markdown/.test(mime) ||
-      ['txt','md','csv','json','js','jsx','ts','tsx','py','html','css','xml','yaml','yml','log','ini','toml','cfg','sh','bat','rb','go','rs','java','kt','swift','c','cpp','h','hpp','sql','graphql'].includes(textExt || '');
     } else if (isText) {
       text.push(`- File: ${asset.name}\n\`\`\`\n${truncate(data.toString('utf8'), room)}\n\`\`\``);
     } else if (isDocument(data, mime)) {
@@ -485,10 +487,13 @@ export async function runAgent({
   if (!unattended && !assets.length) {
     const own = (await listDevices(user).catch(() => [])).some((d) => d.online);
     const within = { files: own, desktop: own || computerMode(user) === 'cloud' };
-    const hint = hintFor(userText, (name) => within[name] !== false && tools.some((t) => t.function.name === name));
+    const can = (name) => within[name] !== false && tools.some((t) => t.function.name === name);
+    const past = await pastOrders(user).catch(() => []);
+    // An order that only the user's own AI was to see is not quoted to another one.
+    const quotable = /^own:/.test(model) ? past : past.filter((o) => !o.own);
+    const guess = understand(userText, past.filter((o) => o.kind));
+    const hint = doneBefore(quotable, userText, can, guess?.kind) || hintFor(userText, can, guess);
     if (hint) textParts.push('', hint);
-    const before = within.desktop && tools.some((t) => t.function.name === 'desktop') ? await doneBefore(user, userText).catch(() => '') : '';
-    if (before) textParts.push('', before);
   }
   const userContentText = textParts.join('\n').trim() || '(empty message)';
   const currentContent = imageParts.length
@@ -516,9 +521,11 @@ export async function runAgent({
   let lastToolSig = '';
   let repeatCount = 0;
   let checking = false; // the one self-check pass is running
+  let dead = []; // links in the answer that lead nowhere
   let push = effort; // how strong a model Auto asks for; goes up when a lighter one gets stuck
   let failures = 0; // tool steps that failed one after another
   let lastFrameIndex = -1; // providerMessages index of the newest desktop screenshot
+  const calls = new Map(); // model -> how many tool calls it made, and how many of them could not be used
 
   const ctx = {
     user,
@@ -540,6 +547,12 @@ export async function runAgent({
     if (model || !['low', 'medium'].includes(push)) return;
     push = 'high';
     emit({ type: 'status', message: 'This is harder than it looked. A smarter model takes over…' });
+  };
+
+  const correct = (what) => {
+    const text = `**After checking:** ${what}`;
+    blocks.push({ type: 'text', text });
+    emit({ type: 'delta', text: `\n\n${text}` });
   };
 
   outer: for (let step = 0; step < maxSteps; step += 1) {
@@ -596,6 +609,7 @@ export async function runAgent({
         status = 'stopped';
         break;
       }
+      if (checking) break; // the answer itself is complete
       status = 'error';
       error = err?.message || 'The agent run failed unexpectedly.';
       limited = err instanceof ProviderError && err.code === 'rate_limited';
@@ -616,15 +630,24 @@ export async function runAgent({
         blocks.push({ type: 'text', text: note });
         emit({ type: 'delta', text: `\n\n${note}` });
       }
-      if (checking && stepText.trim() && !/^\W*ok\W*$/i.test(stepText)) {
-        const correction = `**After checking:** ${stepText.trim()}`;
-        blocks.push({ type: 'text', text: correction });
-        emit({ type: 'delta', text: `\n\n${correction}` });
+      if (checking) {
+        if (stepText.trim() && !/^\W*ok\W*$/i.test(stepText)) {
+          correct(stepText.trim());
+          dead = [];
+        }
+        break;
       }
-      if (!checksItself(effort, level) || checking || !stepText.trim() || step === maxSteps - 1) break;
-      checking = true;
+      if (!stepText.trim() || step === maxSteps - 1) break;
+      const unsure = newLinks(stepText, providerMessages);
+      const check = checksItself(effort, level);
+      if (!check && !unsure.length) break;
       emit({ type: 'status', message: 'Checking the answer…' });
-      providerMessages.push({ role: 'assistant', content: stepText }, { role: 'user', content: SELF_CHECK });
+      dead = await deadLinks(unsure, signal);
+      if (dead.length) noteModel(modelUsed, { bad: 1 }); // it made them up
+      else if (!check) break;
+      checking = true;
+      const found = dead.length ? `These links in your last answer do not open: ${dead.join(' ')} . Find working ones with your tools, or take them back.\n\n` : '';
+      providerMessages.push({ role: 'assistant', content: stepText }, { role: 'user', content: `${found}${SELF_CHECK}` });
       continue;
     }
 
@@ -811,6 +834,8 @@ export async function runAgent({
       block.display = result.display || {};
       block.preview = summarizePreview(name, args, result);
       if (result.isError) block.error = block.display?.error || 'Tool failed';
+      const made = calls.get(modelUsed) || { calls: 0, slips: 0 };
+      calls.set(modelUsed, { calls: made.calls + 1, slips: made.slips + (/^(Unknown tool|Invalid tool|Tool not available)/.test(block.error) ? 1 : 0) });
 
       recordAudit(user._id, {
         conversationId,
@@ -857,6 +882,8 @@ export async function runAgent({
     }
   }
 
+  if (dead.length && status === 'done') correct(`${dead.length === 1 ? 'this link does' : 'these links do'} not work: ${dead.join(', ')}`);
+
   if (status === 'done' && !blocks.some((b) => b.type === 'text' && b.text.trim()) && !error) {
     if (steps === 0) {
       // The model gave no answer at all: try another model instead of pretending success.
@@ -870,6 +897,8 @@ export async function runAgent({
     }
   }
 
+  for (const [id, made] of calls) noteModel(id, made);
+  if (status === 'done') noteModel(modelUsed, { runs: 1 });
   const durationMs = Date.now() - startedAt;
   recordAudit(user._id, {
     conversationId,

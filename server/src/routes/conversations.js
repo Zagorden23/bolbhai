@@ -7,6 +7,7 @@ import { Asset } from '../models/Asset.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, cleanString, escapeRegex, HttpError } from '../utils/validate.js';
 import { modelChoice } from '../services/providers.js';
+import { noteModel } from '../services/modelRecords.js';
 import { cleanEffort, EFFORTS } from '../services/effort.js';
 
 export const conversationsRouter = Router();
@@ -93,6 +94,19 @@ conversationsRouter.patch(
     }
     await convo.save();
     res.json({ conversation: convo.toPublic() });
+  }),
+);
+
+/** The user marks an answer as good (1) or bad (-1), or takes that back (0). BolBhai learns from it (recipes.js). */
+conversationsRouter.patch(
+  '/messages/:id',
+  asyncHandler(async (req, res) => {
+    const { rating } = req.body || {};
+    if (![-1, 0, 1].includes(rating)) throw new HttpError(400, 'An answer can be good (1), bad (-1) or neither (0).');
+    const before = oid(req.params.id) && (await Message.findOneAndUpdate({ _id: req.params.id, userId: req.user._id, role: 'assistant' }, { rating }).select('rating model').lean());
+    if (!before) throw new HttpError(404, 'This answer is not saved any more.');
+    noteModel(before.model, { bad: (rating === -1) - (before.rating === -1) });
+    res.json({ rating });
   }),
 );
 

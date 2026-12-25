@@ -14,6 +14,7 @@ import {
 import { log } from '../utils/logger.js';
 import { thinkingLevel, workStyle } from './effort.js';
 import { isRecent, levelOf, ratingOf, readRatings, topScore } from './modelRatings.js';
+import { noteModel, recordOf, standing } from './modelRecords.js';
 
 /**
  * The free models everybody gets come from three places:
@@ -24,7 +25,8 @@ import { isRecent, levelOf, ratingOf, readRatings, topScore } from './modelRatin
  * Only models that came out in the last three months are offered (modelRatings.js). The lists of Kilo and OpenRouter
  * are read twice a day, so new models appear and ended or old ones go by themselves.
  *
- * These have been tried by hand (2026-12-23). score counts only while the public ratings have none for the model.
+ * These have been tried by hand (2026-12-23). score counts only while the public ratings have none for the model, and
+ * BolBhai's own exam can raise it.
  */
 const TRIED = [
   {
@@ -89,7 +91,7 @@ const fromSource = (source, m) => ({
 
 /**
  * The free models in the public list of Kilo or OpenRouter that can use tools. One that is neither tried nor rated may
- * be anything, so Auto only turns to it when nothing else is left (spare).
+ * be anything, so Auto only turns to it when nothing else is left (spare), until it has passed the exam (newModels.js).
  */
 export function freeModelsIn(list, source) {
   const seen = new Set();
@@ -128,6 +130,7 @@ const freeModels = {
   openrouter: TRIED.filter((m) => m.id.endsWith(':free')).map((m) => fromSource('openrouter', m)),
 };
 
+/** Returns OpenRouter's whole list, or undefined when it could not be read. */
 export async function refreshFreeModels() {
   const read = async (url) => {
     const res = await fetch(`${url}/models`, { signal: AbortSignal.timeout(30_000) });
@@ -141,11 +144,12 @@ export async function refreshFreeModels() {
     if (models.length) freeModels[source] = models; // a strange answer changes nothing
     else log.warn(`The free models of ${SOURCES[source].name} were not refreshed: ${answer.reason?.message || 'its list is empty'}`);
   }
+  return openrouter.value;
 }
 
-/** Reads those lists now and twice a day. */
-export function keepFreeModelsFresh() {
-  const read = () => refreshFreeModels().catch((err) => log.warn(`The free models were not refreshed: ${err?.message}`));
+/** Reads those lists now and twice a day, and lets `tryNew` look for new models in them each time. */
+export function keepFreeModelsFresh(tryNew) {
+  const read = () => refreshFreeModels().then(tryNew).catch((err) => log.warn(`The free models were not refreshed: ${err?.message}`));
   setInterval(read, 12 * 3600_000).unref();
   return read();
 }
@@ -153,7 +157,7 @@ export function keepFreeModelsFresh() {
 /**
  * Gemini models on Google's free tier (https://aistudio.google.com/docs/pricing). Both see images and call tools. Each
  * gives this server only about 20 free answers a day, for all users together, so Auto keeps them for hard work and
- * pictures. Google's list does not say which models are free, so a new one is added here by hand.
+ * pictures. New ones are found by newModels.js.
  */
 export const MODEL_CATALOG = [
   {
@@ -172,8 +176,12 @@ export const MODEL_CATALOG = [
     levels: ['low', 'medium', 'high', 'xhigh'],
     description: 'Deep Gemini 4 reasoning for long, multi-step work.',
   },
-  // They can read a million tokens, but the free tier takes about 250,000 a minute.
-].map((m) => ({ ...m, provider: 'google', providerName: 'Google Gemini', vision: true, tools: true, context: 250_000 }));
+].map(geminiModel);
+
+/** They can read a million tokens, but the free tier takes about 250,000 a minute. */
+export function geminiModel(m) {
+  return { ...m, provider: 'google', providerName: 'Google Gemini', vision: true, tools: true, context: 250_000 };
+}
 
 function extraOpenAiModels() {
   if (!OPENAI_API_KEY || !OPENAI_MODEL) return [];
@@ -191,10 +199,22 @@ function extraOpenAiModels() {
   ];
 }
 
-/** Adds what the public ratings say today. */
+// What passing BolBhai's own exam (newModels.js) is worth: this share of the smartest model of today. It is a little less
+// than everyday work and easy questions ask for (ENOUGH), so a new model first has to do well as a stand-in.
+const PASSED = [[0.85, 0.42], [0.6, 0.28]];
+
+/** Adds what the public ratings say today, or else that exam. */
 function rated(m) {
-  const score = ratingOf(m.apiModel || m.id).score ?? m.score;
-  return { ...m, score, level: levelOf(score) };
+  const { exam } = recordOf(m.id);
+  const passed = exam && PASSED.find(([least]) => exam.right / exam.of >= least);
+  const score = ratingOf(m.apiModel || m.id).score ?? (Math.max(m.score || 0, passed ? passed[1] * topScore() : 0) || undefined);
+  return {
+    ...m,
+    score,
+    level: levelOf(score),
+    spare: m.spare && !passed,
+    ...(m.spare && exam && { description: m.description.replace('Not tried by BolBhai yet', `${exam.right} of ${exam.of} right in BolBhai's own test`) }),
+  };
 }
 
 /** Every free model on offer, smartest first, whether or not this user can ask it (see availableModels). */
@@ -327,6 +347,7 @@ const AUTO_OWN_MODELS = 3; // the best ones for this job; more would only delay 
  *   Hard work        the smartest first.
  * Google's free answers are few, so easy and everyday work only gets them when the others cannot answer. Pictures start
  * with Google, whose models are trained to point at things on a screen in the 0-1000 coordinates we use.
+ * How smart a model is, comes from the public tests; how it did here so far (modelRecords.js) moves it up or down.
  */
 function autoOrder(effort, eyes) {
   const enough = eyes ? 0 : (ENOUGH[effort] || 0) * topScore();
@@ -335,7 +356,7 @@ function autoOrder(effort, eyes) {
     if (m.provider === 'own') return effort === 'medium' ? 0 : 2;
     return 1;
   };
-  const score = (m) => m.score || 0;
+  const score = (m) => (m.score || 0) * standing(m.id);
   return (a, b) => {
     const spare = Boolean(a.spare) - Boolean(b.spare);
     if (spare) return spare;
@@ -938,6 +959,7 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
             }
             const err = httpError(res.status, raw, candidate);
             lastError = err;
+            if (res.status >= 500) noteModel(candidate.id, { asked: 1, failed: 1 }); // a limit is not its fault
             if (err.retryable && attempt < attempts) {
               const nap = stopAt ? Math.min(450 * attempt, Math.max(0, stopAt - Date.now())) : 450 * attempt;
               await sleepAbort(nap, signal);
@@ -959,6 +981,7 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
           } else {
             yield* parseJsonResponse(res, candidate, messages, state);
           }
+          noteModel(candidate.id, { asked: 1 });
           return;
         } catch (err) {
           if (signal?.aborted) throw abortError();
@@ -966,6 +989,7 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
             // Our own deadline fired (silence, first-content, total, or the round deadline): cool this model and let
             // the next one answer, even if the fetch surfaces it as a plain AbortError.
             const terr = new ProviderError(`${candidate.name} took too long to answer.`, { code: 'timeout' });
+            if (!deadlineHit) noteModel(candidate.id, { asked: 1, failed: 1 });
             if (state.emitted) throw terr;
             if (deadlineHit) {
               // The round or retry deadline is over: this is not the model's own failure.
@@ -981,6 +1005,7 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
             break;
           }
           if (err?.name === 'AbortError') throw abortError();
+          if (state.emitted || err instanceof ProviderError) noteModel(candidate.id, { asked: 1, failed: 1 }); // not when the network failed
           if (state.emitted) {
             if (err instanceof ProviderError) throw err;
             throw new ProviderError('The model stream was interrupted. Please try again.', {

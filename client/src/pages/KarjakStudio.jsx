@@ -707,7 +707,7 @@ export default function KarjakStudio() {
               if (ev.conversationId) setConversationId(ev.conversationId);
               setLastModel(ev.modelName || '');
               if (resume) setMessages((prev) => prev.map((m) => (m.id === userMsg.id ? { ...m, content: ev.userMessage?.content || '' } : m)));
-              updateAssistant((m) => ({ ...m, model: ev.model, modelName: ev.modelName }));
+              updateAssistant((m) => ({ ...m, serverId: ev.assistantId, model: ev.model, modelName: ev.modelName }));
             } else if (ev.type === 'status') {
               setStatusNote(ev.message || 'Working…');
             } else if (ev.type === 'step') {

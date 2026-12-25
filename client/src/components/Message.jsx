@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { AlertTriangle, Check, Copy, Feather, Loader2, Sparkles, Square, Volume2 } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Feather, Loader2, Sparkles, Square, ThumbsDown, ThumbsUp, Volume2 } from 'lucide-react';
 import Markdown from './Markdown.jsx';
 import ToolCard from './ToolCard.jsx';
 import { BrandName, LogoMark } from './Logo.jsx';
 import { voiceCall, copyText, formatDuration, formatNumber, formatDateTime, linkTitles, speakText, stopSpeaking, stripMarkdown } from '../lib/utils.js';
 import { modelName } from '../lib/models.js';
+import { api } from '../lib/api.js';
 import { useApp } from '../context/AppContext.jsx';
 
 const MODE_LABEL = { chat: 'Chat', agent: 'Agent', research: 'Research', create: 'Create', guide: 'Guide', act: 'Act' };
@@ -13,6 +14,7 @@ export default function Message({ message, streaming = false, statusNote = '', o
   const { notify, meta } = useApp();
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [rating, setRating] = useState(message.rating || 0);
 
   if (message.role === 'user') {
     const attachments = message.attachments || [];
@@ -69,6 +71,19 @@ export default function Message({ message, streaming = false, statusNote = '', o
   const usage = message.usage || {};
   const isError = message.status === 'error';
   const isStopped = message.status === 'stopped';
+  const savedId = message.serverId || message.id;
+  const canRate = message.status === 'done' && /^[0-9a-f]{24}$/.test(savedId);
+
+  const rate = async (next) => {
+    setRating(next);
+    try {
+      await api.patch(`/conversations/messages/${savedId}`, { rating: next });
+      if (next === -1) notify('Thank you. Write what was wrong, and BolBhai does it better next time.');
+    } catch (err) {
+      setRating(rating);
+      notify(err.message, 'error');
+    }
+  };
 
   const toggleSpeak = () => {
     if (speaking) {
@@ -178,6 +193,18 @@ export default function Message({ message, streaming = false, statusNote = '', o
                   <button type="button" className={`msg-mini-btn ${speaking ? 'is-active' : ''}`} onClick={toggleSpeak} title={speaking ? 'Stop reading' : 'Read aloud'}>
                     {speaking ? <Square size={12} /> : <Volume2 size={13} />}
                     {speaking ? 'Stop' : 'Listen'}
+                  </button>
+                </>
+              ) : null}
+              {canRate ? (
+                <>
+                  <button type="button" className={`msg-mini-btn ${rating === 1 ? 'is-active' : ''}`} onClick={() => rate(rating === 1 ? 0 : 1)} aria-pressed={rating === 1} title="Good answer: do it this way again">
+                    <ThumbsUp size={13} />
+                    Good
+                  </button>
+                  <button type="button" className={`msg-mini-btn ${rating === -1 ? 'is-active' : ''}`} onClick={() => rate(rating === -1 ? 0 : -1)} aria-pressed={rating === -1} title="Bad answer: do it another way next time">
+                    <ThumbsDown size={13} />
+                    Bad
                   </button>
                 </>
               ) : null}

@@ -38,6 +38,7 @@ const messageSchema = new mongoose.Schema(
     error: { type: String, default: '' },
     runId: { type: String, default: '' },
     mood: { type: String, default: '' }, // how the user sounded, only from voice talks
+    rating: { type: Number, enum: [-1, 0, 1], default: 0 }, // the user marked this answer as bad or good
   },
   { timestamps: true },
 );
@@ -67,6 +68,7 @@ messageSchema.methods.toPublic = function toPublic() {
     status: this.status,
     error: this.error,
     runId: this.runId,
+    rating: this.rating || 0,
     createdAt: this.createdAt,
   };
 };

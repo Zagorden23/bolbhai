@@ -10,6 +10,9 @@ import { Schedule } from '../models/Schedule.js';
 import { User } from '../models/User.js';
 import { requireAuth } from '../middleware/auth.js';
 import { habitsOf, keyWords } from '../services/habits.js';
+import { recordOf } from '../services/modelRecords.js';
+import { allCatalogModels } from '../services/providers.js';
+import { pastOrders } from '../services/recipes.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
 import { asyncHandler, HttpError } from '../utils/validate.js';
 
@@ -100,8 +103,16 @@ insightsRouter.get(
 insightsRouter.get(
   '/habits',
   asyncHandler(async (req, res) => {
-    const learning = learningOn(req.user);
-    res.json({ learning, habits: learning ? await habitsOf(req.user, normalizeTimezone(req.query.timezone)) : null });
+    if (!learningOn(req.user)) return res.json({ learning: false, habits: null });
+    const rules = { userId: req.user._id, category: 'instruction' };
+    const [habits, orders, ruleCount, newest] = await Promise.all([
+      habitsOf(req.user, normalizeTimezone(req.query.timezone)),
+      pastOrders(req.user),
+      Memory.countDocuments(rules),
+      Memory.findOne(rules).sort({ updatedAt: -1 }).select('content').lean(),
+    ]);
+    const tested = allCatalogModels().filter((m) => recordOf(m.id).exam);
+    res.json({ learning: true, habits, orders: orders.length, rules: ruleCount, newestRule: newest?.content || '', testedModels: [...new Set(tested.map((m) => m.name))] }); // one model can come from two places
   }),
 );
 

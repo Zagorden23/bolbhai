@@ -2,7 +2,8 @@ import fs from 'node:fs';
 
 // BolBhai's own small network: it reads an order and says what kind it is, in English, Hindi, Bengali and the mixes of
 // them, within a millisecond. The free AI models get that as a hint, because the light ones often take a wrong first step.
-// It is trained by server/training/train.mjs, which writes understand.bin.
+// It is trained by server/training/train.mjs, which writes understand.bin, and goes on learning from the user's own
+// orders (recipes.js), so it soon knows their words and their language too.
 export const KINDS = ['papers', 'file', 'play', 'web', 'screen', 'myfiles', 'account', 'build', 'talk', 'calc', 'remind', 'remember', 'other'];
 export const BUCKETS = 1 << 14;
 export const SIZE = 24; // numbers the network keeps about every piece of a word
@@ -55,6 +56,22 @@ export function weigh(net, found) {
   return { sum, scale, chances: powers.map((p) => p / all) };
 }
 
+/** One step of learning: after it, the network takes these pieces a little more for kind number `right`. */
+export function learnStep(net, found, right, step) {
+  const { sum, scale, chances } = weigh(net, found);
+  const n = KINDS.length;
+  const back = new Float32Array(SIZE);
+  for (let k = 0; k < n; k += 1) {
+    const off = (chances[k] - (k === right ? 0.95 : 0.05 / (n - 1))) * step;
+    for (let s = 0; s < SIZE; s += 1) {
+      back[s] += off * net.out[s * n + k];
+      net.out[s * n + k] -= off * sum[s] * scale;
+    }
+    net.bias[k] -= off;
+  }
+  for (const piece of found) for (let s = 0; s < SIZE; s += 1) net.about[piece * SIZE + s] -= back[s] * scale;
+}
+
 /** understand.bin: one number to scale `about` with, `out` and `bias` as they are, then `about` in one byte each. */
 export function unpack(file) {
   const floats = 1 + (SIZE + 1) * KINDS.length;
@@ -65,11 +82,23 @@ export function unpack(file) {
 
 let net;
 
-/** { kind, sure } of an order, `sure` from 0 to 1. null for what is no plain order. */
-export function understand(text) {
+/**
+ * A copy of the network that has learned from these orders of one user as well. Five rounds in small steps: 12 orders in
+ * a language it was never trained in are enough, and what it knew before stays.
+ */
+function taughtBy(orders) {
+  // shortcut: made again for every message (a few ms), keep the copies when that shows in the load.
+  const own = { about: net.about.slice(), out: net.out.slice(), bias: net.bias.slice() };
+  const rows = orders.map((o) => [pieces(o.text), KINDS.indexOf(o.kind)]);
+  for (let round = 0; round < 5; round += 1) for (const [found, right] of rows) learnStep(own, found, right, 0.1);
+  return own;
+}
+
+/** { kind, sure } of an order, `sure` from 0 to 1. null for what is no plain order. `orders`: [{ text, kind }] to learn from first. */
+export function understand(text, orders = []) {
   if (!text?.trim() || text.length > LONGEST) return null;
   net ||= unpack(fs.readFileSync(new URL('./understand.bin', import.meta.url)));
-  const { chances } = weigh(net, pieces(text));
+  const { chances } = weigh(orders.length ? taughtBy(orders) : net, pieces(text));
   const sure = Math.max(...chances);
   return { kind: KINDS[chances.indexOf(sure)], sure };
 }
@@ -99,9 +128,15 @@ const HINTS = {
   remember: [['save_memory', 'wants you to keep something in mind: call `save_memory`']],
 };
 
-/** A line for the AI about what the user most likely wants, or ''. `can` says whether a tool would work right now. */
-export function hintFor(text, can) {
-  const guess = understand(text);
-  const hint = guess?.sure >= 0.6 && HINTS[guess.kind]?.find(([tool]) => !tool || can(tool));
+/**
+ * A line for the AI about what the user most likely wants, or ''. `can` says whether a tool would work right now, `guess`
+ * is what the network says about this text after learning from the user's own orders.
+ */
+export function hintFor(text, can, guess = understand(text)) {
+  if (!(guess?.sure >= 0.6)) return '';
+  const hintOf = ({ kind, sure }) => sure >= 0.6 && HINTS[kind]?.find(([tool]) => !tool || can(tool));
+  let hint = hintOf(guess);
+  // Those orders do not decide that no tool is needed: perhaps the AI did not think of one.
+  if (!hint?.[0]) hint = hintOf(understand(text));
   return hint ? `[A first guess, which can be wrong: this message ${hint[1]}.]` : '';
 }

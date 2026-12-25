@@ -4,7 +4,7 @@
 // https://github.com/alexa/massive). It is measured on test.tsv and other orders it never learns from.
 import fs from 'node:fs';
 import path from 'node:path';
-import { BUCKETS, KINDS, SIZE, pieces, understand, unpack, weigh } from '../src/services/understand.js';
+import { BUCKETS, KINDS, SIZE, learnStep, pieces, understand, unpack, weigh } from '../src/services/understand.js';
 
 const here = (name) => new URL(name, import.meta.url);
 const PER_LINE = 100; // examples made from one line of orders.txt
@@ -84,23 +84,11 @@ console.log(`${learn.length} orders to learn from:`, count);
 const weight = KINDS.map((k) => (learn.length / KINDS.length / count[k]) ** 0.8); // the rare kinds count more
 const rows = learn.map((x) => ({ c: KINDS.indexOf(x.kind), found: pieces(x.text) }));
 const net = { about: Float32Array.from({ length: BUCKETS * SIZE }, () => (random() - 0.5) * 0.1), out: Float32Array.from({ length: SIZE * KINDS.length }, () => (random() - 0.5) * 0.5), bias: new Float32Array(KINDS.length) };
-const n = KINDS.length;
 for (let round = 0; round < ROUNDS; round += 1) {
   const step = 0.12 * (1 - round / ROUNDS) + 0.005;
   for (const { c, found } of shuffle(rows)) {
     const seen = found.filter(() => random() > 0.45); // some pieces are hidden each time, so that it does not hang on single words
-    if (!seen.length) continue;
-    const { sum, scale, chances } = weigh(net, seen);
-    const back = new Float32Array(SIZE);
-    for (let k = 0; k < n; k += 1) {
-      const off = (chances[k] - (k === c ? 0.95 : 0.05 / (n - 1))) * step * weight[c];
-      for (let s = 0; s < SIZE; s += 1) {
-        back[s] += off * net.out[s * n + k];
-        net.out[s * n + k] -= off * sum[s] * scale;
-      }
-      net.bias[k] -= off;
-    }
-    for (const piece of seen) for (let s = 0; s < SIZE; s += 1) net.about[piece * SIZE + s] -= back[s] * scale;
+    if (seen.length) learnStep(net, seen, c, step * weight[c]);
   }
 }
 

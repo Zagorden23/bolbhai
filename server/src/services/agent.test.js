@@ -20,6 +20,22 @@ test('an order that was stopped, replaced or failed is marked for the model, and
   assert.equal((await past(user('Make a chart'), reply(''))).at(0).content, 'Make a chart', 'a finished answer can be without words');
 });
 
+test('attached files reach the model: texts as they are, pictures as pictures, whatever type the browser names', async () => {
+  const file = (name, mime, body) => ({ name, mime, data: Buffer.from(body) });
+  const { text, images } = await assetParts([
+    file('notes.txt', 'text/plain', 'milk and rice'),
+    file('marks.csv', 'application/vnd.ms-excel', 'Asha,91'),
+    file('run.PY', '', 'print(1)'),
+    file('photo.png', 'image/png', 'pixels'),
+    file('song.bin', 'application/octet-stream', 'xx'),
+  ]);
+  assert.match(text[0], /notes\.txt\n```\nmilk and rice\n```/);
+  assert.match(text[1], /Asha,91/);
+  assert.match(text[2], /print\(1\)/);
+  assert.deepEqual(images, [{ mimeType: 'image/png', data: Buffer.from('pixels').toString('base64') }]);
+  assert.match(text[4], /song\.bin \(application\/octet-stream, 2 bytes\)/);
+});
+
 test('the oldest messages are left out when the chat is too long, and files are mentioned', async () => {
   const turns = await past(user('x'.repeat(900)), reply('old'), user('Read this', { attachments: [{}, {}] }), reply('y'.repeat(200)));
   assert.deepEqual(turns.map((t) => t.role), ['assistant', 'user', 'assistant']);
