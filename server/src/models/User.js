@@ -4,7 +4,6 @@ import { EFFORTS, SPEEDS, cleanEffort } from '../services/effort.js';
 const otpSchema = new mongoose.Schema(
   {
     digest: { type: String, default: '' },
-    purpose: { type: String, enum: ['verify', 'reset', ''], default: '' },
     expiresAt: { type: Date, default: null },
     attempts: { type: Number, default: 0 },
     lastSentAt: { type: Date, default: null },
@@ -41,7 +40,9 @@ const userSchema = new mongoose.Schema(
     emailVerified: { type: Boolean, default: false },
     avatarColor: { type: String, default: '#ff9b52' },
     prefs: { type: prefsSchema, default: () => ({}) },
+    // Two codes by email, kept apart: one for a new password, one for signing in.
     otp: { type: otpSchema, default: () => ({}) },
+    signinOtp: { type: otpSchema, default: () => ({}) },
     // Pairing from before an account could have several computers; moved to a Device on its next poll.
     bridgeTokenHash: { type: String, select: false, index: true, sparse: true },
     lastActiveAt: { type: Date },
@@ -58,7 +59,6 @@ userSchema.methods.toPublic = function toPublic() {
     id: String(this._id),
     name: this.name,
     email: this.email,
-    emailVerified: this.emailVerified,
     avatarColor: this.avatarColor,
     prefs: {
       defaultMode: this.prefs?.defaultMode || 'agent',

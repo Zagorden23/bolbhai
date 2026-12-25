@@ -1040,11 +1040,6 @@
     margin-left: 0;
   }
 
-  .verify-form-row .verify-otp {
-    flex: 1 1 150px;
-    width: auto;
-  }
-
   .lib-banner .btn {
     flex: 1 1 100%;
     margin-left: 0;

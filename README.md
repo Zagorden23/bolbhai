@@ -25,4 +25,4 @@ npm run dev
 
 Then open http://localhost:5173. `npm test` runs the tests.
 
-For a server, use `npm run build` and `npm start`, and set `MONGODB_URI` and `GEMINI_API_KEY`. `BREVO_API_KEY` (email), `OPENROUTER_API_KEY` and `KILO_API_KEY` (more free AI requests) are optional, and so are the [cloud computers](docs/cloud-computers.md). [Google's terms](https://aistudio.google.com/docs/terms) do not allow the free Gemini key for users under 18 or in the EEA, Switzerland or the United Kingdom.
+For a server, use `npm run build` and `npm start`, and set `MONGODB_URI`, `GEMINI_API_KEY` and `BREVO_API_KEY` (a free [Brevo](https://www.brevo.com) key; every sign-in needs a code by email). `OPENROUTER_API_KEY` and `KILO_API_KEY` (more free AI requests) are optional, and so are the [cloud computers](docs/cloud-computers.md). [Google's terms](https://aistudio.google.com/docs/terms) do not allow the free Gemini key for users under 18 or in the EEA, Switzerland or the United Kingdom.

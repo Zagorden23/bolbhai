@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { BrandName, withBrand, Logo } from '../components/Logo.jsx';
 import Orrery from '../components/Orrery.jsx';
+import { CaptchaBox, useCaptcha } from '../components/Captcha.jsx';
 import { api } from '../lib/api.js';
 import { useApp } from '../context/AppContext.jsx';
 import { TOOL_COUNT } from '../lib/utils.js';
@@ -32,6 +33,18 @@ const POINTS = [
 ];
 
 const AVATAR_TINTS = ['#bf9274', '#9de8b8', '#aac9f0', '#d8bdf5'];
+
+// The sign-in that waits for its code. Kept for this tab, because a phone may load the page again while its owner reads the mail.
+const WAITING = 'bb:code-step';
+
+function savedStep() {
+  try {
+    const step = JSON.parse(sessionStorage.getItem(WAITING));
+    return step?.until > Date.now() ? step : null;
+  } catch {
+    return null;
+  }
+}
 
 function passwordProblem(pw) {
   const value = String(pw || '');
@@ -110,7 +123,7 @@ function PasswordField({ label, value, onChange, autoComplete = 'current-passwor
 }
 
 export default function AuthPage({ mode = 'signin' }) {
-  const { user, setUser, notify, signedOutWhy } = useApp();
+  const { setUser, notify, signedOutWhy } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -118,9 +131,11 @@ export default function AuthPage({ mode = 'signin' }) {
   const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const [pendingUser, setPendingUser] = useState(null);
+  const captcha = useCaptcha();
 
-  const [verify, setVerify] = useState({ email: '', code: '', devCode: '', warning: '', note: '', error: '', busy: false, resending: false });
+  const [step, setStep] = useState(savedStep);
+  const atCode = step?.mode === mode; // the Back button leads from the code of a new account to the normal sign-in page
+  const [verify, setVerify] = useState({ code: '', note: '', error: '', busy: false, resending: false });
   const [reset, setReset] = useState({ step: 1, email: '', code: '', password: '', confirm: '', devCode: '', warning: '', note: '', error: '', busy: false, resending: false });
   const codeRef = useRef(null);
 
@@ -131,15 +146,15 @@ export default function AuthPage({ mode = 'signin' }) {
   }, [mode]);
 
   useEffect(() => {
-    if (view === 'verify' || (view === 'reset' && reset.step === 2)) codeRef.current?.focus();
-  }, [view, reset.step]);
+    if (atCode || (view === 'reset' && reset.step === 2)) codeRef.current?.focus();
+  }, [atCode, view, reset.step]);
 
   useEffect(() => {
-    if (view === 'verify') document.title = 'Verify email · BolBhai';
+    if (atCode) document.title = 'Enter your code · BolBhai';
     else if (view === 'reset') document.title = 'Reset password · BolBhai';
     else if (view === 'signup') document.title = 'Create account · BolBhai';
     else document.title = 'Sign in · BolBhai';
-  }, [view]);
+  }, [atCode, view]);
 
   useEffect(() => {
     const from = location.state?.from;
@@ -159,6 +174,27 @@ export default function AuthPage({ mode = 'signin' }) {
     navigate(dest, { replace: true });
   };
 
+  const waitForCode = (email, data) => {
+    const next = { mode, email, ticket: data.ticket, warning: data.warning || '', devCode: data.devCode || '', until: Date.now() + 10 * 60 * 1000 };
+    try {
+      sessionStorage.setItem(WAITING, JSON.stringify(next));
+    } catch {
+      /* storage is blocked: then only a reload loses this step */
+    }
+    setStep(next);
+    setVerify({ code: '', note: '', error: '', busy: false, resending: false });
+  };
+
+  const leaveCode = (why = '') => {
+    try {
+      sessionStorage.removeItem(WAITING);
+    } catch {
+      /* storage is blocked */
+    }
+    setStep(null);
+    setError(why);
+  };
+
   const field = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
   const submitSignin = async (e) => {
@@ -172,8 +208,7 @@ export default function AuthPage({ mode = 'signin' }) {
     }
     setBusy('signin');
     try {
-      const data = await api.post('/auth/login', { email, password: form.password });
-      finishAuth(data.user);
+      waitForCode(email, await captcha.post('/auth/login', { email, password: form.password }));
     } catch (err) {
       setError(err?.message || 'Could not sign you in. Please try again.');
     } finally {
@@ -206,24 +241,7 @@ export default function AuthPage({ mode = 'signin' }) {
     }
     setBusy('signup');
     try {
-      const data = await api.post('/auth/register', { name, email, password: form.password });
-      setPendingUser(data.user);
-      if (data.user?.emailVerified) {
-        notify('Welcome to BolBhai.', 'success');
-        finishAuth(data.user);
-        return;
-      }
-      setVerify({
-        email,
-        code: '',
-        devCode: data.devCode || '',
-        warning: data.mailWarning || '',
-        note: data.otpSent ? `We sent a 6-digit code to ${email}.` : '',
-        error: '',
-        busy: false,
-        resending: false,
-      });
-      setView('verify');
+      waitForCode(email, await captcha.post('/auth/register', { name, email, password: form.password }));
     } catch (err) {
       setError(err?.message || 'Could not create your account. Please try again.');
     } finally {
@@ -231,46 +249,34 @@ export default function AuthPage({ mode = 'signin' }) {
     }
   };
 
-  const submitVerify = async (e) => {
+  const submitCode = async (e) => {
     e.preventDefault();
     if (verify.busy) return;
-    const code = verify.code.replace(/\D/g, '');
-    if (code.length !== 6) {
+    if (verify.code.length !== 6) {
       setVerify((v) => ({ ...v, error: 'Enter the 6-digit code from your email.' }));
       return;
     }
     setVerify((v) => ({ ...v, busy: true, error: '' }));
     try {
-      const data = await api.post('/auth/verify-email', { email: verify.email, code });
-      notify('Email verified. Welcome to BolBhai.', 'success');
-      finishAuth(data.user || pendingUser);
+      const data = await api.post('/auth/code', { ticket: step.ticket, code: verify.code });
+      leaveCode();
+      if (mode === 'signup') notify('Welcome to BolBhai.', 'success');
+      finishAuth(data.user);
     } catch (err) {
-      setVerify((v) => ({ ...v, busy: false, error: err?.message || 'Could not verify that code.' }));
+      if (err.code === 'ticket') leaveCode(err.message);
+      else setVerify((v) => ({ ...v, busy: false, error: err?.message || 'Could not check that code.' }));
     }
   };
 
-  const resendVerify = async () => {
+  const resendCode = async () => {
     if (verify.resending) return;
     setVerify((v) => ({ ...v, resending: true, error: '', note: '' }));
     try {
-      const data = await api.post('/auth/otp/request', { email: verify.email, purpose: 'verify' });
-      if (data.alreadyVerified) {
-        const u = pendingUser ? { ...pendingUser, emailVerified: true } : user;
-        if (u) {
-          notify('This email is already verified.', 'success');
-          finishAuth(u);
-          return;
-        }
-      }
-      setVerify((v) => ({
-        ...v,
-        resending: false,
-        devCode: data.devCode || v.devCode,
-        warning: data.warning || '',
-        note: data.message || 'A fresh code is on its way.',
-      }));
+      waitForCode(step.email, await api.post('/auth/code/resend', { ticket: step.ticket }));
+      setVerify((v) => ({ ...v, note: 'A new code is on its way. The old one no longer works.' }));
     } catch (err) {
-      setVerify((v) => ({ ...v, resending: false, error: err?.message || 'Could not resend the code.' }));
+      if (err.code === 'ticket') leaveCode(err.message);
+      else setVerify((v) => ({ ...v, resending: false, error: err?.message || 'Could not send a new code.' }));
     }
   };
 
@@ -290,7 +296,7 @@ export default function AuthPage({ mode = 'signin' }) {
     }
     setReset((r) => ({ ...r, busy: true, error: '' }));
     try {
-      const data = await api.post('/auth/otp/request', { email, purpose: 'reset' });
+      const data = await captcha.post('/auth/otp/request', { email });
       setReset((r) => ({
         ...r,
         step: 2,
@@ -311,7 +317,7 @@ export default function AuthPage({ mode = 'signin' }) {
     if (reset.resending) return;
     setReset((r) => ({ ...r, resending: true, error: '', note: '' }));
     try {
-      const data = await api.post('/auth/otp/request', { email: reset.email, purpose: 'reset' });
+      const data = await captcha.post('/auth/otp/request', { email: reset.email });
       setReset((r) => ({
         ...r,
         resending: false,
@@ -351,30 +357,25 @@ export default function AuthPage({ mode = 'signin' }) {
     }
   };
 
-  const useAnotherEmail = () => {
-    setForm((f) => ({ ...f, email: verify.email || reset.email || f.email, password: '', confirm: '' }));
-    setError('');
-    setView('signin');
-  };
-
   const renderForm = () => {
-    if (view === 'verify') {
+    if (atCode) {
       return (
-        <div className="auth-view" key="verify">
+        <div className="auth-view" key="code">
           <div className="auth-badge-icon">
             <Mail size={22} />
           </div>
           <div className="auth-head">
-            <span className="section-kicker">One quick step</span>
-            <h2>Verify your email</h2>
+            <span className="section-kicker">One last step</span>
+            <h2>Enter your code</h2>
             <p>
-              We sent a 6-digit code to <strong>{verify.email}</strong>. Enter it below to finish setting up your workspace.
+              {step.warning ? 'Signing in needs the 6-digit code for ' : 'We sent a 6-digit code to '}
+              <strong>{step.email}</strong>. It works for 10 minutes.
             </p>
           </div>
-          <FormNotice tone={verify.warning ? 'info' : 'success'}>{verify.warning || verify.note}</FormNotice>
+          <FormNotice tone={step.warning ? 'info' : 'success'}>{step.warning || verify.note}</FormNotice>
           <FormError>{verify.error}</FormError>
-          <DevCode code={verify.devCode} />
-          <form className="auth-form" onSubmit={submitVerify} noValidate>
+          <DevCode code={step.devCode} />
+          <form className="auth-form" onSubmit={submitCode} noValidate>
             <label className="field">
               <span>6-digit code</span>
               <input
@@ -385,29 +386,23 @@ export default function AuthPage({ mode = 'signin' }) {
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 placeholder="000000"
-                maxLength={6}
-                aria-label="6-digit verification code"
               />
             </label>
-            <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={verify.busy || verify.code.length !== 6} data-autofocus>
-              {verify.busy ? <Loader2 size={17} className="spin" /> : <CheckCircle2 size={17} />}
-              {verify.busy ? 'Verifying…' : 'Verify email'}
+            <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={verify.busy || verify.code.length !== 6}>
+              {verify.busy ? <Loader2 size={17} className="spin" /> : <ArrowRight size={17} />}
+              {verify.busy ? 'Checking…' : 'Sign in'}
             </button>
           </form>
           <div className="auth-inline-actions">
-            <button type="button" className="link-btn" onClick={resendVerify} disabled={verify.resending}>
+            <button type="button" className="link-btn" onClick={resendCode} disabled={verify.resending}>
               {verify.resending ? 'Sending…' : 'Resend code'}
             </button>
             <span>·</span>
-            <button type="button" className="link-btn" onClick={() => (pendingUser ? finishAuth(pendingUser) : setView('signin'))}>
-              {pendingUser ? 'Skip for now' : 'Back to sign in'}
-            </button>
-            <span>·</span>
-            <button type="button" className="link-btn" onClick={useAnotherEmail}>
-              Use another email
+            <button type="button" className="link-btn" onClick={() => leaveCode()}>
+              {mode === 'signup' ? 'Use another email' : 'Back to sign in'}
             </button>
           </div>
-          <p className="auth-fine">You can also verify later from Settings. A verified email helps protect your account and unlocks delivery.</p>
+          <p className="auth-fine">No mail after a minute? Look in the spam folder too.</p>
         </div>
       );
     }
@@ -451,6 +446,7 @@ export default function AuthPage({ mode = 'signin' }) {
                     data-autofocus
                   />
                 </label>
+                <CaptchaBox captcha={captcha} />
                 <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={reset.busy}>
                   {reset.busy ? <Loader2 size={17} className="spin" /> : <ArrowRight size={17} />}
                   {reset.busy ? 'Sending code…' : 'Send reset code'}
@@ -557,6 +553,7 @@ export default function AuthPage({ mode = 'signin' }) {
               autoComplete="new-password"
               placeholder="Repeat your password"
             />
+            <CaptchaBox captcha={captcha} />
             <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={busy === 'signup'}>
               {busy === 'signup' ? <Loader2 size={17} className="spin" /> : <ArrowRight size={17} />}
               {busy === 'signup' ? 'Creating workspace…' : 'Create free account'}
@@ -603,6 +600,7 @@ export default function AuthPage({ mode = 'signin' }) {
               Forgot password?
             </button>
           </div>
+          <CaptchaBox captcha={captcha} />
           <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={busy === 'signin'}>
             {busy === 'signin' ? <Loader2 size={17} className="spin" /> : <ArrowRight size={17} />}
             {busy === 'signin' ? 'Signing in…' : 'Sign in'}

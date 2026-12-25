@@ -72,41 +72,55 @@ export async function sendMail({ to, toName, subject, html, text, replyTo }) {
 }
 
 function layout(title, body) {
-  return `<!doctype html><html><body style="margin:0;background:#07090d;padding:36px 16px;font-family:Inter,Segoe UI,Arial,sans-serif;color:#e9edf5">
-  <div style="max-width:560px;margin:0 auto;background:#0f131b;border:1px solid #222939;border-radius:20px;overflow:hidden">
-    <div style="padding:22px 28px;border-bottom:1px solid #1c2231;display:flex;align-items:center;gap:10px">
-      <span style="display:inline-block;width:28px;height:28px;border-radius:9px;background:linear-gradient(135deg,#ffb347,#ff7a2f);"></span>
+  return `<!doctype html><html><body style="margin:0;background:#150d0a;padding:36px 16px;font-family:Inter,Segoe UI,Arial,sans-serif;color:#f8f1ed">
+  <div style="max-width:560px;margin:0 auto;background:#21150f;border:1px solid #3f2a1f;border-radius:20px;overflow:hidden">
+    <div style="padding:22px 28px;border-bottom:1px solid #33221a;display:flex;align-items:center;gap:10px">
+      <span style="display:inline-block;width:28px;height:28px;border-radius:9px;background:linear-gradient(135deg,#bf9274,#7d4f38);"></span>
       <strong style="font-size:17px;letter-spacing:-0.02em">BolBhai</strong>
     </div>
     <div style="padding:28px">
       <h1 style="margin:0 0 12px;font-size:22px;letter-spacing:-0.02em">${escapeHtml(title)}</h1>
       ${body}
     </div>
-    <div style="padding:18px 28px;border-top:1px solid #1c2231;color:#7f8a9f;font-size:12px">
-      Sent by BolBhai · Your autonomous AI workspace${APP_URL ? ` · <a href="${escapeHtml(APP_URL)}" style="color:#ffb347;text-decoration:none">Open workspace</a>` : ''}
+    <div style="padding:18px 28px;border-top:1px solid #33221a;color:#a8917f;font-size:12px">
+      Sent by BolBhai · Your autonomous AI workspace${APP_URL ? ` · <a href="${escapeHtml(APP_URL)}" style="color:#d9ab8b;text-decoration:none">Open workspace</a>` : ''}
     </div>
   </div>
 </body></html>`;
 }
 
+const CODE_MAILS = {
+  welcome: {
+    title: 'Welcome to BolBhai',
+    use: 'Use this code to confirm your email and sign in.',
+    not: 'If you did not sign up, you can ignore this email.',
+  },
+  signin: {
+    title: 'Your sign-in code',
+    use: 'Use this code to sign in to BolBhai.',
+    not: 'If this was not you, somebody knows your password. Choose a new one with “Forgot password?” on the sign-in page.',
+  },
+  reset: {
+    title: 'Reset your password',
+    use: 'Use this code to choose a new password.',
+    not: 'If you did not ask for this, you can ignore this email.',
+  },
+};
+
 export async function sendOtpEmail({ to, name, code, purpose }) {
-  const isReset = purpose === 'reset';
-  const title = isReset ? 'Reset your password' : 'Verify your email';
-  const intro = isReset
-    ? 'Use this code to choose a new password. It expires in 10 minutes.'
-    : 'Welcome to BolBhai. Use this code to verify your email and secure your account.';
+  const { title, use, not } = CODE_MAILS[purpose];
   const html = layout(
     title,
-    `<p style="color:#aab3c5;line-height:1.6;margin:0 0 20px">Hi ${escapeHtml(name || 'there')}, ${intro}</p>
-     <div style="font-size:34px;letter-spacing:10px;font-weight:700;text-align:center;padding:18px 10px;border-radius:14px;background:#171d29;border:1px solid #2a3347;color:#ffb347;font-family:ui-monospace,Consolas,monospace">${escapeHtml(code)}</div>
-     <p style="color:#7f8a9f;font-size:13px;line-height:1.6;margin:18px 0 0">If you didn't request this, you can safely ignore this email. Never share this code with anyone.</p>`,
+    `<p style="color:#c2ad9f;line-height:1.6;margin:0 0 20px">Hi ${escapeHtml(name || 'there')}, ${use} It works for 10 minutes.</p>
+     <div style="font-size:34px;letter-spacing:10px;font-weight:700;text-align:center;padding:18px 10px;border-radius:14px;background:#2c1c14;border:1px solid #4b3224;color:#e6ceb0;font-family:ui-monospace,Consolas,monospace">${escapeHtml(code)}</div>
+     <p style="color:#a8917f;font-size:13px;line-height:1.6;margin:18px 0 0">${not} Never share this code with anyone.</p>`,
   );
   return sendMail({
     to,
     toName: name,
-    subject: `${code} is your BolBhai ${isReset ? 'password reset' : 'verification'} code`,
+    subject: `${code} is your BolBhai ${purpose === 'reset' ? 'password reset' : 'sign-in'} code`,
     html,
-    text: `${title}: ${code}. This code expires in 10 minutes.`,
+    text: `${title}: ${code}. It works for 10 minutes. ${not} Never share this code with anyone.`,
   });
 }
 
@@ -114,9 +128,9 @@ export async function sendScheduleEmail({ to, name, scheduleTitle, summary, conv
   const link = conversationId && APP_URL ? `${APP_URL}/app/c/${conversationId}` : APP_URL;
   const html = layout(
     `Your automation ran: ${scheduleTitle}`,
-    `<p style="color:#aab3c5;line-height:1.6;margin:0 0 16px">Hi ${escapeHtml(name || 'there')}, your scheduled BolBhai task finished. Here is the summary:</p>
-     <div style="white-space:pre-wrap;line-height:1.65;color:#dfe5f0;background:#121823;border:1px solid #222b3d;border-radius:14px;padding:18px;font-size:14px">${escapeHtml(summary)}</div>
-     ${link ? `<p style="margin:22px 0 0"><a href="${escapeHtml(link)}" style="display:inline-block;background:#ffb347;color:#1a1002;padding:11px 18px;border-radius:10px;text-decoration:none;font-weight:700">Open full result</a></p>` : ''}`,
+    `<p style="color:#c2ad9f;line-height:1.6;margin:0 0 16px">Hi ${escapeHtml(name || 'there')}, your scheduled BolBhai task finished. Here is the summary:</p>
+     <div style="white-space:pre-wrap;line-height:1.65;color:#f0e4dc;background:#2c1c14;border:1px solid #4b3224;border-radius:14px;padding:18px;font-size:14px">${escapeHtml(summary)}</div>
+     ${link ? `<p style="margin:22px 0 0"><a href="${escapeHtml(link)}" style="display:inline-block;background:#bf9274;color:#1a0f0a;padding:11px 18px;border-radius:10px;text-decoration:none;font-weight:700">Open full result</a></p>` : ''}`,
   );
   return sendMail({
     to,

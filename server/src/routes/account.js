@@ -118,7 +118,7 @@ accountRouter.post(
     if (current === next) throw new HttpError(400, 'Choose a password different from your current one.');
     req.user.passwordHash = await hashPassword(next);
     req.user.sessionVersion = (req.user.sessionVersion || 0) + 1;
-    req.user.otp = { digest: '', purpose: '', expiresAt: null, attempts: 0, lastSentAt: null };
+    req.user.otp = {};
     await req.user.save();
     setSession(res, req.user); // every other device is signed out; this one stays signed in
     res.json({ ok: true });

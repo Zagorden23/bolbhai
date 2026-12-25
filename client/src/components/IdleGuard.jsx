@@ -6,6 +6,15 @@ export const IDLE_MS = 30 * 60 * 1000; // the server enforces the same limit (SE
 const WARN_MS = 60 * 1000;
 const KEY = 'bb:last-active'; // shared, so work in one tab keeps the others signed in
 
+let report = null; // the last one sent
+let leaving = false;
+
+/** For signing out. The answer to a report renews the session, so a late one would sign the user in again. */
+export function endReports() {
+  leaving = true;
+  return report;
+}
+
 /** Signs the user out after 30 minutes without a click, key press, touch or movement. Warns in the last minute. */
 export default function IdleGuard({ onIdle }) {
   const [secondsLeft, setSecondsLeft] = useState(null);
@@ -14,6 +23,7 @@ export default function IdleGuard({ onIdle }) {
     let last = Date.now();
     let reported = 0;
     let over = false;
+    leaving = false;
     const lastActive = () => {
       try {
         return Math.max(last, Number(localStorage.getItem(KEY)) || 0);
@@ -41,9 +51,9 @@ export default function IdleGuard({ onIdle }) {
         /* storage is blocked */
       }
       setSecondsLeft(null);
-      if (last - reported < 60_000) return;
+      if (leaving || last - reported < 60_000) return;
       reported = last;
-      api.post('/auth/activity').catch(() => {});
+      report = api.post('/auth/activity').catch(() => {});
     };
 
     // Opening the page is activity, whatever an earlier visit left behind.

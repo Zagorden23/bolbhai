@@ -6,6 +6,8 @@ import {
   hashPassword,
   verifyPassword,
   signSession,
+  signTicket,
+  readTicket,
   otpDigest,
   safeEqual,
   otpCode,
@@ -14,6 +16,7 @@ import { asyncHandler, cleanString, isEmail, HttpError } from '../utils/validate
 import { SESSION_COOKIE, SESSION_IDLE_MS, isProd, MAIL_CONFIGURED, EXPOSE_DEV_OTP } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 import { sendOtpEmail, mailConfigured, logMailFailure } from '../services/mailer.js';
+import { newCaptcha, requireCaptcha } from '../services/captcha.js';
 import { publicConfig } from '../config.js';
 import { providerStatus } from '../services/providers.js';
 
@@ -44,6 +47,17 @@ const wrongPasswordLimiter = rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { error: 'Too many wrong passwords for this account. Wait 15 minutes, or reset your password.' },
+});
+
+// Per account too. The free mail service sends only so many mails a day.
+const codeLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  skipFailedRequests: true,
+  keyGenerator: (req) => `${req.route.path} ${normalizeEmail(req.body?.email || readTicket(req.body?.ticket)?.email)}`,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many codes for this account. Please try again in an hour.' },
 });
 
 // Stops a bot from filling the app with fake accounts.
@@ -87,13 +101,18 @@ function validatePassword(password) {
   return pw;
 }
 
+/* ------------------------------------------------------------------ */
+/* Codes by email                                                      */
+/* ------------------------------------------------------------------ */
+
+const SLOT = { signin: 'signinOtp', reset: 'otp' }; // where each kind of code is kept in the account
+const MAX_TRIES = 5;
+
 async function issueOtp(user, purpose) {
-  const email = user.email;
   const code = otpCode();
-  const digest = otpDigest(email, purpose, code);
-  user.otp = {
-    digest,
-    purpose,
+  const slot = SLOT[purpose];
+  user[slot] = {
+    digest: otpDigest(user.email, purpose, code),
     expiresAt: new Date(Date.now() + 10 * 60 * 1000),
     attempts: 0,
     lastSentAt: new Date(),
@@ -104,21 +123,63 @@ async function issueOtp(user, purpose) {
   let warning = '';
   if (mailConfigured()) {
     try {
-      await sendOtpEmail({ to: email, name: user.name, code, purpose });
+      await sendOtpEmail({ to: user.email, name: user.name, code, purpose: purpose === 'signin' && !user.emailVerified ? 'welcome' : purpose });
       sent = true;
     } catch (err) {
       logMailFailure('otp', err);
-      warning = 'We could not deliver the email right now. Please try again shortly.';
+      warning = 'We could not send the email. Please try again in a moment.';
+      user[slot] = {}; // nobody has this code, so the next try may send a new one at once
+      await user.save();
     }
   } else {
     warning = 'Email delivery is not configured on this workspace.';
-    if (!isProd) console.log(`[dev-otp] ${purpose} code for ${email}: ${code}`);
+    if (!isProd) console.log(`[dev-otp] ${purpose} code for ${user.email}: ${code}`);
   }
   return {
     sent,
     warning,
     ...(EXPOSE_DEV_OTP && !MAIL_CONFIGURED ? { devCode: code } : {}),
   };
+}
+
+function mustWait(otp) {
+  const wait = Math.ceil((new Date(otp?.lastSentAt || 0).getTime() + 45_000 - Date.now()) / 1000);
+  if (wait > 0) throw new HttpError(429, `Please wait ${wait}s before requesting another code.`, 'otp_cooldown');
+}
+
+/** The account whose code this is. Takes one of the five tries before it compares, so parallel guesses get no more. */
+async function useCode(who, purpose, code) {
+  const digits = String(code || '').replace(/\D/g, '');
+  if (digits.length !== 6) throw new HttpError(400, 'Enter the 6-digit code from your email.');
+  const slot = SLOT[purpose];
+  const user = await User.findOneAndUpdate(
+    { ...who, [`${slot}.digest`]: { $gt: '' }, [`${slot}.expiresAt`]: { $gt: new Date() }, [`${slot}.attempts`]: { $lt: MAX_TRIES } },
+    { $inc: { [`${slot}.attempts`]: 1 } },
+    { new: true },
+  );
+  if (!user) throw new HttpError(400, 'That code has expired or was entered wrong too often. Request a new one.');
+  if (!safeEqual(otpDigest(user.email, purpose, digits), user[slot].digest)) {
+    throw new HttpError(400, 'That code is incorrect. Check the digits and try again.');
+  }
+  user[slot] = {};
+  user.emailVerified = true;
+  return user;
+}
+
+/** The answer to a right password: a ticket for the next step, and the code is on its way. */
+async function askForCode(user) {
+  const { digest, expiresAt, attempts } = user.signinOtp || {};
+  const inInbox = mailConfigured() && digest && attempts < MAX_TRIES && expiresAt > Date.now() + 2 * 60 * 1000;
+  return { ticket: signTicket(user), ...(inInbox ? { sent: true, warning: '' } : await issueOtp(user, 'signin')) };
+}
+
+async function ticketUser(ticket) {
+  const payload = readTicket(ticket);
+  const user = payload && (await User.findById(payload.sub));
+  if (!user || payload.sv !== (user.sessionVersion || 0)) {
+    throw new HttpError(400, 'That took too long. Please sign in again.', 'ticket');
+  }
+  return user;
 }
 
 /* ------------------------------------------------------------------ */
@@ -133,17 +194,25 @@ authRouter.get('/config', (req, res) => {
   });
 });
 
+authRouter.get(
+  '/captcha',
+  asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'no-store').json(await newCaptcha());
+  }),
+);
+
 authRouter.get('/me', requireAuth, (req, res) => {
   res.json({ user: req.user.toPublic() });
 });
 
 /* ------------------------------------------------------------------ */
-/* Password auth                                                       */
+/* Signing up and in: captcha, password, then the code from the email  */
 /* ------------------------------------------------------------------ */
 
 authRouter.post(
   '/register',
   authLimiter,
+  requireCaptcha,
   signupLimiter,
   asyncHandler(async (req, res) => {
     const name = cleanString(req.body?.name, 60);
@@ -158,28 +227,16 @@ authRouter.post(
     const passwordHash = await hashPassword(password);
     const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
     const user = await User.create({ name, email, passwordHash, avatarColor: color });
-    setSession(res, user);
-
-    let otpInfo = { sent: false, warning: '' };
-    try {
-      otpInfo = await issueOtp(user, 'verify');
-    } catch (err) {
-      logMailFailure('register otp', err);
-    }
-
-    res.status(201).json({
-      user: user.toPublic(),
-      otpSent: otpInfo.sent,
-      mailWarning: otpInfo.warning || '',
-      ...(otpInfo.devCode ? { devCode: otpInfo.devCode } : {}),
-    });
+    res.status(201).json(await askForCode(user));
   }),
 );
 
 authRouter.post(
   '/login',
   authLimiter,
+  requireCaptcha,
   wrongPasswordLimiter,
+  codeLimiter,
   asyncHandler(async (req, res) => {
     const email = normalizeEmail(req.body?.email);
     const password = String(req.body?.password || '');
@@ -187,8 +244,30 @@ authRouter.post(
     const user = await User.findOne({ email });
     const ok = user ? await verifyPassword(password, user.passwordHash) : false;
     if (!ok) throw new HttpError(401, 'Incorrect email or password.');
+    res.json(await askForCode(user));
+  }),
+);
+
+authRouter.post(
+  '/code',
+  authLimiter,
+  asyncHandler(async (req, res) => {
+    const { _id } = await ticketUser(req.body?.ticket);
+    const user = await useCode({ _id }, 'signin', req.body?.code);
+    await user.save();
     setSession(res, user);
     res.json({ user: user.toPublic() });
+  }),
+);
+
+authRouter.post(
+  '/code/resend',
+  otpLimiter,
+  codeLimiter,
+  asyncHandler(async (req, res) => {
+    const user = await ticketUser(req.body?.ticket);
+    mustWait(user.signinOtp);
+    res.json({ ticket: signTicket(user), ...(await issueOtp(user, 'signin')) });
   }),
 );
 
@@ -215,15 +294,16 @@ authRouter.post('/logout', (req, res) => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Email OTP: verify email + reset password                            */
+/* A new password                                                      */
 /* ------------------------------------------------------------------ */
 
 authRouter.post(
   '/otp/request',
   otpLimiter,
+  requireCaptcha,
+  codeLimiter,
   asyncHandler(async (req, res) => {
     const email = normalizeEmail(req.body?.email);
-    const purpose = req.body?.purpose === 'reset' ? 'reset' : 'verify';
     if (!isEmail(email)) throw new HttpError(400, 'Please enter a valid email address.');
     const user = await User.findOne({ email });
 
@@ -231,15 +311,9 @@ authRouter.post(
     if (!user) {
       return res.json({ ok: true, sent: true, message: 'If that email has an account, a code is on its way.' });
     }
-    if (purpose === 'verify' && user.emailVerified) {
-      return res.json({ ok: true, sent: false, alreadyVerified: true, message: 'This email is already verified.' });
-    }
-    if (user.otp?.lastSentAt && Date.now() - new Date(user.otp.lastSentAt).getTime() < 45_000) {
-      const wait = Math.ceil((45_000 - (Date.now() - new Date(user.otp.lastSentAt).getTime())) / 1000);
-      throw new HttpError(429, `Please wait ${wait}s before requesting another code.`, 'otp_cooldown');
-    }
+    mustWait(user.otp);
 
-    const info = await issueOtp(user, purpose);
+    const info = await issueOtp(user, 'reset');
     return res.json({
       ok: true,
       sent: info.sent,
@@ -250,61 +324,15 @@ authRouter.post(
   }),
 );
 
-async function loadOtpUser(email, code, purpose) {
-  if (!isEmail(email)) throw new HttpError(400, 'Please enter a valid email address.');
-  const cleanCode = String(code || '').replace(/\D/g, '');
-  if (cleanCode.length !== 6) throw new HttpError(400, 'Enter the 6-digit code from your email.');
-  const user = await User.findOne({ email });
-  if (!user) throw new HttpError(400, 'That code is invalid or has expired.');
-  const otp = user.otp || {};
-  if (!otp.digest || otp.purpose !== purpose || !otp.expiresAt || new Date(otp.expiresAt).getTime() < Date.now()) {
-    throw new HttpError(400, 'That code is invalid or has expired. Request a new one.');
-  }
-  if ((otp.attempts || 0) >= 5) {
-    throw new HttpError(429, 'Too many incorrect attempts. Request a new code.');
-  }
-  const digest = otpDigest(user.email, purpose, cleanCode);
-  if (!safeEqual(digest, otp.digest)) {
-    // Atomic: only one concurrent request can increment past 4. The rest get 429.
-    const updated = await User.findOneAndUpdate(
-      { _id: user._id, 'otp.attempts': { $lt: 5 } },
-      { $inc: { 'otp.attempts': 1 } },
-      { new: true }
-    );
-    if (!updated) throw new HttpError(429, 'Too many incorrect attempts. Request a new code.');
-    throw new HttpError(400, 'That code is incorrect. Check the digits and try again.');
-  }
-  return user;
-}
-
-function clearOtp(user) {
-  user.otp = { digest: '', purpose: '', expiresAt: null, attempts: 0, lastSentAt: null };
-}
-
-authRouter.post(
-  '/verify-email',
-  authLimiter,
-  asyncHandler(async (req, res) => {
-    const email = normalizeEmail(req.body?.email);
-    if (!isEmail(email)) throw new HttpError(400, 'Please enter a valid email address.');
-    const user = await loadOtpUser(email, req.body?.code, 'verify');
-    user.emailVerified = true;
-    clearOtp(user);
-    await user.save();
-    res.json({ ok: true, user: user.toPublic() });
-  }),
-);
-
 authRouter.post(
   '/reset-password',
   authLimiter,
   asyncHandler(async (req, res) => {
     const email = normalizeEmail(req.body?.email);
     const password = validatePassword(req.body?.password);
-    const user = await loadOtpUser(email, req.body?.code, 'reset');
+    const user = await useCode({ email }, 'reset', req.body?.code);
     user.passwordHash = await hashPassword(password);
     user.sessionVersion = (user.sessionVersion || 0) + 1;
-    clearOtp(user);
     await user.save();
     setSession(res, user);
     res.json({ ok: true, user: user.toPublic() });

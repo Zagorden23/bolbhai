@@ -25,7 +25,6 @@ import {
   MousePointerClick,
   Palette,
   RefreshCw,
-  Send,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -124,160 +123,6 @@ function ToggleRow({ icon: Icon, tint = 'amber', title, description, checked, on
           <span className="switch-thumb" />
         </span>
       </label>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Email verification block                                            */
-/* ------------------------------------------------------------------ */
-
-function EmailVerification({ user, setUser, notify }) {
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState('');
-  const [info, setInfo] = useState(null); // { note, warning, devCode }
-  const [cooldown, setCooldown] = useState(0);
-  const codeRef = useRef(null);
-
-  useEffect(() => {
-    if (cooldown <= 0) return undefined;
-    const t = setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
-    return () => clearTimeout(t);
-  }, [cooldown]);
-
-  useEffect(() => {
-    if (info && codeRef.current) {
-      const t = setTimeout(() => codeRef.current?.focus(), 60);
-      return () => clearTimeout(t);
-    }
-    return undefined;
-  }, [info]);
-
-  if (user?.emailVerified) {
-    return (
-      <div className="verify-box is-verified">
-        <span className="verify-icon is-ok">
-          <ShieldCheck size={18} />
-        </span>
-        <div className="verify-copy">
-          <strong>
-            {user.email} <span className="pill pill-success">Verified</span>
-          </strong>
-          <span>Your email is verified. Automation digests and account recovery emails can reach you.</span>
-        </div>
-      </div>
-    );
-  }
-
-  const sendCode = async () => {
-    if (sending || cooldown > 0) return;
-    setSending(true);
-    setError('');
-    try {
-      const data = await api.post('/auth/otp/request', { email: user.email, purpose: 'verify' });
-      if (data.alreadyVerified) {
-        const fresh = await api.get('/auth/me');
-        if (fresh?.user) setUser(fresh.user);
-        notify('This email is already verified.', 'success');
-        return;
-      }
-      setInfo({
-        note: data.message || 'If that email has an account, a code is on its way.',
-        warning: data.warning || '',
-        devCode: data.devCode || '',
-      });
-      setCooldown(45);
-      notify('Verification code requested.', 'success');
-    } catch (err) {
-      setError(err?.message || 'Could not send a verification code.');
-      const wait = /wait (\d+)s/i.exec(err?.message || '');
-      if (wait) setCooldown(Number(wait[1]) || 45);
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const verify = async (e) => {
-    e.preventDefault();
-    if (busy) return;
-    const clean = code.replace(/\D/g, '');
-    if (clean.length !== 6) {
-      setError('Enter the 6-digit code from your inbox.');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const data = await api.post('/auth/verify-email', { email: user.email, code: clean });
-      if (data.user) setUser(data.user);
-      setCode('');
-      setInfo(null);
-      notify('Email verified.', 'success');
-    } catch (err) {
-      setError(err?.message || 'Could not verify that code.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="verify-box">
-      <span className="verify-icon is-warn">
-        <Mail size={18} />
-      </span>
-      <div className="verify-copy">
-        <strong>
-          {user.email} <span className="pill pill-warn">Not verified</span>
-        </strong>
-        <span>Verify your email to secure your account and receive automation digests and password resets.</span>
-
-        {!info ? (
-          <div className="verify-actions">
-            <button type="button" className="btn btn-outline btn-sm" onClick={sendCode} disabled={sending || cooldown > 0}>
-              {sending ? <Loader2 size={14} className="spin" /> : <Send size={14} />}
-              {sending ? 'Sending…' : cooldown > 0 ? `Resend in ${cooldown}s` : 'Send verification code'}
-            </button>
-          </div>
-        ) : (
-          <form className="verify-form" onSubmit={verify} noValidate>
-            <InlineError>{error}</InlineError>
-            <InlineNotice tone={info.warning ? 'info' : 'success'}>{info.warning || info.note}</InlineNotice>
-            {info.devCode ? (
-              <div className="dev-code-note" role="status">
-                <Sparkles size={14} />
-                <div>
-                  <strong>Development code: {info.devCode}</strong>
-                  <span>Email delivery is off in this workspace, so the code is shown here instead.</span>
-                </div>
-              </div>
-            ) : null}
-            <div className="verify-form-row">
-              <input
-                ref={codeRef}
-                className="input otp-input verify-otp"
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="000000"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                aria-label="6-digit verification code"
-              />
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || code.replace(/\D/g, '').length !== 6}>
-                {busy ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
-                {busy ? 'Verifying…' : 'Verify email'}
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={sendCode} disabled={sending || cooldown > 0}>
-                {sending ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
-                {cooldown > 0 ? `${cooldown}s` : 'Resend'}
-              </button>
-            </div>
-          </form>
-        )}
-        {error && !info ? <InlineError>{error}</InlineError> : null}
-      </div>
     </div>
   );
 }
@@ -644,7 +489,7 @@ export default function Settings() {
           <div className="page-head-copy">
             <span className="section-kicker">Account & workspace</span>
             <h1 className="page-title">Settings</h1>
-            <p className="page-sub">Tune how <BrandName /> works for you, verify your email, manage your password and control your data.</p>
+            <p className="page-sub">Tune how <BrandName /> works for you, manage your password and control your data.</p>
           </div>
           <div className="page-head-actions">
             <span className="settings-head-user">
@@ -681,12 +526,6 @@ export default function Settings() {
               <span className="settings-nav-card-label">Signed in as</span>
               <strong>{user.name}</strong>
               <span>{user.email}</span>
-              <div className="settings-nav-badges">
-                <span className={cn('pill', user.emailVerified ? 'pill-success' : 'pill-warn')}>
-                  {user.emailVerified ? <ShieldCheck size={11} /> : <Mail size={11} />}
-                  {user.emailVerified ? 'Email verified' : 'Verify email'}
-                </span>
-              </div>
               <small>Member since {memberSince}</small>
             </div>
           </nav>
@@ -755,7 +594,7 @@ export default function Settings() {
                     <label className="field field-wide">
                       <span>Email address</span>
                       <input className="input" value={user.email} readOnly disabled aria-label="Email address (read-only)" />
-                      <em className="field-hint">Email is your sign-in ID and cannot be changed here.</em>
+                      <em className="field-hint">Email is your sign-in ID and cannot be changed here. Every sign-in sends a code to it.</em>
                     </label>
                   </div>
 
@@ -787,8 +626,6 @@ export default function Settings() {
                     ) : null}
                   </div>
                 </form>
-
-                <EmailVerification user={user} setUser={setUser} notify={notify} />
               </div>
             </section>
 

@@ -63,6 +63,19 @@ export function verifySession(token) {
   }
 }
 
+/** Stands for a right password while the code from the email is still missing. Its own issuer: it never opens a session. */
+export function signTicket(user) {
+  return jwt.sign({ sub: String(user._id), email: user.email, sv: user.sessionVersion || 0 }, JWT_SECRET, { issuer: 'bolbhai-signin', expiresIn: '10m' });
+}
+
+export function readTicket(token) {
+  try {
+    return jwt.verify(token, JWT_SECRET, { issuer: 'bolbhai-signin' });
+  } catch {
+    return null;
+  }
+}
+
 /** True when nobody used the session for 30 minutes: every activity signs it again with a new `iat`. */
 export function isIdle(payload, now = Date.now()) {
   return now - (payload.iat || 0) * 1000 > SESSION_IDLE_MS;

@@ -1,5 +1,6 @@
 /* Local API smoke test. Run with the dev server on :5000 and BREVO_API_KEY disabled. */
 import zlib from 'node:zlib';
+import { solveCaptcha } from '../client/src/lib/captcha.js';
 
 const BASE = process.env.TEST_BASE || 'http://127.0.0.1:5000';
 let cookie = '';
@@ -37,6 +38,14 @@ async function api(path, { method = 'GET', body, form, raw = false, headers = {}
     data = text;
   }
   return { status: res.status, data, headers: res.headers };
+}
+
+/** Signs up or in like the pages do: the captcha, the password, then the code, which the answer shows without a mail service. */
+async function enter(path, body) {
+  const captcha = await solveCaptcha((await api('/api/auth/captcha')).data);
+  const step = await api(path, { method: 'POST', body: { ...body, captcha } });
+  if (!step.data.ticket) return step;
+  return api('/api/auth/code', { method: 'POST', body: { ticket: step.data.ticket, code: step.data.devCode } });
 }
 
 async function sseChat(body) {
@@ -122,15 +131,13 @@ async function main() {
   ok('auth config', cfg.status === 200 && cfg.data.mailConfigured === false, JSON.stringify(cfg.data));
 
   const meta = await api('/api/meta/models');
-  ok('models catalog', meta.status === 200 && meta.data.models[0]?.tier === 'top' && meta.data.models.at(-1).tier === 'light' && meta.data.efforts.length === 6, JSON.stringify(meta.data).slice(0, 200));
+  const scores = meta.data.models.map((m) => m.score || 0);
+  ok('models catalog, best first', scores[0] > 0 && scores.every((s, i) => !i || s <= scores[i - 1]) && meta.data.efforts.length === 6, JSON.stringify(meta.data).slice(0, 200));
 
-  const reg = await api('/api/auth/register', { method: 'POST', body: { name: 'Test Pilot', email, password } });
-  ok('register', reg.status === 201 && reg.data.user?.email === email, JSON.stringify(reg.data));
-  const devCode = reg.data.devCode;
-  ok('dev OTP issued', /^\d{6}$/.test(devCode || ''), String(devCode));
-
-  const verify = await api('/api/auth/verify-email', { method: 'POST', body: { email, code: devCode } });
-  ok('verify email', verify.status === 200 && verify.data.user?.emailVerified === true, JSON.stringify(verify.data));
+  const noCaptcha = await api('/api/auth/register', { method: 'POST', body: { name: 'Test Pilot', email, password } });
+  ok('no account without the captcha', noCaptcha.status === 400 && noCaptcha.data.code === 'captcha', JSON.stringify(noCaptcha.data));
+  const reg = await enter('/api/auth/register', { name: 'Test Pilot', email, password });
+  ok('sign up with captcha and code', reg.status === 200 && reg.data.user?.email === email, JSON.stringify(reg.data));
 
   const me = await api('/api/auth/me');
   ok('me', me.status === 200 && me.data.user?.email === email);
@@ -268,7 +275,7 @@ async function main() {
   const exp = await api('/api/account/export');
   ok('account export', exp.status === 200 && exp.data.user?.email === email && Array.isArray(exp.data.messages));
   const thisDevice = cookie;
-  await api('/api/auth/login', { method: 'POST', body: { email, password } });
+  await enter('/api/auth/login', { email, password });
   const otherDevice = cookie;
   cookie = thisDevice;
   const pw = await api('/api/account/password', { method: 'POST', body: { currentPassword: password, newPassword: 'Newpass456' } });
@@ -278,10 +285,10 @@ async function main() {
   ok('password change signs out the other devices', (await api('/api/auth/me')).status === 401);
   await api('/api/auth/logout', { method: 'POST' });
   cookie = '';
-  const loginOld = await api('/api/auth/login', { method: 'POST', body: { email, password } });
+  const loginOld = await enter('/api/auth/login', { email, password });
   ok('old password rejected', loginOld.status === 401);
-  const loginNew = await api('/api/auth/login', { method: 'POST', body: { email, password: 'Newpass456' } });
-  ok('new password login', loginNew.status === 200);
+  const loginNew = await enter('/api/auth/login', { email, password: 'Newpass456' });
+  ok('new password login', loginNew.status === 200 && loginNew.data.user?.email === email);
   const delSched = await api(`/api/schedules/${schedId}`, { method: 'DELETE' });
   ok('schedule delete', delSched.status === 200);
   const delConvo = await api(`/api/conversations/${conversationId}`, { method: 'DELETE' });

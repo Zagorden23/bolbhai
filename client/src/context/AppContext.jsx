@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react';
-import IdleGuard from '../components/IdleGuard.jsx';
+import IdleGuard, { endReports } from '../components/IdleGuard.jsx';
 import { api } from '../lib/api.js';
 import { voiceCall } from '../lib/utils.js';
 
@@ -119,6 +119,7 @@ export function AppProvider({ children }) {
 
   const logout = useCallback(async () => {
     try {
+      await endReports();
       await api.post('/auth/logout');
     } catch {
       /* ignore network errors on logout */
