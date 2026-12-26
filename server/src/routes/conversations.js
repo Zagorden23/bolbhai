@@ -4,8 +4,10 @@ import { Conversation } from '../models/Conversation.js';
 import { Message } from '../models/Message.js';
 import { Artifact } from '../models/Artifact.js';
 import { Asset } from '../models/Asset.js';
+import { Memory } from '../models/Memory.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, cleanString, escapeRegex, HttpError } from '../utils/validate.js';
+import { reinforceStimulatedMemories } from '../services/brainMemory.js';
 import { modelChoice } from '../services/providers.js';
 import { noteModel } from '../services/modelRecords.js';
 import { cleanEffort, EFFORTS } from '../services/effort.js';
@@ -108,6 +110,23 @@ conversationsRouter.patch(
     const before = oid(req.params.id) && (await Message.findOneAndUpdate({ _id: req.params.id, userId: req.user._id, role: 'assistant' }, { rating }).select('rating model').lean());
     if (!before) throw new HttpError(404, 'This answer is not saved any more.');
     noteModel(before.model, { bad: (rating === -1) - (before.rating === -1) });
+    // Neuromodulatory reward/penalty pulse on recently stimulated memories (Dopamine LTP / Noradrenaline LTD).
+    if (rating !== 0 && rating !== before.rating && req.user.prefs?.memoryEnabled !== false) {
+      Memory.find({ userId: req.user._id, lastStimulatedAt: { $ne: null } })
+        .sort({ lastStimulatedAt: -1 })
+        .limit(5)
+        .select('_id')
+        .lean()
+        .then((recent) => {
+          if (!recent.length) return;
+          return reinforceStimulatedMemories(
+            req.user._id,
+            recent.map((r) => String(r._id)),
+            { outcome: rating === 1 ? 'positive' : 'negative', explicitRating: true },
+          );
+        })
+        .catch(() => {});
+    }
     res.json({ rating });
   }),
 );

@@ -1,6 +1,7 @@
 import { Memory } from '../models/Memory.js';
 import { cleanString } from '../utils/validate.js';
 import { streamChat } from './providers.js';
+import { prepareEngramFields, wireMemoryDoc } from './brainMemory.js';
 import { cosineSim, embed } from './understand.js';
 
 /* BolBhai learns from being corrected. When the user says that an answer was wrong, or how they want things done from
@@ -76,5 +77,15 @@ export async function keepLesson(userId, rule, conversationId = null) {
   } catch {
     /* deduplication is best-effort: saving the rule still helps */
   }
-  return Memory.create({ userId, content: rule, category: 'instruction', source: 'agent', sourceConversationId: conversationId });
+  const engram = prepareEngramFields(rule, 'instruction', { fromCorrection: true });
+  const created = await Memory.create({
+    userId,
+    content: rule,
+    category: 'instruction',
+    source: 'agent',
+    sourceConversationId: conversationId,
+    ...engram,
+  });
+  await wireMemoryDoc(userId, created);
+  return created;
 }

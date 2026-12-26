@@ -137,10 +137,13 @@ function Learned({ learned, onSetUp, onDismiss }) {
   const suggestions = Array.isArray(habits.suggestions) ? habits.suggestions : [];
   const tested = Array.isArray(learned.testedModels) ? learned.testedModels : [];
   const cog = learned.cognition || null;
+  const brain = cog?.brain || null;
   const leaders = Array.isArray(cog?.banditLeaders) ? cog.banditLeaders : [];
   const transitions = Array.isArray(cog?.topTransitions) ? cog.topTransitions : [];
   const facts = [
     orders > 0 && `From ${amount(orders, ['order', 'orders'])} of yours, BolBhai learned what you mean and which way works.`,
+    brain?.totalMemories > 0 &&
+      `Bi-hemispheric memory links ${amount(brain.totalMemories, ['engram', 'engrams'])} (${brain.leftCount} Left analytical, ${brain.rightCount} Right holistic${brain.bilateralCount ? `, ${brain.bilateralCount} Bilateral` : ''}) across ${amount(brain.totalSynapses, ['synapse', 'synapses'])} and ${amount(brain.callosalBridges, ['Corpus Callosum bridge', 'Corpus Callosum bridges'])}${brain.totalStimulations ? ` (${amount(brain.totalStimulations, ['stimulation', 'stimulations'])})` : ''}.`,
     cog?.adaptations > 0 && `UnderstandNet v${cog.neuralVersion || 3} has adapted across ${amount(cog.adaptations, ['interaction', 'interactions'])} to predict your workflows faster.`,
     transitions.length > 0 && `Common follow-up flows learned: ${transitions.map((t) => `${t.from} → ${t.to}`).join(', ')}.`,
     leaders.length > 0 && `Top-performing AI models learned per task: ${leaders.slice(0, 3).map((l) => `${l.kind} (${l.leader})`).join(', ')}.`,

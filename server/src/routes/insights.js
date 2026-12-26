@@ -13,6 +13,7 @@ import { habitsOf, keyWords } from '../services/habits.js';
 import { banditLeaders, recordOf } from '../services/modelRecords.js';
 import { allCatalogModels } from '../services/providers.js';
 import { pastOrders } from '../services/recipes.js';
+import { buildBrainConnectome } from '../services/brainMemory.js';
 import { loadUserCognition, summarizeCognition } from '../services/semanticMemory.js';
 import { baseNet } from '../services/understand.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
@@ -107,12 +108,13 @@ insightsRouter.get(
   asyncHandler(async (req, res) => {
     if (!learningOn(req.user)) return res.json({ learning: false, habits: null });
     const rules = { userId: req.user._id, category: 'instruction' };
-    const [habits, orders, ruleCount, newest, cogProfile] = await Promise.all([
+    const [habits, orders, ruleCount, newest, cogProfile, allMemories] = await Promise.all([
       habitsOf(req.user, normalizeTimezone(req.query.timezone)),
       pastOrders(req.user),
       Memory.countDocuments(rules),
       Memory.findOne(rules).sort({ updatedAt: -1 }).select('content').lean(),
       loadUserCognition(req.user._id),
+      Memory.find({ userId: req.user._id }).sort({ updatedAt: -1 }).limit(120).lean(),
     ]);
     const catalog = allCatalogModels();
     const tested = catalog.filter((m) => recordOf(m.id).exam);
@@ -123,6 +125,7 @@ insightsRouter.get(
         return 3;
       }
     })();
+    const brainStats = buildBrainConnectome(allMemories, cogProfile).stats;
     res.json({
       learning: true,
       habits,
@@ -134,6 +137,7 @@ insightsRouter.get(
         neuralVersion: netVersion,
         ...summarizeCognition(cogProfile),
         banditLeaders: banditLeaders(catalog),
+        brain: brainStats,
       },
     }); // one model can come from two places
   }),

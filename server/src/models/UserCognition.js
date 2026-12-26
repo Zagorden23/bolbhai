@@ -12,6 +12,17 @@ const userCognitionSchema = new mongoose.Schema(
     kindStats: { type: mongoose.Schema.Types.Mixed, default: {} }, // kind -> { ok, bad }
     lastKind: { type: String, default: '' },
     adaptations: { type: Number, default: 0 },
+    neural: {
+      totalStimulations: { type: Number, default: 0 },
+      callosalTransfers: { type: Number, default: 0 },
+      ltpEvents: { type: Number, default: 0 },
+      ltdEvents: { type: Number, default: 0 },
+      leftFires: { type: Number, default: 0 },
+      rightFires: { type: Number, default: 0 },
+      bilateralFires: { type: Number, default: 0 },
+      lastLeftDrive: { type: Number, default: 0.5 },
+      lastRightDrive: { type: Number, default: 0.5 },
+    },
   },
   { timestamps: true, versionKey: false },
 );

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { DateTime } from 'luxon';
 import { Artifact } from '../models/Artifact.js';
 import { Memory } from '../models/Memory.js';
+import { prepareEngramFields, pruneSynapsesTo, stimulateMemoryNetwork, wireMemoryDoc } from './brainMemory.js';
 import { Schedule } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
@@ -702,25 +703,41 @@ async function implSaveMemory(args, ctx) {
   }
   const count = await Memory.countDocuments({ userId: ctx.user._id });
   if (count >= 100) throw new Error('Memory is full (100 items). Ask the user to remove old memories first.');
+  const category = cleanCategory(args.category);
+  const engram = prepareEngramFields(content, category);
   const doc = await Memory.create({
     userId: ctx.user._id,
     content,
-    category: cleanCategory(args.category),
+    category,
     sourceConversationId: ctx.conversationId || null,
     source: 'agent',
+    ...engram,
   });
-  return { content: { ok: true, memory: doc.toPublic() }, display: { saved: doc.toPublic() } };
+  await wireMemoryDoc(ctx.user._id, doc);
+  const refreshed = (await Memory.findOne({ _id: doc._id, userId: ctx.user._id }).catch(() => null)) || doc;
+  return { content: { ok: true, memory: refreshed.toPublic() }, display: { saved: refreshed.toPublic() } };
 }
 
 async function implSearchMemories(args, ctx) {
   const q = cleanString(args.query, 160);
-  const tokens = q.split(/\s+/).filter((t) => t.length > 1).slice(0, 6);
-  const filter = { userId: ctx.user._id };
-  if (tokens.length) {
-    filter.$or = tokens.map((t) => ({ content: new RegExp(escapeRegex(t), 'i') }));
+  const all = await Memory.find({ userId: ctx.user._id }).sort({ updatedAt: -1 }).limit(100);
+  if (!q) {
+    const latest = all.slice(0, 12);
+    return { content: { memories: latest.map((d) => d.toPublic()) }, display: { count: latest.length } };
   }
-  const docs = await Memory.find(filter).sort({ updatedAt: -1 }).limit(12);
-  return { content: { memories: docs.map((d) => d.toPublic()) }, display: { count: docs.length } };
+  const network = stimulateMemoryNetwork(q, all, { mode: ctx.mode || 'agent', limit: 12 });
+  return {
+    content: {
+      memories: network.ranked.map((d) => (typeof d.toPublic === 'function' ? d.toPublic() : d)),
+      hemispheres: {
+        left: network.left.length,
+        right: network.right.length,
+        bilateral: network.bilateral.length,
+        callosalBridges: network.callosalBridges.map((b) => `${b.fromHemisphere} ↔ ${b.toHemisphere}: ${b.toContent.slice(0, 80)}`),
+      },
+    },
+    display: { count: network.ranked.length },
+  };
 }
 
 async function implDeleteMemory(args, ctx) {
@@ -728,6 +745,7 @@ async function implDeleteMemory(args, ctx) {
   if (!/^[a-f\d]{24}$/i.test(String(args.id || ''))) throw new Error('Invalid memory id.');
   const res = await Memory.deleteOne({ _id: args.id, userId: ctx.user._id });
   if (!res.deletedCount) throw new Error('Memory not found.');
+  await pruneSynapsesTo(ctx.user._id, args.id);
   return { content: { ok: true }, display: { deleted: true } };
 }
 

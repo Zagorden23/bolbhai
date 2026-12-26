@@ -23,6 +23,7 @@ import {
 import Modal from '../components/Modal.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import ArtifactModal, { KIND_META, KindBadge } from '../components/ArtifactModal.jsx';
+import BrainMap from '../components/BrainMap.jsx';
 import { BrandName, withBrand } from '../components/Logo.jsx';
 import Orrery from '../components/Orrery.jsx';
 import WordSuggest from '../components/WordSuggest.jsx';
@@ -59,6 +60,19 @@ const CATEGORIES = [
 ];
 
 const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.label]));
+
+const HEMISPHERES = [
+  { id: 'auto', label: 'Auto', hint: 'Classify cortex automatically' },
+  { id: 'left', label: 'Left Cortex', hint: 'Analytical rules, logic & facts' },
+  { id: 'right', label: 'Right Cortex', hint: 'Holistic style, taste & context' },
+  { id: 'bilateral', label: 'Bilateral', hint: 'Bridges both hemispheres' },
+];
+
+const HEMISPHERE_BADGE = {
+  left: 'Left · Analytical',
+  right: 'Right · Holistic',
+  bilateral: 'Bilateral Hub',
+};
 
 const KIND_EXAMPLES = {
   html: '<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <title>My page</title>\n</head>\n<body>\n  <h1>Hello</h1>\n</body>\n</html>',
@@ -278,6 +292,7 @@ function MemoryModal({ open, memory, onClose, onSaved }) {
   const editing = Boolean(memory);
   const [content, setContent] = useState('');
   const [category, setCategory] = useState('fact');
+  const [hemisphere, setHemisphere] = useState('auto');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -285,6 +300,7 @@ function MemoryModal({ open, memory, onClose, onSaved }) {
     if (!open) return;
     setContent(memory?.content || '');
     setCategory(memory?.category || 'fact');
+    setHemisphere(memory?.hemisphere || 'auto');
     setError('');
     setSaving(false);
   }, [open, memory]);
@@ -304,9 +320,10 @@ function MemoryModal({ open, memory, onClose, onSaved }) {
     setError('');
     setSaving(true);
     try {
+      const payload = { content: text, category, ...(hemisphere !== 'auto' ? { hemisphere } : {}) };
       const data = editing
-        ? await api.patch(`/memories/${memory.id}`, { content: text, category })
-        : await api.post('/memories', { content: text, category });
+        ? await api.patch(`/memories/${memory.id}`, payload)
+        : await api.post('/memories', payload);
       notify(editing ? 'Memory updated.' : 'Memory saved.', 'success');
       onSaved?.(data.memory, editing);
     } catch (err) {
@@ -374,6 +391,24 @@ function MemoryModal({ open, memory, onClose, onSaved }) {
             ))}
           </div>
         </div>
+        <div className="field">
+          <span>Hemisphere routing</span>
+          <div className="category-picker" role="radiogroup" aria-label="Hemisphere routing">
+            {HEMISPHERES.map((h) => (
+              <button
+                key={h.id}
+                type="button"
+                role="radio"
+                aria-checked={hemisphere === h.id}
+                className={cn('category-option', hemisphere === h.id && 'is-active')}
+                onClick={() => setHemisphere(h.id)}
+              >
+                <strong>{h.label}</strong>
+                <em>{h.hint}</em>
+              </button>
+            ))}
+          </div>
+        </div>
       </form>
     </Modal>
   );
@@ -425,10 +460,12 @@ function ArtifactCard({ artifact, onOpen, onDelete, onDownload, downloading }) {
 }
 
 function MemoryCard({ memory, onEdit, onDelete }) {
+  const hemi = memory.hemisphere || (memory.category === 'preference' || memory.category === 'context' ? 'right' : 'left');
   return (
     <article className="lib-card memory-card">
       <div className="memory-card-top">
         <span className={`memory-cat cat-${memory.category}`}>{CATEGORY_LABEL[memory.category] || memory.category}</span>
+        <span className={`memory-hemi hemi-${hemi}`}>{HEMISPHERE_BADGE[hemi] || hemi}</span>
         <span className={cn('lib-source-pill', memory.source === 'user' ? 'is-user' : 'is-agent')}>
           {memory.source === 'user' ? 'Added by you' : withBrand('Saved by BolBhai')}
         </span>
@@ -446,7 +483,14 @@ function MemoryCard({ memory, onEdit, onDelete }) {
         <span>
           <Clock size={12} /> Updated {timeAgo(memory.updatedAt || memory.createdAt)}
         </span>
-        {memory.createdAt ? <span title={formatDateTime(memory.createdAt)}>Added {formatDateTime(memory.createdAt)}</span> : null}
+        {memory.synapseCount > 0 ? (
+          <span title={`Consolidation stability: ${memory.stability || 21} days`}>
+            {memory.synapseCount} synapse{memory.synapseCount === 1 ? '' : 's'}
+            {memory.callosalCount > 0 ? ` · ${memory.callosalCount} callosal` : ''}
+          </span>
+        ) : memory.createdAt ? (
+          <span title={formatDateTime(memory.createdAt)}>Added {formatDateTime(memory.createdAt)}</span>
+        ) : null}
       </div>
     </article>
   );
@@ -499,6 +543,9 @@ export default function Library() {
   const [memError, setMemError] = useState('');
   const [memQuery, setMemQuery] = useState('');
   const [memCategory, setMemCategory] = useState('all');
+  const [memHemisphere, setMemHemisphere] = useState('all');
+  const [brainNetwork, setBrainNetwork] = useState(null);
+  const [brainLoading, setBrainLoading] = useState(false);
   const [memModal, setMemModal] = useState(null);
   const [deletingMemory, setDeletingMemory] = useState(null);
   const [memoryDeleteBusy, setMemoryDeleteBusy] = useState(false);
@@ -538,8 +585,20 @@ export default function Library() {
     [artQuery, artKind],
   );
 
+  const loadBrainNetwork = useCallback(async () => {
+    setBrainLoading(true);
+    try {
+      const data = await api.get('/memories/network');
+      setBrainNetwork(data);
+    } catch {
+      /* neural map is optional */
+    } finally {
+      setBrainLoading(false);
+    }
+  }, []);
+
   const loadMemories = useCallback(
-    async (q = memQuery, category = memCategory) => {
+    async (q = memQuery, category = memCategory, hemisphere = memHemisphere) => {
       const reqId = ++memReq.current;
       setMemLoading(true);
       setMemError('');
@@ -547,6 +606,7 @@ export default function Library() {
         const params = new URLSearchParams();
         if (q.trim()) params.set('q', q.trim());
         if (category !== 'all') params.set('category', category);
+        if (hemisphere !== 'all') params.set('hemisphere', hemisphere);
         const data = await api.get(`/memories?${params.toString()}`);
         if (reqId !== memReq.current) return;
         setMemories(data.memories || []);
@@ -557,7 +617,7 @@ export default function Library() {
         if (reqId === memReq.current) setMemLoading(false);
       }
     },
-    [memQuery, memCategory],
+    [memQuery, memCategory, memHemisphere],
   );
 
   useEffect(() => {
@@ -576,9 +636,14 @@ export default function Library() {
 
   useEffect(() => {
     if (tab !== 'memories') return undefined;
-    const t = setTimeout(() => loadMemories(memQuery, memCategory), memQuery ? 200 : 0);
+    const t = setTimeout(() => loadMemories(memQuery, memCategory, memHemisphere), memQuery ? 200 : 0);
     return () => clearTimeout(t);
-  }, [tab, memQuery, memCategory, loadMemories]);
+  }, [tab, memQuery, memCategory, memHemisphere, loadMemories]);
+
+  useEffect(() => {
+    if (tab !== 'memories') return;
+    loadBrainNetwork();
+  }, [tab, loadBrainNetwork]);
 
   // ?new=1 opens the new artifact modal once, then cleans the URL.
   useEffect(() => {
@@ -600,7 +665,10 @@ export default function Library() {
   const refreshAll = () => {
     loadOverview();
     if (tab === 'artifacts') loadArtifacts(artQuery, artKind);
-    else loadMemories(memQuery, memCategory);
+    else {
+      loadMemories(memQuery, memCategory, memHemisphere);
+      loadBrainNetwork();
+    }
   };
 
   const onArtifactCreated = (artifact) => {
@@ -660,6 +728,7 @@ export default function Library() {
     if (wasEdit) setMemories((prev) => prev.map((m) => (m.id === memory.id ? memory : m)));
     else setMemories((prev) => [memory, ...prev.filter((m) => m.id !== memory.id)]);
     loadOverview();
+    loadBrainNetwork();
   };
 
   const confirmDeleteMemory = async () => {
@@ -670,6 +739,7 @@ export default function Library() {
       setMemories((prev) => prev.filter((m) => m.id !== deletingMemory.id));
       setDeletingMemory(null);
       loadOverview();
+      loadBrainNetwork();
       notify('Memory forgotten.', 'success');
     } catch (err) {
       notify(err?.message || 'Could not delete this memory.', 'error');
@@ -683,6 +753,7 @@ export default function Library() {
     try {
       await api.delete('/memories');
       setMemories([]);
+      setBrainNetwork(null);
       setClearOpen(false);
       loadOverview();
       notify('All memories cleared.', 'success');
@@ -926,13 +997,31 @@ export default function Library() {
               </div>
             )}
 
-            <div className="filter-chips" role="tablist" aria-label="Filter memories by category">
+            <BrainMap
+              network={brainNetwork}
+              loading={brainLoading}
+              activeHemisphere={memHemisphere}
+              onSelectHemisphere={setMemHemisphere}
+            />
+
+            <div className="filter-chips" role="tablist" aria-label="Filter memories by category and hemisphere">
               <button type="button" className={cn('filter-chip', memCategory === 'all' && 'is-active')} onClick={() => setMemCategory('all')}>
                 All
               </button>
               {CATEGORIES.map((c) => (
                 <button key={c.id} type="button" className={cn('filter-chip', memCategory === c.id && 'is-active')} onClick={() => setMemCategory(c.id)}>
                   {c.label}
+                </button>
+              ))}
+              <span className="filter-sep" aria-hidden="true" />
+              {['left', 'right', 'bilateral'].map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  className={cn('filter-chip', `is-hemi-${h}`, memHemisphere === h && 'is-active')}
+                  onClick={() => setMemHemisphere((curr) => (curr === h ? 'all' : h))}
+                >
+                  {HEMISPHERE_BADGE[h]}
                 </button>
               ))}
             </div>
@@ -944,27 +1033,28 @@ export default function Library() {
                 <span className="lib-empty-icon"><AlertTriangle size={24} /></span>
                 <h3>Could not load memories</h3>
                 <p>{memError}</p>
-                <button type="button" className="btn btn-ghost" onClick={() => loadMemories(memQuery, memCategory)}>
+                <button type="button" className="btn btn-ghost" onClick={() => loadMemories(memQuery, memCategory, memHemisphere)}>
                   <RefreshCw size={14} /> Try again
                 </button>
               </div>
             ) : memories.length === 0 ? (
               <div className="lib-empty">
                 <span className="lib-empty-icon"><Brain size={26} /></span>
-                <h3>{memQuery.trim() || memCategory !== 'all' ? 'No memories match that filter' : 'Nothing saved to memory yet'}</h3>
+                <h3>{memQuery.trim() || memCategory !== 'all' || memHemisphere !== 'all' ? 'No memories match that filter' : 'Nothing saved to memory yet'}</h3>
                 <p>
-                  {memQuery.trim() || memCategory !== 'all'
-                    ? 'Try a different search or category.'
+                  {memQuery.trim() || memCategory !== 'all' || memHemisphere !== 'all'
+                    ? 'Try a different search, category, or hemisphere.'
                     : withBrand('When you tell BolBhai to remember something — or it spots a durable preference — it shows up here. You can also add one yourself.')}
                 </p>
                 <div className="lib-empty-actions">
-                  {memQuery.trim() || memCategory !== 'all' ? (
+                  {memQuery.trim() || memCategory !== 'all' || memHemisphere !== 'all' ? (
                     <button
                       type="button"
                       className="btn btn-ghost"
                       onClick={() => {
                         setMemQuery('');
                         setMemCategory('all');
+                        setMemHemisphere('all');
                       }}
                     >
                       Clear filters
@@ -983,8 +1073,8 @@ export default function Library() {
                     {memories.length} memor{memories.length === 1 ? 'y' : 'ies'}
                     {memLoading ? ' · refreshing…' : ''}
                   </span>
-                  {(memQuery.trim() || memCategory !== 'all') && (
-                    <button type="button" className="link-btn" onClick={() => { setMemQuery(''); setMemCategory('all'); }}>
+                  {(memQuery.trim() || memCategory !== 'all' || memHemisphere !== 'all') && (
+                    <button type="button" className="link-btn" onClick={() => { setMemQuery(''); setMemCategory('all'); setMemHemisphere('all'); }}>
                       Reset filters
                     </button>
                   )}

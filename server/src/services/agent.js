@@ -16,7 +16,8 @@ import { noteModel } from './modelRecords.js';
 import { doneBefore, pastOrders } from './recipes.js';
 import { describeInterpretation, interpretRequest } from './cognition.js';
 import { describeEpisodes, pastEpisodes } from './recall.js';
-import { fuseMarkovPrior, loadUserCognition, rankMemories, recordCognitionOutcome } from './semanticMemory.js';
+import { fuseMarkovPrior, loadUserCognition, recordCognitionOutcome } from './semanticMemory.js';
+import { formatBrainMemoryPrompt, reinforceStimulatedMemories, stimulateMemoryNetwork } from './brainMemory.js';
 import { hintFor, needsNoAccount, understand } from './understand.js';
 import { describeMood, lastMood } from './voice.js';
 import { Memory } from '../models/Memory.js';
@@ -170,6 +171,7 @@ export async function buildSystemPrompt({
   devices: preloadedDevices = null,
   interpretation = null,
   episodes = [],
+  brainOut = null,
 }) {
   const now = DateTime.now().setZone(timezone);
   const memoryEnabled = user.prefs?.memoryEnabled !== false;
@@ -193,8 +195,18 @@ export async function buildSystemPrompt({
     /* context enrichment is best-effort */
     devices = Array.isArray(devices) ? devices : [];
   }
-  if (memories.length > 1 && userText) {
-    memories = rankMemories(userText, memories, { now: now.toMillis(), limit: 50 });
+  let brainNetwork = null;
+  if (memories.length) {
+    brainNetwork = stimulateMemoryNetwork(userText, memories, {
+      now: now.toMillis(),
+      limit: 50,
+      interpretation,
+      screenContext,
+      mood,
+      mode,
+    });
+    memories = brainNetwork.ranked;
+    if (brainOut && typeof brainOut === 'object') brainOut.network = brainNetwork;
   }
   const resolvedLocation = effectiveLocation(user, location, devices || []);
   const lines = [
@@ -277,10 +289,15 @@ export async function buildSystemPrompt({
   }
 
   if (user.prefs?.instructions) lines.push('', '## How the user wants you to work', user.prefs.instructions);
-  const rules = memories.filter((m) => m.category === 'instruction');
-  const known = memories.filter((m) => m.category !== 'instruction');
-  if (rules.length) lines.push('', '## What this user has taught you, newest first. Follow it every time, unless they ask for something else now. Where two rules disagree, the newer one counts', formatMemories(rules));
-  if (known.length) lines.push('', '## Remembered user context', formatMemories(known));
+  const brainSection = brainNetwork ? formatBrainMemoryPrompt(brainNetwork) : '';
+  if (brainSection) {
+    lines.push('', brainSection);
+  } else {
+    const rules = memories.filter((m) => m.category === 'instruction');
+    const known = memories.filter((m) => m.category !== 'instruction');
+    if (rules.length) lines.push('', '## What this user has taught you, newest first. Follow it every time, unless they ask for something else now. Where two rules disagree, the newer one counts', formatMemories(rules));
+    if (known.length) lines.push('', '## Remembered user context', formatMemories(known));
+  }
   const learned = habits && describeHabits(habits, now);
   if (learned) lines.push('', learned);
   if (mood) lines.push('', describeMood(mood, now));
@@ -524,6 +541,7 @@ export async function runAgent({
     orders: past,
   }).catch(() => []);
 
+  const brainOut = { network: null };
   let systemPrompt;
   try {
     systemPrompt = await buildSystemPrompt({
@@ -540,6 +558,7 @@ export async function runAgent({
       devices,
       interpretation,
       episodes,
+      brainOut,
     });
   } catch {
     systemPrompt = 'You are BolBhai, a real-time screen-aware autonomous AI agent.';
@@ -1014,12 +1033,22 @@ export async function runAgent({
 
   for (const [id, made] of calls) noteModel(id, made, { kind: taskKind });
   if (status === 'done') noteModel(modelUsed, { runs: 1 }, { kind: taskKind });
-  if (!unattended && user.prefs?.memoryEnabled !== false && taskKind) {
-    recordCognitionOutcome(user._id, {
-      kind: taskKind,
-      prevKind: cognitionProfile?.lastKind || '',
-      ok: status === 'done' && !dead.length,
-    }).catch(() => {});
+  if (!unattended && user.prefs?.memoryEnabled !== false) {
+    const goodOutcome = status === 'done' && !dead.length;
+    if (taskKind) {
+      recordCognitionOutcome(user._id, {
+        kind: taskKind,
+        prevKind: cognitionProfile?.lastKind || '',
+        ok: goodOutcome,
+      }).catch(() => {});
+    }
+    if (brainOut.network?.stimulatedIds?.length) {
+      reinforceStimulatedMemories(user._id, brainOut.network.stimulatedIds, {
+        outcome: goodOutcome ? 'positive' : 'negative',
+        callosalTransfers: brainOut.network.callosalBridges?.length || 0,
+        drive: brainOut.network.drive,
+      }).catch(() => {});
+    }
   }
   const durationMs = Date.now() - startedAt;
   recordAudit(user._id, {
