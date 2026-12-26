@@ -1,6 +1,7 @@
 import { Memory } from '../models/Memory.js';
 import { cleanString } from '../utils/validate.js';
 import { streamChat } from './providers.js';
+import { cosineSim, embed } from './understand.js';
 
 /* BolBhai learns from being corrected. When the user says that an answer was wrong, or how they want things done from
    now on, one short rule goes into their memories, and every later chat and voice talk follows it. They can read,
@@ -64,5 +65,16 @@ export async function lessonIn({ user, said, before = [], marked = false, ...ai 
 
 export async function keepLesson(userId, rule, conversationId = null) {
   if (!rule || (await Memory.countDocuments({ userId })) >= MAX_MEMORIES) return null;
+  try {
+    const rules = await Memory.find({ userId }).select('content').lean();
+    if (Array.isArray(rules) && rules.length) {
+      const next = embed(rule);
+      for (const existing of rules) {
+        if (existing?.content && cosineSim(next, embed(existing.content)) >= 0.92) return null; // same rule in other words
+      }
+    }
+  } catch {
+    /* deduplication is best-effort: saving the rule still helps */
+  }
   return Memory.create({ userId, content: rule, category: 'instruction', source: 'agent', sourceConversationId: conversationId });
 }

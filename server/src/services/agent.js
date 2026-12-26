@@ -1,7 +1,7 @@
 import { DateTime } from 'luxon';
 import { NO_MODEL, streamChat, resolveModel, ProviderError } from './providers.js';
 import { executeTool, toolsForMode, isToolAllowed, TOOL_LABELS } from './tools.js';
-import { needsApproval, requestApproval } from './safetyGate.js';
+import { needsApproval, requestApproval, SENSITIVE_TOOLS } from './safetyGate.js';
 import { cloudAvailable } from './cloudComputer.js';
 import { isDocument, readDocument } from './docText.js';
 import { computerMode, deviceList, deviceNotes, listDevices } from './computers.js';
@@ -14,6 +14,9 @@ import { describeHabits, habitsOf } from './habits.js';
 import { deadLinks, newLinks } from './links.js';
 import { noteModel } from './modelRecords.js';
 import { doneBefore, pastOrders } from './recipes.js';
+import { describeInterpretation, interpretRequest } from './cognition.js';
+import { describeEpisodes, pastEpisodes } from './recall.js';
+import { fuseMarkovPrior, loadUserCognition, rankMemories, recordCognitionOutcome } from './semanticMemory.js';
 import { hintFor, needsNoAccount, understand } from './understand.js';
 import { describeMood, lastMood } from './voice.js';
 import { Memory } from '../models/Memory.js';
@@ -153,7 +156,21 @@ const STAGE_RULES = [
   '- In ACT mode: you may combine `annotate_screen` (to show intent) with `karjak_cursor_action` (to move the AI Companion Cursor and click/type/select/scroll on interactive stage elements). When the user wants an interactive web tool, dashboard, or app built and operated live, create an HTML artifact with `create_artifact` and interact with it cleanly.',
 ];
 
-export async function buildSystemPrompt({ user, mode, effort, timezone, location = null, screenContext, desktopAllowed, unattended, held }) {
+export async function buildSystemPrompt({
+  user,
+  mode,
+  effort,
+  timezone,
+  location = null,
+  screenContext,
+  desktopAllowed,
+  unattended,
+  held,
+  userText = '',
+  devices: preloadedDevices = null,
+  interpretation = null,
+  episodes = [],
+}) {
   const now = DateTime.now().setZone(timezone);
   const memoryEnabled = user.prefs?.memoryEnabled !== false;
   let memories = [];
@@ -161,6 +178,7 @@ export async function buildSystemPrompt({ user, mode, effort, timezone, location
   let routines = [];
   let habits = null;
   let mood = null;
+  let devices = preloadedDevices;
   try {
     const queries = [
       memoryEnabled ? Memory.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(100).lean() : Promise.resolve([]),
@@ -168,14 +186,17 @@ export async function buildSystemPrompt({ user, mode, effort, timezone, location
       Routine.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(10).lean(),
       memoryEnabled ? habitsOf(user, timezone) : null,
       memoryEnabled ? lastMood(user._id) : null,
+      devices !== null ? Promise.resolve(devices) : unattended ? Promise.resolve([]) : listDevices(user).catch(() => []),
     ];
-    [memories, artifacts, routines, habits, mood] = await Promise.all(queries);
+    [memories, artifacts, routines, habits, mood, devices] = await Promise.all(queries);
   } catch {
     /* context enrichment is best-effort */
+    devices = Array.isArray(devices) ? devices : [];
   }
-
-  const devices = unattended ? [] : await listDevices(user).catch(() => []);
-  const resolvedLocation = effectiveLocation(user, location, devices);
+  if (memories.length > 1 && userText) {
+    memories = rankMemories(userText, memories, { now: now.toMillis(), limit: 50 });
+  }
+  const resolvedLocation = effectiveLocation(user, location, devices || []);
   const lines = [
     'You are BolBhai — a real-time, screen-aware autonomous AI agent. You see live screens, project interactive on-screen visual annotations, operate interfaces with your dedicated companion cursor, research the live web, run sandboxed JavaScript, build complete working apps/artifacts, remember user context, and automate recurring tasks.',
     '',
@@ -269,6 +290,10 @@ export async function buildSystemPrompt({ user, mode, effort, timezone, location
   if (routines.length) {
     lines.push('', '## Saved Karjak routines', formatRoutines(routines));
   }
+  const readRequest = describeInterpretation(interpretation);
+  if (readRequest) lines.push('', readRequest);
+  const pastExperience = describeEpisodes(episodes);
+  if (pastExperience) lines.push('', pastExperience);
 
   return lines.join('\n');
 }
@@ -345,6 +370,8 @@ function approvalSummary(name, args) {
       return { title: 'Send email to your inbox', detail: `Subject: ${cleanString(args.subject || '(no subject)', 120)}` };
     case 'delete_artifact':
       return { title: 'Delete Library artifact', detail: `Artifact ID: ${cleanString(args.id || '', 60)}` };
+    case 'delete_memory':
+      return { title: 'Delete saved memory', detail: `Memory ID: ${cleanString(args.id || '', 60)}` };
     case 'delete_schedule':
       return { title: 'Delete Autopilot schedule', detail: `Schedule ID: ${cleanString(args.id || '', 60)}` };
     case 'delete_routine':
@@ -404,6 +431,25 @@ export async function assetParts(assets, signal) {
   return { text, images };
 }
 
+/** Explicit constraint checklist extracted from the request for recursive self-verification. */
+function buildConstraintChecklist(interp) {
+  if (!interp) return [];
+  const checks = [];
+  if (interp.count) checks.push(`Exact quantity: ${interp.count}`);
+  if (interp.years) {
+    const { from, to } = interp.years;
+    checks.push(from != null && to != null ? `Years: ${from}-${to}` : from != null ? `Year >= ${from}` : `Year <= ${to}`);
+  }
+  if (interp.sites?.length) checks.push(`Named sites/sources: ${interp.sites.join(', ')}`);
+  if (interp.format) checks.push(`Format: ${interp.format}`);
+  if (interp.exclusions?.length) checks.push(`Excluded items omitted: ${interp.exclusions.join(', ')}`);
+  if (interp.outputLanguage) checks.push(`Response language: ${interp.outputLanguageLabel || interp.outputLanguage}`);
+  if (Array.isArray(interp.intents) && interp.intents.length > 1) {
+    checks.push(`All ${interp.intents.length} sub-requests addressed`);
+  }
+  return checks;
+}
+
 export async function runAgent({
   user,
   conversationId,
@@ -425,14 +471,39 @@ export async function runAgent({
   emit = () => {},
 }) {
   const startedAt = Date.now();
-  const effort =
+  const key = openRouterKey(user);
+  const tz = normalizeTimezone(timezone);
+  const desktopAllowed = !unattended && isToolAllowed(mode, 'desktop');
+  const modelIsOwn = /^own:/.test(model);
+
+  // Concurrent pre-flight cognitive synthesis: fetch user models, devices, past orders, and persistent Markov profile in parallel.
+  const [rawOwn, devices, past, cognitionProfile] = await Promise.all([
+    ownModels(user._id).catch(() => []),
+    unattended ? Promise.resolve([]) : listDevices(user).catch(() => []),
+    pastOrders(user).catch(() => []),
+    user.prefs?.memoryEnabled !== false ? loadUserCognition(user._id) : Promise.resolve(null),
+  ]);
+  // Nobody is watching an Autopilot run, so Auto does not spend the user's own money there.
+  const own = rawOwn.map((m) => (unattended ? { ...m, auto: false } : m));
+
+  const interpretation = interpretRequest(userText, { history, orders: past });
+  const rawGuess = understand(userText, past.filter((o) => o.kind || o.wrongKind));
+  const fusedGuess = fuseMarkovPrior(rawGuess, cognitionProfile?.transitions, cognitionProfile?.lastKind);
+  const taskKind = interpretation?.kind || fusedGuess?.kind || '';
+
+  let effort =
     cleanEffort(askedEffort) === 'auto'
       ? autoEffort({ mode, text: userText, attachments: assets.length })
       : askedEffort;
-  const key = openRouterKey(user);
-  // Nobody is watching an Autopilot run, so Auto does not spend the user's own money there.
-  const own = (await ownModels(user._id)).map((m) => (unattended ? { ...m, auto: false } : m));
-  const selected = resolveModel(model, effort, { key, own });
+  if (
+    cleanEffort(askedEffort) === 'auto' &&
+    effort === 'low' &&
+    (interpretation?.intents?.length >= 2 || interpretation?.reference?.type === 'correction')
+  ) {
+    effort = 'medium';
+  }
+
+  const selected = resolveModel(model, effort, { key, own, kind: taskKind });
   if (!selected) {
     return {
       blocks: [],
@@ -445,12 +516,31 @@ export async function runAgent({
     };
   }
 
-  const tz = normalizeTimezone(timezone);
-  const desktopAllowed = !unattended && isToolAllowed(mode, 'desktop');
+  const episodes = await pastEpisodes(user, {
+    query: userText,
+    conversationId,
+    includeOwn: modelIsOwn,
+    kind: taskKind || null,
+    orders: past,
+  }).catch(() => []);
 
   let systemPrompt;
   try {
-    systemPrompt = await buildSystemPrompt({ user, mode, effort, timezone: tz, location, screenContext, desktopAllowed, unattended, held });
+    systemPrompt = await buildSystemPrompt({
+      user,
+      mode,
+      effort,
+      timezone: tz,
+      location,
+      screenContext,
+      desktopAllowed,
+      unattended,
+      held,
+      userText,
+      devices,
+      interpretation,
+      episodes,
+    });
   } catch {
     systemPrompt = 'You are BolBhai, a real-time screen-aware autonomous AI agent.';
   }
@@ -496,14 +586,12 @@ export async function runAgent({
   let tools = toolsForMode(mode).filter((t) => usable(t.function.name));
   // Not for an automatic run: its order says "every morning ...", and it would set up one more schedule each time.
   if (!unattended && !assets.length) {
-    const own = (await listDevices(user).catch(() => [])).some((d) => d.online);
-    const within = { files: own, desktop: own || computerMode(user) === 'cloud' };
+    const ownConnected = devices.some((d) => d.online);
+    const within = { files: ownConnected, desktop: ownConnected || computerMode(user) === 'cloud' };
     const can = (name) => within[name] !== false && tools.some((t) => t.function.name === name);
-    const past = await pastOrders(user).catch(() => []);
     // An order that only the user's own AI was to see is not quoted to another one.
-    const quotable = /^own:/.test(model) ? past : past.filter((o) => !o.own);
-    const guess = understand(userText, past.filter((o) => o.kind));
-    const hint = doneBefore(quotable, userText, can, guess?.kind) || hintFor(userText, can, guess);
+    const quotable = modelIsOwn ? past : past.filter((o) => !o.own);
+    const hint = doneBefore(quotable, userText, can, fusedGuess?.kind) || hintFor(userText, can, fusedGuess);
     if (hint) textParts.push('', hint);
   }
   const userContentText = textParts.join('\n').trim() || '(empty message)';
@@ -531,7 +619,9 @@ export async function runAgent({
   // Runaway loop detector (same tool + identical args 3x in a row).
   let lastToolSig = '';
   let repeatCount = 0;
-  let checking = false; // the one self-check pass is running
+  let checking = false; // recursive self-check pass is running
+  let checkPasses = 0; // bounded to max 2 recursive verification passes
+  const constraintChecklist = buildConstraintChecklist(interpretation);
   let dead = []; // links in the answer that lead nowhere
   let push = effort; // how strong a model Auto asks for; goes up when a lighter one gets stuck
   let failures = 0; // tool steps that failed one after another
@@ -595,6 +685,7 @@ export async function runAgent({
         key,
         own,
         older: history.length,
+        kind: taskKind,
       })) {
         if (ev.type === 'status') {
           emit({ type: 'status', message: ev.message });
@@ -649,17 +740,22 @@ export async function runAgent({
         }
         break;
       }
-      if (!stepText.trim() || step === maxSteps - 1) break;
+      if (!stepText.trim() || step === maxSteps - 1 || checkPasses >= 2) break;
       const unsure = newLinks(stepText, providerMessages);
-      const check = checksItself(effort, level);
+      const complexVerify = effort !== 'low' && (constraintChecklist.length >= 2 || (interpretation?.intents?.length || 0) >= 2);
+      const check = checksItself(effort, level) || complexVerify;
       if (!check && !unsure.length) break;
       emit({ type: 'status', message: 'Checking the answer…' });
       dead = await deadLinks(unsure, signal);
-      if (dead.length) noteModel(modelUsed, { bad: 1 }); // it made them up
+      if (dead.length) noteModel(modelUsed, { bad: 1 }, { kind: taskKind }); // it made them up
       else if (!check) break;
       checking = true;
+      checkPasses += 1;
       const found = dead.length ? `These links in your last answer do not open: ${dead.join(' ')} . Find working ones with your tools, or take them back.\n\n` : '';
-      providerMessages.push({ role: 'assistant', content: stepText }, { role: 'user', content: `${found}${SELF_CHECK}` });
+      const checklistNote = constraintChecklist.length
+        ? `Verify every explicit requirement from the user: ${constraintChecklist.join('; ')}.\n\n`
+        : '';
+      providerMessages.push({ role: 'assistant', content: stepText }, { role: 'user', content: `${found}${checklistNote}${SELF_CHECK}` });
       continue;
     }
 
@@ -737,8 +833,9 @@ export async function runAgent({
       };
 
       // Human-in-the-Loop Safety Gate for sensitive actions. In an Autopilot run nobody is there to agree, so nothing is
-      // deleted then. An email is all right: it only reaches the user's own inbox.
-      const ask = !(unattended && name === 'send_email') && needsApproval(name, args, guardMode, ctx);
+      // deleted then, even with Guard off. An email is all right: it only reaches the user's own inbox.
+      const deleting = SENSITIVE_TOOLS.has(name) && name !== 'send_email';
+      const ask = !(unattended && name === 'send_email') && ((unattended && deleting) || needsApproval(name, args, guardMode, ctx));
       if (ask && unattended) {
         refuse('Needs the approval of the user', 'This needs the approval of the user, and nobody is there in an automatic run. Leave it, and tell them in your answer.');
         continue;
@@ -811,7 +908,8 @@ export async function runAgent({
           continue;
         }
         // Approving meant moving the mouse in the browser; the desktop bridge must not read that as a takeover.
-        ctx.userApproved = true;
+        // Only tools that consume this flag get it, so an unrelated approval cannot leak `fresh` into a later desktop call.
+        if (name === 'desktop' || name === 'files') ctx.userApproved = true;
       }
 
       const toolStarted = Date.now();
@@ -842,7 +940,12 @@ export async function runAgent({
       block.durationMs = Date.now() - toolStarted;
       block.status = result.isError ? 'error' : 'done';
       failures = result.isError ? failures + 1 : 0;
-      if (failures >= 3) askSmarter();
+      if (failures >= 2) {
+        askSmarter();
+        if (failures === 2) {
+          result.content += '\n[Two tool attempts failed in a row. Switch strategy or tool rather than repeating the same failing approach.]';
+        }
+      }
       block.display = result.display || {};
       block.preview = summarizePreview(name, args, result);
       if (result.isError) block.error = block.display?.error || 'Tool failed';
@@ -909,8 +1012,15 @@ export async function runAgent({
     }
   }
 
-  for (const [id, made] of calls) noteModel(id, made);
-  if (status === 'done') noteModel(modelUsed, { runs: 1 });
+  for (const [id, made] of calls) noteModel(id, made, { kind: taskKind });
+  if (status === 'done') noteModel(modelUsed, { runs: 1 }, { kind: taskKind });
+  if (!unattended && user.prefs?.memoryEnabled !== false && taskKind) {
+    recordCognitionOutcome(user._id, {
+      kind: taskKind,
+      prevKind: cognitionProfile?.lastKind || '',
+      ok: status === 'done' && !dead.length,
+    }).catch(() => {});
+  }
   const durationMs = Date.now() - startedAt;
   recordAudit(user._id, {
     conversationId,

@@ -349,14 +349,14 @@ const AUTO_OWN_MODELS = 3; // the best ones for this job; more would only delay 
  * with Google, whose models are trained to point at things on a screen in the 0-1000 coordinates we use.
  * How smart a model is, comes from the public tests; how it did here so far (modelRecords.js) moves it up or down.
  */
-function autoOrder(effort, eyes) {
+function autoOrder(effort, eyes, kind = '') {
   const enough = eyes ? 0 : (ENOUGH[effort] || 0) * topScore();
   const turn = (m) => {
     if (m.provider === 'google') return 3;
     if (m.provider === 'own') return effort === 'medium' ? 0 : 2;
     return 1;
   };
-  const score = (m) => (m.score || 0) * standing(m.id);
+  const score = (m) => (m.score || 0) * standing(m.id, kind);
   return (a, b) => {
     const spare = Boolean(a.spare) - Boolean(b.spare);
     if (spare) return spare;
@@ -376,10 +376,10 @@ function autoOrder(effort, eyes) {
  * own = the user's own models (services/ownAi.js). One they picked is asked alone: what they send to their own AI never
  * goes to another company without them knowing. Auto uses those of accounts where they allowed it (auto).
  */
-export function modelChain(requested, effort, { key = '', eyes = false, ears = false, own = [] } = {}) {
+export function modelChain(requested, effort, { key = '', eyes = false, ears = false, own = [], kind = '' } = {}) {
   const mine = own.find((m) => m.id === requested);
   if (mine) return [mine];
-  const order = autoOrder(effort, eyes);
+  const order = autoOrder(effort, eyes, kind);
   const allowed = own.filter((m) => m.auto && m.score && m.price <= AUTO_MAX_PRICE && m.tools !== false && (!eyes || m.vision) && !isCooling(m, key));
   const sorted = [...availableModels(key), ...allowed.sort(order).slice(0, AUTO_OWN_MODELS)]
     .filter((m) => (m.vision || !eyes) && (m.provider === 'google' || !ears))
@@ -793,10 +793,10 @@ function withWorkStyle(messages, level) {
  * key: the OpenRouter key to use. own: the models of the user's own AI accounts. older: how many messages after the
  * system prompt are earlier chat, which may be left out when a model cannot read that much.
  */
-export async function* streamChat({ model, effort, messages, tools = [], toolChoice = 'auto', signal, key = '', own = [], older = 0, giveUpAt = 0 }) {
+export async function* streamChat({ model, effort, messages, tools = [], toolChoice = 'auto', signal, key = '', own = [], older = 0, giveUpAt = 0, kind = '' }) {
   const startedAt = Date.now();
   const eyes = has('image_url', messages);
-  const all = modelChain(model, effort, { key, eyes, ears: has('input_audio', messages), own });
+  const all = modelChain(model, effort, { key, eyes, ears: has('input_audio', messages), own, kind });
   if (!all.length) throw new ProviderError(NO_MODEL, { code: 'no_provider' });
   const mine = own.find((m) => m.id === model) || null; // picked by the user; one that Auto chose is a model like the others
   if (mine && eyes && mine.vision === false) {
@@ -959,7 +959,7 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
             }
             const err = httpError(res.status, raw, candidate);
             lastError = err;
-            if (res.status >= 500) noteModel(candidate.id, { asked: 1, failed: 1 }); // a limit is not its fault
+            if (res.status >= 500) noteModel(candidate.id, { asked: 1, failed: 1 }, { kind }); // a limit is not its fault
             if (err.retryable && attempt < attempts) {
               const nap = stopAt ? Math.min(450 * attempt, Math.max(0, stopAt - Date.now())) : 450 * attempt;
               await sleepAbort(nap, signal);
@@ -981,7 +981,7 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
           } else {
             yield* parseJsonResponse(res, candidate, messages, state);
           }
-          noteModel(candidate.id, { asked: 1 });
+          noteModel(candidate.id, { asked: 1 }, { kind });
           return;
         } catch (err) {
           if (signal?.aborted) throw abortError();
@@ -989,7 +989,7 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
             // Our own deadline fired (silence, first-content, total, or the round deadline): cool this model and let
             // the next one answer, even if the fetch surfaces it as a plain AbortError.
             const terr = new ProviderError(`${candidate.name} took too long to answer.`, { code: 'timeout' });
-            if (!deadlineHit) noteModel(candidate.id, { asked: 1, failed: 1 });
+            if (!deadlineHit) noteModel(candidate.id, { asked: 1, failed: 1 }, { kind });
             if (state.emitted) throw terr;
             if (deadlineHit) {
               // The round or retry deadline is over: this is not the model's own failure.
@@ -1005,7 +1005,7 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
             break;
           }
           if (err?.name === 'AbortError') throw abortError();
-          if (state.emitted || err instanceof ProviderError) noteModel(candidate.id, { asked: 1, failed: 1 }); // not when the network failed
+          if (state.emitted || err instanceof ProviderError) noteModel(candidate.id, { asked: 1, failed: 1 }, { kind }); // not when the network failed
           if (state.emitted) {
             if (err instanceof ProviderError) throw err;
             throw new ProviderError('The model stream was interrupted. Please try again.', {

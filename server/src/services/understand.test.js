@@ -24,3 +24,20 @@ test('the hint names only a tool that can be used now, and is silent when unsure
   assert.doesNotMatch(hintFor(mail, (tool) => tool === 'ask_sign_in'), /desktop/);
   assert.equal(hintFor('', every), '');
 });
+
+test('explicit structural cues can correct a confidently wrong neural guess', () => {
+  for (const [text, kind] of [
+    ['make a 10 slide ppt on air pollution in hindi', 'build'],
+    ['45 दिन पहले कौन सी तारीख होगी आज से', 'calc'],
+    ['summarize this article https://example.com/a', 'web'],
+    ['where is my resume.pdf saved on the computer', 'myfiles'],
+    ['find the pdf I downloaded yesterday on my laptop', 'myfiles'],
+    ['translate good morning into French', 'talk'],
+    ['take a photo with my webcam', 'screen'],
+    ['pay my electricity bill through google pay', 'account'],
+    ['clean code ki official website do', 'web'],
+    ['What is the capital of Japan?', 'talk'],
+  ]) {
+    assert.equal(understand(text)?.kind, kind, text);
+  }
+});

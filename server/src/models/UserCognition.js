@@ -1,0 +1,19 @@
+import mongoose from 'mongoose';
+
+/**
+ * Persistent per-user statistical cognitive profile (zero raw text or secrets).
+ * Stores learned Markov intent transitions, per-kind success/failure tallies,
+ * and online adaptation counts so Karjak improves continuously across sessions.
+ */
+const userCognitionSchema = new mongoose.Schema(
+  {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
+    transitions: { type: mongoose.Schema.Types.Mixed, default: {} }, // fromKind -> { toKind: count }
+    kindStats: { type: mongoose.Schema.Types.Mixed, default: {} }, // kind -> { ok, bad }
+    lastKind: { type: String, default: '' },
+    adaptations: { type: Number, default: 0 },
+  },
+  { timestamps: true, versionKey: false },
+);
+
+export const UserCognition = mongoose.model('UserCognition', userCognitionSchema);

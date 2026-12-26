@@ -136,8 +136,14 @@ function Learned({ learned, onSetUp, onDismiss }) {
   const topics = Array.isArray(habits.topics) ? habits.topics : [];
   const suggestions = Array.isArray(habits.suggestions) ? habits.suggestions : [];
   const tested = Array.isArray(learned.testedModels) ? learned.testedModels : [];
+  const cog = learned.cognition || null;
+  const leaders = Array.isArray(cog?.banditLeaders) ? cog.banditLeaders : [];
+  const transitions = Array.isArray(cog?.topTransitions) ? cog.topTransitions : [];
   const facts = [
     orders > 0 && `From ${amount(orders, ['order', 'orders'])} of yours, BolBhai learned what you mean and which way works.`,
+    cog?.adaptations > 0 && `UnderstandNet v${cog.neuralVersion || 3} has adapted across ${amount(cog.adaptations, ['interaction', 'interactions'])} to predict your workflows faster.`,
+    transitions.length > 0 && `Common follow-up flows learned: ${transitions.map((t) => `${t.from} → ${t.to}`).join(', ')}.`,
+    leaders.length > 0 && `Top-performing AI models learned per task: ${leaders.slice(0, 3).map((l) => `${l.kind} (${l.leader})`).join(', ')}.`,
     habits.busyFrom != null && `You are usually busiest from ${hourLabel(habits.busyFrom)} to ${hourLabel((habits.busyFrom + 3) % 24)}.`,
     habits.mode && `You work mostly in ${habits.mode[0].toUpperCase()}${habits.mode.slice(1)} mode.`,
     topics.length > 0 && `You often ask about ${topics.join(', ')}.`,

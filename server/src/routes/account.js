@@ -13,6 +13,7 @@ import { Activity } from '../models/Activity.js';
 import { CloudSession } from '../models/Cloud.js';
 import { Device } from '../models/Device.js';
 import { AiAccount } from '../models/AiAccount.js';
+import { UserCognition } from '../models/UserCognition.js';
 import { requireAuth } from '../middleware/auth.js';
 import { setSession } from './auth.js';
 import { asyncHandler, cleanString, HttpError } from '../utils/validate.js';
@@ -212,6 +213,7 @@ accountRouter.delete(
       Routine.deleteMany({ userId: uid }),
       AuditEvent.deleteMany({ userId: uid }),
       Activity.deleteMany({ userId: uid }),
+      UserCognition.deleteMany({ userId: uid }),
       User.deleteOne({ _id: uid }),
     ]);
     res.clearCookie(SESSION_COOKIE, { path: '/', httpOnly: true, sameSite: 'lax', secure: isProd });

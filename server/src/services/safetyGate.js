@@ -18,6 +18,7 @@ const APPROVAL_TTL_MS = 90_000;
 export const SENSITIVE_TOOLS = new Set([
   'send_email',
   'delete_artifact',
+  'delete_memory',
   'delete_schedule',
   'delete_routine',
 ]);

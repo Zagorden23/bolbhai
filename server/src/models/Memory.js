@@ -11,6 +11,9 @@ const memorySchema = new mongoose.Schema(
     },
     sourceConversationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Conversation', default: null },
     source: { type: String, enum: ['agent', 'user'], default: 'agent' },
+    salience: { type: Number, default: 1.0 },
+    helpful: { type: Number, default: 0 },
+    lastUsedAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

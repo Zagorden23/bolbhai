@@ -671,6 +671,7 @@ async function implUpdateArtifact(args, ctx) {
 }
 
 async function implDeleteArtifact(args, ctx) {
+  if (ctx.unattended) throw new Error('Deleting is off in unattended Autopilot runs: nobody is there to approve it.');
   const doc = await findArtifact(ctx, { id: args.id });
   if (!doc) throw new Error('Artifact not found.');
   const info = { id: String(doc._id), title: doc.title };
@@ -723,6 +724,7 @@ async function implSearchMemories(args, ctx) {
 }
 
 async function implDeleteMemory(args, ctx) {
+  if (ctx.unattended) throw new Error('Deleting is off in unattended Autopilot runs: nobody is there to approve it.');
   if (!/^[a-f\d]{24}$/i.test(String(args.id || ''))) throw new Error('Invalid memory id.');
   const res = await Memory.deleteOne({ _id: args.id, userId: ctx.user._id });
   if (!res.deletedCount) throw new Error('Memory not found.');
@@ -828,6 +830,7 @@ async function implListSchedules(args, ctx) {
 }
 
 async function implDeleteSchedule(args, ctx) {
+  if (ctx.unattended) throw new Error('Deleting is off in unattended Autopilot runs: nobody is there to approve it.');
   if (!/^[a-f\d]{24}$/i.test(String(args.id || ''))) throw new Error('Invalid schedule id.');
   const doc = await Schedule.findOneAndDelete({ _id: args.id, userId: ctx.user._id });
   if (!doc) throw new Error('Schedule not found.');
@@ -1197,6 +1200,7 @@ async function implListRoutines(args, ctx) {
 }
 
 async function implDeleteRoutine(args, ctx) {
+  if (ctx.unattended) throw new Error('Deleting is off in unattended Autopilot runs: nobody is there to approve it.');
   const key = cleanString(args.id, 80);
   if (!key) throw new Error('Routine id or slug is required.');
   const filter = /^[a-f\d]{24}$/i.test(key) ? { _id: key, userId: ctx.user._id } : { slug: key.toLowerCase(), userId: ctx.user._id };

@@ -22,7 +22,7 @@
 @fact = petrol price | gold rate | dollar rate | weather | cricket score | nifty | train status | bitcoin price | exam date | result date | election result | news | match schedule | rain forecast
 @city = delhi | mumbai | kolkata | patna | bangalore | siliguri | pune | chennai | durgapur | london
 @product = samsung s26 | ps5 | macbook air | royal enfield | nike shoes | gaming laptop | airpods | hero splendor | redmi note 15
-@thing = todo list | tic tac toe game | landing page | resume website | bmi calculator | weather app | timer | stopwatch | chess game | flappy bird game | invoice | poster | flowchart | mind map | attendance tracker | budget sheet | form | login page | menu for my cafe | certificate | timetable | portfolio | gallery page | typing speed test | expense tracker | drawing app | periodic table | wedding card | blog page
+@thing = todo list | tic tac toe game | quiz app | landing page | resume website | bmi calculator | weather app | timer | stopwatch | chess game | flappy bird game | invoice | poster | flowchart | mind map | attendance tracker | budget sheet | form | login page | menu for my cafe | certificate | timetable | portfolio | gallery page | typing speed test | expense tracker | drawing app | periodic table | wedding card | blog page
 @concept = gravity | inflation | black holes | democracy | recursion | osmosis | gst | an api | machine learning | the french revolution | the water cycle | an atom | ohm's law | the stock market | electric current | evolution | pointers in c | normalization in dbms | the solar system | entropy
 @concepthi = गुरुत्वाकर्षण | लोकतंत्र | महंगाई | परमाणु | ब्लैक होल | विद्युत धारा | जीएसटी | जल चक्र
 @conceptbn = মাধ্যাকর্ষণ | গণতন্ত্র | মুদ্রাস্ফীতি | পরমাণু | কৃষ্ণগহ্বর | বিদ্যুৎ | জলচক্র | কোষ বিভাজন
@@ -130,6 +130,12 @@ ajker {khobor|news|khela|petrol er dam|abohawa} {ki|bolo|dao|dekhao|koto}
 {কলকাতায়|দিল্লিতে|শিলিগুড়িতে} {আজ বৃষ্টি হবে কি|তাপমাত্রা কত|আবহাওয়া কেমন}
 {মাধ্যমিকের|নিটের|চাকরির পরীক্ষার} {রেজাল্ট|ফর্ম|তারিখ} কবে {বেরোবে|দেবে}
 {আধার|পাসপোর্ট|প্যান কার্ড} এর {সরকারি ওয়েবসাইট|লিংক} {দাও|কী}
+{@city|sealdah|new delhi|mumbai} {theke|se|to} {@city|puri|goa|digha} {train|bus|flight} {er time|timings|schedule|ka time} {ki|kya hai|batao|bolo}
+{what time is the|next} {train|bus|flight} from @city to @city
+{when does|what is the} {train|bus|metro} {timing|schedule|fare} {between @city and @city|from @city to @city}
+{what time|when} {does|is} the {train|bus|flight} {from @city to @city|between @city and @city} {leave|depart|arrive|run}
+{howrah|sealdah|kolkata} {theke|thake|to} {puri|goa|patna|jaipur} {train|bus} {er somoy|er time|schedule|timing} {koto|batao|bolo|ki}
+{amar} {school|college|office} {theke} {@city} {jabar} {train|bus} {er time|timing} {lagbe|batao|koto}
 
 [screen]
 {open|launch|start|close|run} @app {on|in} @pc
@@ -158,6 +164,10 @@ in @app {make a new file|bold the first line|insert a table|draw a circle|open a
 {আমার |}{কম্পিউটারে|ল্যাপটপে|পিসিতে} {নোটপ্যাড|ক্রোম|ওয়ার্ড|এক্সেল|ক্যালকুলেটর} {খোলো|বন্ধ করো|চালু করো}
 {ল্যাপটপের|কম্পিউটারের} {সাউন্ড|ব্রাইটনেস|আওয়াজ} {বাড়াও|কমাও}
 {কম্পিউটার|ল্যাপটপ} {বন্ধ করো|রিস্টার্ট করো|লক করো}
+{the screen is too bright|screen is very dim|sound is too loud|cant hear anything on my pc} {turn it down|turn it up|fix it|please|}
+{it is too bright|too dark} on @pc, {lower|raise|reduce|increase} it
+{switch to|go to|focus} {the next window|the browser|@app} on @pc
+{open|launch} @app and {open a new tab|start a terminal|make a new document|check settings}
 
 [myfiles]
 {find|locate|search for|look for|where is|where are} my @file {in|on} {@folder|@pc|my hard disk}
@@ -217,6 +227,11 @@ amar @acc {check koro|khule dekho|e login koro|er message gulo poro|e notun kich
 {মাকে|বাবাকে|রাহুলকে|স্যারকে|দিদিকে} {হোয়াটসঅ্যাপে মেসেজ|মেইল|মেসেঞ্জারে মেসেজ} {পাঠাও|করে দাও}
 {ট্রেনের|বাসের|সিনেমার} টিকিট {কেটে দাও|বুক করো|বাতিল করো}
 {জোম্যাটো|ফ্লিপকার্ট|আমাজন} থেকে {খাবার|বই|জামা} {অর্ডার করো|আনিয়ে দাও}
+{@pub|sciencedirect|springer|acm} {se|theke|from} {ye |is |this |}{paper|article} {ka |er |}{full pdf|pdf} {nikalo|dao|download karo}, {mere|amar|my} {college|university|campus} {ka login|er login|login|account} {hai|ache|is there}
+{download|get|fetch} {this |the |}full paper pdf from @pub {using|with} my {college|university|institute} login
+{আমার|আমার গুগল} {ক্লাসরুমে|গুগল ক্লাসরুমে|জিমেল এ|মেল এ|পোর্টালে} {নতুন অ্যাসাইনমেন্ট|নতুন কাজ|নতুন মেসেজ|নতুন নোটিশ} {আছে কিনা দেখো|এসেছে কিনা দেখো|দেখে বলো}
+{mere|my} {google classroom|college portal|moodle|gmail|outlook} {me|pe|in|on} {kya naya assignment|koi naya notice|any new assignment|any new homework} {aaya hai|hai kya|is posted|check karo|dekho}
+{check|see} if there {is any|are any} new {assignment|homework|notice|announcement} {in|on} my {google classroom|college portal|lms|moodle}
 
 [build]
 {make|build|create|design|generate|code} {me |}{a |an |}{simple |modern |beautiful |interactive |colourful |}@thing{ for my shop| in html| with animation| for school| for my project|}
@@ -231,6 +246,7 @@ amar @acc {check koro|khule dekho|e login koro|er message gulo poro|e notun kich
 {वेबसाइट|गेम|ऐप|पोस्टर|कैलकुलेटर|डैशबोर्ड|निमंत्रण पत्र|चार्ट|टाइमर} {बनाओ|बना दो|बनाकर दो|तैयार करो}
 {मेरी दुकान|मेरे स्कूल|मेरे प्रोजेक्ट} के लिए {वेबसाइट|पोस्टर|पेज|लोगो} {बनाओ|बना दो}
 {ekta |}{sundor |simple |}@thing {baniye dao|banao|toiri koro|toiri kore dao|bana}
+{ekta |}{quiz app|quiz game|mcq app|trivia app} {banao|baniye dao|toiri koro|bana do} {amar school er jonno|physics er opor|itihas niye|class 9 er itihas er opor}
 amar {dokan|school|project|channel|biye} er jonno {website|poster|card|app|page} {banao|baniye dao|toiri koro}
 @topic niye {ekta |}{project report|chart|poster|website} {banao|toiri kore dao}
 {একটা |}{সুন্দর |সহজ |}{ওয়েবসাইট|গেম|অ্যাপ|পোস্টার|ক্যালকুলেটর|ড্যাশবোর্ড|কার্ড|চার্ট|টাইমার} {বানাও|বানিয়ে দাও|তৈরি করো|তৈরি করে দাও}
@@ -260,6 +276,11 @@ amar {dokan|school|project|channel|biye} er jonno {website|poster|card|app|page}
 @conceptbn {কী|কাকে বলে|বুঝিয়ে দাও|সম্পর্কে বলো|সহজ করে বোঝাও}
 {একটা |}{জোকস|গল্প|কবিতা|চিঠি|রচনা|ধাঁধা} {বলো|লেখো|লিখে দাও|শোনাও}
 {কেমন আছ|তুমি কে|কী খবর|নমস্কার|ধন্যবাদ|মন খারাপ|ভালো লাগছে না|তুমি কী কী পারো}
+{write|draft|compose|give me} {a |an |}{leave application|sick leave letter|resignation letter|job application|cover letter|formal letter|birthday wish|congratulations message|apology letter} {to|for} {my principal|my teacher|my boss|my manager|my friend|hr|the dean} {for two days fever|for sick leave|for marriage|for a funny birthday|for vacation|}
+{mere|amar} {dost|bhai|friend|boss|sir|principal} {ke liye|er jonno|ko} {ek |ekta |}{funny birthday wish|leave application|chhutti ki application|thank you note|congratulations message|formal letter} {likho|likh do|lekho|likhe dao|bana do}
+{छुट्टी के लिए|बुखार के लिए|दो दिन की छुट्टी का} {प्रार्थना पत्र|आवेदन पत्र|एप्लीकेशन} {लिखो|लिख कर दो|बताओ}
+{ছুটির জন্য|জ্বরের জন্য|বন্ধুর জন্মদিনের} {দরখাস্ত|আবেদনপত্র|শুভেচ্ছা বার্তা|চিঠি} {লেখো|লিখে দাও}
+{im bored|i feel stuck|help me think|give me a pep talk|how do i stay focused}
 
 [calc]
 {what is|whats|calculate|compute|how much is|solve} {25 + 37|340 / 8|12 * 19|15% of 2400|7 to the power 5|the square root of 1764|99 - 47.5|3/4 + 5/6|45 percent of 900|2x + 5 = 17|the factorial of 12}
@@ -280,6 +301,11 @@ amar {dokan|school|project|channel|biye} er jonno {website|poster|card|app|page}
 {45 ar 67 jog koro|1200 theke 345 biyog koro|12 gun 15 koto|800 ke 5 diye bhag korle koto|78 56 90 er average koto}
 {২৫|৩৪০|১২|১০০} {আর|কে|এর} {৪৫ যোগ করলে|৮ দিয়ে ভাগ করলে|১৫ শতাংশ|বর্গ|৬ দিয়ে গুণ} {কত|কত হবে|কত হয়}
 {৫০০০|এক লাখ|দুই হাজার} টাকার {১০|৭|১৮} শতাংশ {কত|সুদ কত|কত হবে}
+{what date will it be|which date is it|what day is} {30|45|60|90|100} days {after|from|before} {12 march|24 december|today|1 january|15 august}
+{30|45|60|90|15} {din|days} {baad|pehle|pore|age} {kaunsi date|kon tarikh|what date} {hogi|hobe|tha} {10 january|24 december|5 march|aaj} {se|theke|from}
+{30|45|60} दिन {बाद|पहले} {कौन सी तारीख|क्या तारीख} होगी {15 मार्च|24 दिसंबर|आज} से
+{৩০|৪৫|৬০} দিন {পরে|আগে} {কোন তারিখ|কত তারিখ} হবে {২৪ ডিসেম্বর|১ জানুয়ারি|আজ} থেকে
+{if i invest|if i put} {500|1000|5000} {per month|a month|every month} at {10|12|8.5} {percent|%} for {5|10|15} years {how much will i have|what is the return|kitna milega}
 
 [remind]
 remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorrow at @time|every @day}{ to @todo|}

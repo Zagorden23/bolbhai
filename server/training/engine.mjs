@@ -1,0 +1,693 @@
+// Reusable training & evaluation engine for BolBhai's UnderstandNet v3.
+// - Data loading with strict test leakage guard (synthetic templates + optional Amazon MASSIVE)
+// - Two residual SiLU blocks + linear & cosine prototype heads + temperature calibration
+// - Mini-batch AdamW + cosine LR warmup + focal label-smoothed CE + feature dropout
+// - Fast sparse embedding gradient accumulation (no per-feature allocations) + hard-example mining
+// - Recursive warm-start support (mutate / fine-tune from a parent network with optional EWC anchor)
+import fs from 'node:fs';
+import path from 'node:path';
+import { BUCKETS, KINDS, SIZE, cloneNet, pack, pieces, understandWith, unpack, weigh } from '../src/services/understand.js';
+
+const here = (name) => new URL(name, import.meta.url);
+
+export const MASSIVE = {
+  play: ['play_music', 'play_podcasts', 'play_radio', 'play_audiobook'],
+  web: ['weather_query', 'news_query', 'qa_currency', 'qa_stock', 'transport_traffic', 'recommendation_locations', 'recommendation_events', 'recommendation_movies'],
+  remind: ['calendar_set', 'alarm_set'],
+  account: ['email_query', 'email_sendemail', 'social_post', 'social_query', 'takeaway_order', 'transport_ticket', 'transport_taxi'],
+  talk: ['general_joke', 'general_greet', 'qa_definition', 'cooking_recipe'],
+};
+
+export function rng(seed = 7) {
+  let s = (Number(seed) >>> 0) || 7;
+  return () => {
+    s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff;
+    return s / 0x7fffffff;
+  };
+}
+
+const sigmoid = (z) => (z >= 0 ? 1 / (1 + Math.exp(-z)) : Math.exp(z) / (1 + Math.exp(z)));
+
+export function gaussian(random) {
+  // Box-Muller transform using uniform RNG
+  const u = Math.max(1e-9, random());
+  const v = random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+/** Loads tests.tsv, synthetic orders.txt templates and optional MASSIVE jsonl folder. */
+export function loadData({
+  ordersPath = here('orders.txt'),
+  testPath = here('test.tsv'),
+  massiveFolder = null,
+  perLine = Number(process.env.PER_LINE || 110),
+  all = false,
+  seed = Number(process.env.DATA_SEED || 7),
+} = {}) {
+  const random = rng(seed);
+  const oneOf = (list) => list[Math.floor(random() * list.length)];
+  const tests = fs
+    .readFileSync(testPath, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().split('\t'))
+    .filter((pair) => pair.length >= 2 && KINDS.includes(pair[0]))
+    .map(([kind, text]) => ({ kind, text }));
+  const triples = (text) => new Set(Array.from({ length: Math.max(1, text.length - 2) }, (_, i) => text.toLowerCase().slice(i, i + 3)));
+  const testTriples = tests.map((t) => triples(t.text));
+  const givesAway = (text) => {
+    const mine = triples(text);
+    return testTriples.some((theirs) => {
+      let both = 0;
+      for (const t of mine) if (theirs.has(t)) both += 1;
+      return both / (mine.size + theirs.size - both) > 0.6;
+    });
+  };
+
+  const words = {};
+  const learn = [];
+  const check = [];
+  let kind = '';
+  let number = 0;
+  const lines = fs.readFileSync(ordersPath, 'utf8').split('\n').map((l) => l.trimEnd());
+  for (const line of lines) {
+    if (!line || line.startsWith('#')) continue;
+    const list = /^@(\w+) = (.+)$/.exec(line);
+    if (list) words[list[1]] = list[2].split(' | ');
+    else if (/^\[\w+\]$/.test(line)) kind = line.slice(1, -1);
+    else {
+      const made = new Set();
+      for (let i = 0; i < perLine * 3 && made.size < perLine; i += 1) {
+        const text = line
+          .replace(/\{([^{}]*)\}/g, (_, choices) => oneOf(choices.split('|')))
+          .replace(/@([a-z]+)/g, (allMatch, name) => (words[name] ? oneOf(words[name]) : allMatch));
+        made.add(text.replace(/\s+/g, ' ').trim());
+      }
+      number += 1;
+      const into = !all && number % 7 === 0 ? check : learn;
+      for (const text of made) if (!givesAway(text)) into.push({ kind, text });
+    }
+  }
+
+  const theirs = [];
+  if (massiveFolder) {
+    const kindOf = Object.fromEntries(Object.entries(MASSIVE).flatMap(([k, intents]) => intents.map((i) => [i, k])));
+    for (const lang of ['en-US', 'hi-IN', 'bn-BD']) {
+      const file = path.join(massiveFolder, `${lang}.jsonl`);
+      if (!fs.existsSync(file)) continue;
+      for (const line of fs.readFileSync(file, 'utf8').trim().split('\n')) {
+        const { partition, intent, utt } = JSON.parse(line);
+        if (!kindOf[intent] || partition === 'dev') continue;
+        if (partition === 'test') theirs.push({ kind: kindOf[intent], text: utt });
+        else if (!givesAway(utt)) learn.push({ kind: kindOf[intent], text: utt });
+      }
+    }
+  }
+  const counts = Object.fromEntries(KINDS.map((k) => [k, learn.filter((x) => x.kind === k).length]));
+  return { learn, check, tests, theirs, counts, givesAway };
+}
+
+/** Creates a fresh UnderstandNet v3 (two residual blocks + cosine prototype head). */
+export function createNet({ seed = 7, version = 3 } = {}) {
+  const random = rng(seed);
+  const n = KINDS.length;
+  const heW1 = Math.sqrt(2 / SIZE) * 0.35;
+  const heW2 = Math.sqrt(2 / SIZE) * 0.28;
+  const heOut = Math.sqrt(2 / (SIZE + n));
+  const net = {
+    version: version === 2 ? 2 : 3,
+    size: SIZE,
+    about: Float32Array.from({ length: BUCKETS * SIZE }, () => (random() - 0.5) * 0.08),
+    w1: Float32Array.from({ length: SIZE * SIZE }, () => (random() - 0.5) * 2 * heW1),
+    b1: new Float32Array(SIZE),
+    out: Float32Array.from({ length: SIZE * n }, () => (random() - 0.5) * 2 * heOut),
+    bias: new Float32Array(n),
+    w2: null,
+    b2: null,
+    proto: null,
+    temperature: 1,
+  };
+  if (net.version === 3) {
+    net.w2 = Float32Array.from({ length: SIZE * SIZE }, () => (random() - 0.5) * 2 * heW2);
+    net.b2 = new Float32Array(SIZE);
+    net.proto = Float32Array.from({ length: n * SIZE }, () => (random() - 0.5) * 0.16);
+  }
+  return net;
+}
+
+/** Upgrades a v1/v2 network object to v3, preserving old logits (v1 24-dim expands to 48-dim). */
+export function upgradeToV3(source, { seed = 7 } = {}) {
+  const random = rng(seed);
+  const n = KINDS.length;
+  const srcDim = source.size || SIZE;
+  const dim = srcDim === SIZE ? SIZE : Math.max(srcDim, SIZE);
+  const heW2 = Math.sqrt(2 / dim) * 0.22;
+  const out = cloneNet(source);
+  out.version = 3;
+  out.size = dim;
+  if (srcDim !== dim || !out.w1 || !out.b1 || out.w1.length !== dim * dim || out.out.length !== dim * n) {
+    // Expand embedding/logit width (legacy v1 24 -> v3 48) keeping the old linear head exactly.
+    const keep = Math.min(srcDim, dim);
+    const about = new Float32Array(BUCKETS * dim);
+    for (let b = 0; b < BUCKETS; b += 1) {
+      for (let k = 0; k < keep; k += 1) about[b * dim + k] = source.about[b * srcDim + k];
+    }
+    const outWeights = new Float32Array(dim * n);
+    for (let j = 0; j < keep; j += 1) {
+      for (let c = 0; c < n; c += 1) outWeights[j * n + c] = source.out[j * n + c];
+    }
+    out.about = about;
+    out.w1 = new Float32Array(dim * dim);
+    out.b1 = new Float32Array(dim);
+    out.out = outWeights;
+    out.bias = source.bias.slice(0, n);
+  }
+  if (!out.w2 || out.w2.length !== dim * dim) out.w2 = new Float32Array(dim * dim); // zero => identity at start
+  if (!out.b2 || out.b2.length !== dim) out.b2 = new Float32Array(dim);
+  if (!out.proto || out.proto.length !== n * dim) {
+    // Zero prototypes keep the legacy network's logits and posterior exactly unchanged until trained.
+    out.proto = new Float32Array(n * dim);
+  }
+  if (!out.temperature) out.temperature = 1;
+  return out;
+}
+
+/** Clones a parent net and injects Gaussian weight noise for recursive exploration. */
+export function mutateNet(parent, { seed = 7, noise = 0.015, resetProtoNoise = 0.01, aboutNoise = 0.004 } = {}) {
+  const random = rng(seed);
+  const base = upgradeToV3(parent, { seed });
+  const net = cloneNet(base);
+  const jitter = (arr, amount) => {
+    if (!arr) return;
+    for (let i = 0; i < arr.length; i += 1) arr[i] += gaussian(random) * amount;
+  };
+  jitter(net.w1, noise);
+  jitter(net.b1, noise * 0.5);
+  jitter(net.w2, noise);
+  jitter(net.b2, noise * 0.5);
+  jitter(net.out, noise);
+  jitter(net.bias, noise * 0.5);
+  jitter(net.proto, resetProtoNoise);
+  if (aboutNoise > 0) jitter(net.about, aboutNoise);
+  net.temperature = 1;
+  return net;
+}
+
+/** Loads an initial network from a .bin file, JSON, or object and prepares it for training/fine-tuning. */
+export function prepareNet({ parentFile = null, parentNet = null, seed = 7, noise = 0, mutate = false } = {}) {
+  let base = parentNet || null;
+  if (!base && parentFile) {
+    const raw = fs.readFileSync(parentFile);
+    if (/\.json$/i.test(parentFile)) base = unpackFromJson(JSON.parse(raw.toString('utf8')));
+    else base = unpack(raw);
+  }
+  if (!base) return createNet({ seed, version: 3 });
+  base = upgradeToV3(base, { seed });
+  if (mutate || noise > 0) return mutateNet(base, { seed, noise: noise || 0.015 });
+  const net = cloneNet(base);
+  net.temperature = 1;
+  return net;
+}
+
+/** Compact JSON snapshot for checkpoints/lineage (dense layers only; about is optional). */
+export function netToJson(net, { includeAbout = false } = {}) {
+  const out = {
+    version: 3,
+    size: net.size || SIZE,
+    temperature: net.temperature || 1,
+    w1: Array.from(net.w1 || []),
+    b1: Array.from(net.b1 || []),
+    w2: Array.from(net.w2 || []),
+    b2: Array.from(net.b2 || []),
+    out: Array.from(net.out || []),
+    bias: Array.from(net.bias || []),
+    proto: Array.from(net.proto || []),
+  };
+  if (includeAbout) out.about = Array.from(net.about || []);
+  return out;
+}
+
+export function unpackFromJson(obj) {
+  const dim = obj.size || SIZE;
+  const n = KINDS.length;
+  return {
+    version: 3,
+    size: dim,
+    about: obj.about ? Float32Array.from(obj.about) : new Float32Array(BUCKETS * dim),
+    w1: Float32Array.from(obj.w1 || new Array(dim * dim).fill(0)),
+    b1: Float32Array.from(obj.b1 || new Array(dim).fill(0)),
+    w2: Float32Array.from(obj.w2 || new Array(dim * dim).fill(0)),
+    b2: Float32Array.from(obj.b2 || new Array(dim).fill(0)),
+    out: Float32Array.from(obj.out || new Array(dim * n).fill(0)),
+    bias: Float32Array.from(obj.bias || new Array(n).fill(0)),
+    proto: Float32Array.from(obj.proto || new Array(n * dim).fill(0)),
+    temperature: obj.temperature || 1,
+  };
+}
+
+function adamW(param, grad, m, v, lr, wd, b1Corr, b2Corr, invBatch, anchor = null, ewc = 0) {
+  for (let i = 0; i < param.length; i += 1) {
+    const g = grad[i] * invBatch;
+    m[i] = 0.9 * m[i] + 0.1 * g;
+    v[i] = 0.999 * v[i] + 0.001 * g * g;
+    const mHat = m[i] / b1Corr;
+    const vHat = v[i] / b2Corr;
+    let update = mHat / (Math.sqrt(vHat) + 1e-8);
+    if (anchor && ewc) update += ewc * (param[i] - (anchor[i] || 0));
+    param[i] = param[i] * (1 - lr * wd) - lr * update;
+    grad[i] = 0;
+  }
+}
+
+/**
+ * Trains a network with mini-batch AdamW + cosine LR + focal label-smoothed CE + feature dropout
+ * + hard-example mining. Returns { net, history, elapsedMs }.
+ */
+export function trainNet(net, learn, {
+  rounds = Number(process.env.ROUNDS || 5),
+  batch = 32,
+  gamma = 1.5,
+  smooth = 0.05,
+  weightDecay = 2e-4,
+  lr = 0.0025,
+  lrMin = 0.0002,
+  embLrMult = 2,
+  warmupFrac = 0.08,
+  seed = 11,
+  hardMine = 0.08,
+  dropEarly = 0.45,
+  dropLate = 0.18,
+  ewcAnchor = null,
+  ewc = 0,
+  onEpoch = null,
+} = {}) {
+  const started = performance.now();
+  const random = rng(seed);
+  const dim = net.size || SIZE;
+  const n = KINDS.length;
+  const rows = learn
+    .map((x, id) => ({ id, c: KINDS.indexOf(x.kind), found: pieces(x.text) }))
+    .filter((r) => r.c >= 0);
+  const counts = new Array(n).fill(0);
+  for (const r of rows) counts[r.c] += 1;
+  const classWeight = counts.map((cnt) => (rows.length / n / Math.max(1, cnt)) ** 0.75);
+
+  // Ensure v3 fields exist
+  if (!net.w2) net.w2 = new Float32Array(dim * dim);
+  if (!net.b2) net.b2 = new Float32Array(dim);
+  if (!net.proto) net.proto = new Float32Array(n * dim);
+  if (net.w1.length !== dim * dim) throw new Error('net dimension mismatch');
+  net.version = 3;
+  net.temperature = 1;
+
+  const mW1 = new Float32Array(dim * dim), vW1 = new Float32Array(dim * dim);
+  const mB1 = new Float32Array(dim), vB1 = new Float32Array(dim);
+  const mW2 = new Float32Array(dim * dim), vW2 = new Float32Array(dim * dim);
+  const mB2 = new Float32Array(dim), vB2 = new Float32Array(dim);
+  const mOut = new Float32Array(dim * n), vOut = new Float32Array(dim * n);
+  const mBias = new Float32Array(n), vBias = new Float32Array(n);
+  const mProto = new Float32Array(n * dim), vProto = new Float32Array(n * dim);
+  const vAbout = new Float32Array(BUCKETS);
+
+  const gW1 = new Float32Array(dim * dim), gB1 = new Float32Array(dim);
+  const gW2 = new Float32Array(dim * dim), gB2 = new Float32Array(dim);
+  const gOut = new Float32Array(dim * n), gBias = new Float32Array(n);
+  const gProto = new Float32Array(n * dim);
+  const gAbout = new Float32Array(BUCKETS * dim);
+  const touchedFlag = new Int32Array(BUCKETS);
+  const touchedList = [];
+  let stepMark = 0;
+
+  // Reusable per-sample buffers
+  const sum = new Float32Array(dim);
+  const x = new Float32Array(dim);
+  const pre1 = new Float32Array(dim), h1 = new Float32Array(dim);
+  const pre2 = new Float32Array(dim), h2 = new Float32Array(dim);
+  const z = new Float32Array(dim);
+  const dH2 = new Float32Array(dim), dZ = new Float32Array(dim);
+  const dH1 = new Float32Array(dim), dX = new Float32Array(dim);
+  const logits = new Float32Array(n), probs = new Float32Array(n);
+  const pHat = new Float32Array(n * dim), pNorm = new Float32Array(n), cosC = new Float32Array(n);
+
+  const anchor = ewcAnchor || null;
+  const anchorFor = (key) => (anchor && anchor[key] ? anchor[key] : null);
+
+  const totalSteps = Math.ceil(rows.length / batch) * rounds;
+  const warmupSteps = Math.max(1, Math.floor(totalSteps * warmupFrac));
+  let stepNum = 0;
+  let prevHard = new Float32Array(rows.length);
+  const history = [];
+
+  for (let round = 0; round < rounds; round += 1) {
+    const ordered = rows.slice();
+    for (let i = ordered.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(random() * (i + 1));
+      [ordered[i], ordered[j]] = [ordered[j], ordered[i]];
+    }
+    // Hard-example curriculum replay: repeat low-confidence samples in later epochs.
+    if (round >= 3 && hardMine > 0) {
+      const pool = rows.filter((r) => prevHard[r.id] > 0.45);
+      for (let i = pool.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      const extra = Math.min(pool.length, Math.floor(rows.length * hardMine));
+      for (let i = 0; i < extra; i += 1) ordered.push(pool[i]);
+    }
+    const epochHard = new Float32Array(rows.length);
+    let epochLoss = 0;
+    let seenCount = 0;
+
+    for (let start = 0; start < ordered.length; start += batch) {
+      stepNum += 1;
+      const end = Math.min(start + batch, ordered.length);
+      const batchSize = end - start;
+      const lrDense =
+        stepNum <= warmupSteps
+          ? lr * (stepNum / warmupSteps)
+          : lrMin + (lr - lrMin) * 0.5 * (1 + Math.cos(Math.PI * Math.min(1, (stepNum - warmupSteps) / Math.max(1, totalSteps - warmupSteps))));
+      const lrEmb = lrDense * embLrMult;
+      stepMark += 1;
+
+      // Prototype directions are fixed for the whole mini-batch (updates happen after gradients).
+      for (let c = 0; c < n; c += 1) {
+        const off = c * dim;
+        let ps = 0;
+        for (let j = 0; j < dim; j += 1) {
+          const val = net.proto[off + j];
+          ps += val * val;
+        }
+        const pn = Math.sqrt(ps) + 1e-8;
+        pNorm[c] = pn;
+        for (let j = 0; j < dim; j += 1) pHat[off + j] = net.proto[off + j] / pn;
+      }
+
+      const drop = round < rounds - 2 ? dropEarly : dropLate;
+      for (let idx = start; idx < end; idx += 1) {
+        const row = ordered[idx];
+        const right = row.c;
+        let seen = row.found.filter(() => random() > drop);
+        if (!seen.length) seen = row.found;
+
+        sum.fill(0);
+        for (const bucket of seen) {
+          const off = bucket * dim;
+          for (let k = 0; k < dim; k += 1) sum[k] += net.about[off + k];
+        }
+        const scale = 1 / Math.sqrt(seen.length || 1);
+        for (let k = 0; k < dim; k += 1) x[k] = sum[k] * scale;
+
+        // First residual SiLU block
+        for (let j = 0; j < dim; j += 1) {
+          let acc = net.b1[j];
+          for (let k = 0; k < dim; k += 1) acc += x[k] * net.w1[k * dim + j];
+          pre1[j] = acc;
+          h1[j] = x[j] + acc * sigmoid(acc);
+        }
+        // Second residual SiLU block
+        for (let j = 0; j < dim; j += 1) {
+          let acc = net.b2[j];
+          for (let k = 0; k < dim; k += 1) acc += h1[k] * net.w2[k * dim + j];
+          pre2[j] = acc;
+          h2[j] = h1[j] + acc * sigmoid(acc);
+        }
+        // L2 normalize embedding
+        let normSq = 0;
+        for (let j = 0; j < dim; j += 1) normSq += h2[j] * h2[j];
+        const normH = Math.sqrt(normSq) + 1e-8;
+        const invNorm = 1 / normH;
+        for (let j = 0; j < dim; j += 1) z[j] = h2[j] * invNorm;
+
+        // Logits: bias + linear head + cosine prototype head; temperature = 1 during training
+        let maxLog = -Infinity;
+        for (let c = 0; c < n; c += 1) {
+          let score = net.bias[c];
+          for (let j = 0; j < dim; j += 1) score += h2[j] * net.out[j * n + c];
+          const off = c * dim;
+          let cos = 0;
+          for (let j = 0; j < dim; j += 1) cos += z[j] * pHat[off + j];
+          cosC[c] = cos;
+          score += cos;
+          logits[c] = score;
+          if (score > maxLog) maxLog = score;
+        }
+        let all = 0;
+        for (let c = 0; c < n; c += 1) {
+          const p = Math.exp(logits[c] - maxLog);
+          probs[c] = p;
+          all += p;
+        }
+        for (let c = 0; c < n; c += 1) probs[c] /= all;
+
+        const pt = Math.max(1e-6, Math.min(1, probs[right]));
+        if (1 - pt > epochHard[row.id]) epochHard[row.id] = 1 - pt;
+        epochLoss -= Math.log(pt);
+        seenCount += 1;
+        const focal = gamma > 0 ? (1 - pt) ** gamma * classWeight[right] : classWeight[right];
+
+        // Backward through heads
+        dH2.fill(0);
+        dZ.fill(0);
+        for (let c = 0; c < n; c += 1) {
+          const target = c === right ? 1 - smooth : smooth / (n - 1);
+          const gradC = (probs[c] - target) * focal;
+          gBias[c] += gradC;
+          for (let j = 0; j < dim; j += 1) {
+            const oi = j * n + c;
+            dH2[j] += gradC * net.out[oi];
+            gOut[oi] += gradC * h2[j];
+          }
+          const off = c * dim;
+          const pn = pNorm[c];
+          const cos = cosC[c];
+          for (let j = 0; j < dim; j += 1) {
+            dZ[j] += gradC * pHat[off + j];
+            gProto[off + j] += (gradC * (z[j] - cos * pHat[off + j])) / pn;
+          }
+        }
+        // Backprop through L2 normalization of the prototype path
+        let dotZ = 0;
+        for (let j = 0; j < dim; j += 1) dotZ += dZ[j] * z[j];
+        for (let j = 0; j < dim; j += 1) dH2[j] += (dZ[j] - dotZ * z[j]) / normH;
+
+        // Backward through second residual block
+        for (let j = 0; j < dim; j += 1) dH1[j] = dH2[j];
+        for (let j = 0; j < dim; j += 1) {
+          const u = pre2[j];
+          const s = sigmoid(u);
+          const du = dH2[j] * s * (1 + u * (1 - s));
+          gB2[j] += du;
+          for (let k = 0; k < dim; k += 1) {
+            const wi = k * dim + j;
+            dH1[k] += du * net.w2[wi];
+            gW2[wi] += du * h1[k];
+          }
+        }
+        // Backward through first residual block
+        for (let j = 0; j < dim; j += 1) dX[j] = dH1[j];
+        for (let j = 0; j < dim; j += 1) {
+          const u = pre1[j];
+          const s = sigmoid(u);
+          const du = dH1[j] * s * (1 + u * (1 - s));
+          gB1[j] += du;
+          for (let k = 0; k < dim; k += 1) {
+            const wi = k * dim + j;
+            dX[k] += du * net.w1[wi];
+            gW1[wi] += du * x[k];
+          }
+        }
+        // Sparse embedding gradients accumulated in a flat buffer by touched bucket
+        for (const bucket of seen) {
+          if (touchedFlag[bucket] !== stepMark) {
+            touchedFlag[bucket] = stepMark;
+            touchedList.push(bucket);
+          }
+          const off = bucket * dim;
+          for (let k = 0; k < dim; k += 1) gAbout[off + k] += dX[k] * scale;
+        }
+      }
+
+      const invBatch = 1 / batchSize;
+      const b1Corr = 1 - 0.9 ** stepNum;
+      const b2Corr = 1 - 0.999 ** stepNum;
+      adamW(net.w1, gW1, mW1, vW1, lrDense, weightDecay, b1Corr, b2Corr, invBatch, anchorFor('w1'), ewc);
+      adamW(net.b1, gB1, mB1, vB1, lrDense, 0, b1Corr, b2Corr, invBatch, anchorFor('b1'), ewc);
+      adamW(net.w2, gW2, mW2, vW2, lrDense, weightDecay, b1Corr, b2Corr, invBatch, anchorFor('w2'), ewc);
+      adamW(net.b2, gB2, mB2, vB2, lrDense, 0, b1Corr, b2Corr, invBatch, anchorFor('b2'), ewc);
+      adamW(net.out, gOut, mOut, vOut, lrDense, weightDecay, b1Corr, b2Corr, invBatch, anchorFor('out'), ewc);
+      adamW(net.bias, gBias, mBias, vBias, lrDense, 0, b1Corr, b2Corr, invBatch, anchorFor('bias'), ewc);
+      adamW(net.proto, gProto, mProto, vProto, lrDense, weightDecay * 0.5, b1Corr, b2Corr, invBatch, anchorFor('proto'), ewc);
+
+      const decay = 1 - lrEmb * weightDecay * 0.25;
+      for (let ti = 0; ti < touchedList.length; ti += 1) {
+        const bucket = touchedList[ti];
+        const off = bucket * dim;
+        let sq = 0;
+        for (let k = 0; k < dim; k += 1) {
+          const g = gAbout[off + k] * invBatch;
+          sq += g * g;
+        }
+        vAbout[bucket] = 0.92 * vAbout[bucket] + 0.08 * (sq / dim);
+        const stepB = lrEmb / (Math.sqrt(vAbout[bucket]) + 1e-4);
+        for (let k = 0; k < dim; k += 1) {
+          const pos = off + k;
+          net.about[pos] = net.about[pos] * decay - stepB * gAbout[pos] * invBatch;
+          gAbout[pos] = 0;
+        }
+      }
+      touchedList.length = 0;
+    }
+
+    prevHard = epochHard;
+    const info = {
+      round: round + 1,
+      rows: ordered.length,
+      loss: seenCount ? epochLoss / seenCount : 0,
+      hard: rows.filter((r) => epochHard[r.id] > 0.45).length,
+      elapsedMs: Math.round(performance.now() - started),
+    };
+    history.push(info);
+    if (onEpoch) onEpoch(info);
+  }
+  return { net, history, elapsedMs: Math.round(performance.now() - started) };
+}
+
+/** Finds the softmax temperature >= 1 minimizing NLL on a held-out calibration set. */
+export function calibrateTemperature(net, set) {
+  if (!net?.proto || !set?.length) return net?.temperature || 1;
+  const rawNet = { ...net, temperature: 1 };
+  const samples = [];
+  for (const item of set) {
+    const right = KINDS.indexOf(item.kind);
+    if (right < 0) continue;
+    const fwd = weigh(rawNet, pieces(item.text));
+    samples.push({ right, logits: Array.from(fwd.logits) });
+  }
+  if (!samples.length) return 1;
+  let bestT = 1;
+  let bestNll = Infinity;
+  // Never sharpen past the trained temperature: on unseen languages/phrases a sharper softmax
+  // makes an unsure guess look confident enough to trigger a hint.
+  for (let ti = 100; ti <= 260; ti += 5) {
+    const T = ti / 100;
+    let nll = 0;
+    for (const s of samples) {
+      let mx = -Infinity;
+      for (const v of s.logits) {
+        const sc = v / T;
+        if (sc > mx) mx = sc;
+      }
+      let sumExp = 0;
+      for (const v of s.logits) sumExp += Math.exp(v / T - mx);
+      nll -= s.logits[s.right] / T - mx - Math.log(sumExp);
+    }
+    if (nll < bestNll) {
+      bestNll = nll;
+      bestT = T;
+    }
+  }
+  net.temperature = bestT;
+  return bestT;
+}
+
+function summarizeEvaluated(got, show) {
+  const total = got.length || 1;
+  const ok = got.filter((g) => g.kind === g.right).length;
+  let nll = 0;
+  const bins = Array.from({ length: 10 }, () => ({ n: 0, conf: 0, acc: 0 }));
+  for (const g of got) {
+    nll -= Math.log(Math.max(1e-12, g.rp));
+    const b = Math.min(9, Math.max(0, Math.floor(g.sure * 10)));
+    bins[b].n += 1;
+    bins[b].conf += g.sure;
+    bins[b].acc += g.kind === g.right ? 1 : 0;
+  }
+  let ece = 0;
+  for (const b of bins) {
+    if (!b.n) continue;
+    ece += (b.n / total) * Math.abs(b.acc / b.n - b.conf / b.n);
+  }
+  const thresholds = [0.5, 0.6, 0.7, 0.8].map((limit) => {
+    const said = got.filter((g) => g.sure >= limit);
+    return {
+      limit,
+      coverage: said.length / total,
+      precision: said.length ? said.filter((g) => g.kind === g.right).length / said.length : 0,
+    };
+  });
+  const errors = got.filter((g) => g.kind !== g.right);
+  if (show) {
+    for (const g of errors) console.log(`   ${g.right} -> ${g.kind} ${g.sure.toFixed(2)} (H=${g.entropy.toFixed(2)})  ${g.text}`);
+  }
+  return { total: got.length, correct: ok, accuracy: ok / total, nll: nll / total, ece, thresholds, errors, got };
+}
+
+/** Evaluates the pure neural network on a labelled set: accuracy, NLL, ECE, confidence table, errors. */
+export function evaluateNet(net, set, { show = false } = {}) {
+  const got = [];
+  for (const { kind: right, text } of set) {
+    const fwd = weigh(net, pieces(text));
+    let idx = 0;
+    for (let i = 1; i < fwd.chances.length; i += 1) if (fwd.chances[i] > fwd.chances[idx]) idx = i;
+    const rightIdx = KINDS.indexOf(right);
+    got.push({
+      text,
+      right,
+      kind: KINDS[idx],
+      sure: fwd.chances[idx],
+      rp: rightIdx >= 0 ? fwd.chances[rightIdx] : 1e-12,
+      entropy: fwd.entropy,
+    });
+  }
+  return summarizeEvaluated(got, show);
+}
+
+/** Evaluates the exact runtime pipeline (neural + multilingual rule blending) for an explicit net. */
+export function evaluateRuntime(net, set, { show = false } = {}) {
+  const got = [];
+  for (const { kind: right, text } of set) {
+    const guess = understandWith(text, net);
+    const rightIdx = KINDS.indexOf(right);
+    if (!guess) {
+      got.push({ text, right, kind: '', sure: 0, rp: 1e-12, entropy: 1 });
+      continue;
+    }
+    got.push({
+      text,
+      right,
+      kind: guess.kind,
+      sure: guess.sure,
+      rp: rightIdx >= 0 ? guess.chances[rightIdx] : 1e-12,
+      entropy: guess.entropy,
+    });
+  }
+  return summarizeEvaluated(got, show);
+}
+
+export function formatReport(name, res) {
+  const at = res.thresholds
+    .map((t) => `${t.limit}: says ${Math.round(100 * t.coverage)}%, right ${Math.round(1000 * t.precision) / 10}%`)
+    .join(' | ');
+  return `${name}: ${res.correct} of ${res.total} right (${Math.round(1000 * res.accuracy) / 10}%) | NLL ${res.nll.toFixed(3)} | ECE ${res.ece.toFixed(3)} | when at least this sure ${at}`;
+}
+
+export function reportSet(net, set, name, show = false) {
+  if (!set?.length) return null;
+  const res = evaluateNet(net, set, { show });
+  console.log(formatReport(name, res));
+  return res;
+}
+
+export function reportRuntimeSet(net, set, name, show = false) {
+  if (!set?.length) return null;
+  const res = evaluateRuntime(net, set, { show });
+  console.log(formatReport(name, res));
+  return res;
+}
+
+/** Packs then unpacks to measure the quantized artifact exactly as runtime uses it. */
+export function quantized(net) {
+  return unpack(pack(net));
+}
+
+export { pack, unpack };

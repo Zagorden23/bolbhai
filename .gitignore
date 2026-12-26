@@ -41,6 +41,7 @@ __pycache__/
 
 # local tooling
 keploy/
+server/training/lineage/
 .mcp.json
 server/.dev-*
 client/.vite-*

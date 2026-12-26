@@ -1,7 +1,7 @@
 import { Message } from '../models/Message.js';
 import { alike, keyWords } from './habits.js';
 import { soundsUnhappy } from './lessons.js';
-import { understand } from './understand.js';
+import { cosineSim, embed, understand } from './understand.js';
 
 /* BolBhai learns from every order: what the user meant with it, which way worked and which one did not. Nothing extra is
    stored: all of it is read from the user's own chats, so it is gone when the chat is deleted. */
@@ -86,18 +86,39 @@ export function ordersIn(newestFirst) {
       if (order) order.answer = m;
     } else if (order?.answer && complains(order, text)) {
       // The next answer is the right one for the order this is about.
-      Object.assign(order, { wrong: { steps: wayOf(order.answer)?.steps || [], said: oneLine(text, 160) }, answer: null });
+      const wrongWay = wayOf(order.answer);
+      Object.assign(order, {
+        wrong: { steps: wrongWay?.steps || [], said: oneLine(text, 160) },
+        wrongKind: wrongWay?.kind || '',
+        answer: null,
+      });
     } else {
-      open.set(chat, { text, own: /^(own|agy|opencode):/.test(m.model), plain: !m.runId && !m.attachments?.length && text && text.length <= LONGEST });
+      open.set(chat, {
+        text,
+        own: /^(own|agy|opencode):/.test(m.model),
+        conversationId: m.conversationId,
+        plain: !m.runId && !m.attachments?.length && text && text.length <= LONGEST,
+      });
       orders.push(open.get(chat));
     }
   }
   return orders
     .reverse()
     .filter((o) => o.plain)
-    .map(({ text, own, answer, wrong = null }) => {
+    .map(({ text, own, conversationId, answer, wrong = null, wrongKind = '' }) => {
       const way = answer?.status === 'done' ? wayOf(answer) : null;
-      if (answer?.rating === -1) return { text, own, kind: '', tools: [], steps: [], wrong: { steps: way?.steps || [], said: '' } };
+      if (answer?.rating === -1) {
+        return {
+          text,
+          own,
+          conversationId,
+          kind: '',
+          tools: [],
+          steps: [],
+          wrong: { steps: way?.steps || [], said: '' },
+          wrongKind: way?.kind || wrongKind || '',
+        };
+      }
       const guess = understand(text);
       const known =
         way &&
@@ -106,21 +127,23 @@ export function ordersIn(newestFirst) {
         // No complaint is weak proof, unless the user watched it on a screen: where the network is sure of something
         // else, the AI took the wrong tool.
         (wrong || answer.rating === 1 || way.tools.includes('desktop') || guess.sure < 0.6 || guess.kind === way.kind);
-      return { text, own, wrong, ...(known ? way : { kind: '', tools: [], steps: [] }) };
+      return { text, own, conversationId, wrong, wrongKind, ...(known ? way : { kind: '', tools: [], steps: [] }) };
     })
     .filter((o) => o.kind || o.wrong);
 }
 
 /** The orders of this user, newest first. None when they have switched memory off. */
-export async function pastOrders(user) {
+export async function pastOrders(user, { exceptConversation = null, limit = LOOK_BACK } = {}) {
   if (user.prefs?.memoryEnabled === false) return [];
   // Only what is needed: a page that was built can be large, and so can an answer.
   const args = ['target', 'target_label', 'keys', 'url', ...TOLD].map((key) => `blocks.args.${key}`);
   const fields = ['conversationId', 'role', 'model', 'status', 'rating', 'runId', 'attachments.kind', 'blocks.id', 'blocks.name', 'blocks.status', ...args];
+  const filter = { userId: user._id };
+  if (exceptConversation) filter.conversationId = { $ne: exceptConversation };
   return ordersIn(
-    await Message.find({ userId: user._id })
+    await Message.find(filter)
       .sort({ createdAt: -1 })
-      .limit(LOOK_BACK)
+      .limit(limit)
       .select({ ...Object.fromEntries(fields.map((f) => [f, 1])), content: { $substrCP: ['$content', 0, LONGEST + 1] } })
       .lean(),
   );
@@ -133,9 +156,29 @@ export async function pastOrders(user) {
 export function doneBefore(orders, order, can, kind) {
   if (!order || order.length > LONGEST) return '';
   const wanted = keyWords(order);
-  const like = (least) => (past) => (past.wrong || past.steps.length) && past.tools.every(can) && alike(keyWords(past.text), wanted, least);
+  const usable = (past) => (past.wrong || past.steps.length) && past.tools.every(can);
+  const like = (least) => (past) => usable(past) && alike(keyWords(past.text), wanted, least);
   // Fewer words in common are enough when both are of the same kind.
-  const o = orders.find(like(0.5)) || orders.filter((past) => past.kind && past.kind === kind).find(like(0.3));
+  let o = orders.find(like(0.5)) || orders.filter((past) => past.kind && past.kind === kind).find(like(0.3));
+  if (!o && kind) {
+    // Same kind of order and the same meaning in different words or another language.
+    let best = null;
+    let bestSim = 0;
+    try {
+      const wantedVec = embed(order);
+      for (const past of orders) {
+        if (!past.kind || past.kind !== kind || !usable(past)) continue;
+        const sim = cosineSim(wantedVec, embed(past.text));
+        if (sim > bestSim) {
+          best = past;
+          bestSim = sim;
+        }
+      }
+    } catch {
+      /* semantic recall is best-effort */
+    }
+    if (best && bestSim >= 0.68) o = best;
+  }
   if (!o) return '';
   const earlier = `An earlier order, "${oneLine(o.text, 120)}",`;
   const wrong = o.wrong && `${o.wrong.steps.join(' → ') || 'an answer without any tool'}. ${o.wrong.said ? `The user said to that: "${o.wrong.said}"` : 'The user marked that answer as bad.'}`;
