@@ -38,7 +38,7 @@ import ComputerStage from '../components/ComputerStage.jsx';
 import Message from '../components/Message.jsx';
 import ArtifactModal from '../components/ArtifactModal.jsx';
 import ApprovalCard from '../components/ApprovalCard.jsx';
-import { EffortPicker } from '../components/ModelPicker.jsx';
+import { EffortPicker, ModelPicker } from '../components/ModelPicker.jsx';
 import { BrandName, withBrand } from '../components/Logo.jsx';
 import Orrery from '../components/Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
@@ -48,7 +48,7 @@ import { screenSharing } from '../lib/deviceControl.js';
 import { blindfold, setBlindfold, shareLive } from '../lib/liveScreen.js';
 import { cachedLocation, syncBrowserLocation } from '../lib/location.js';
 import { useComputer } from '../lib/useComputer.js';
-import { EFFORTS } from '../lib/models.js';
+import { EFFORTS, isPcModel, modelName } from '../lib/models.js';
 import { cn, formatDuration, localTimezone, speakText, timeAgo } from '../lib/utils.js';
 import { micProblem } from '../lib/voice.js';
 
@@ -231,9 +231,10 @@ function injectBridge(html) {
 
 export default function KarjakStudio() {
   const location = useLocation();
-  const { user, setUser, meta, notify } = useApp();
+  const { user, setUser, meta, metaError, notify } = useApp();
 
   const [mode, setMode] = useState(location.state?.launchMode || 'act');
+  const [model, setModel] = useState(() => (isPcModel(user?.prefs?.defaultModel) ? '' : user?.prefs?.defaultModel || ''));
   const [effort, setEffort] = useState(user?.prefs?.effort || 'auto');
   const [lastModel, setLastModel] = useState('');
   const [guardMode, setGuardMode] = useState(user?.prefs?.guardMode !== false);
@@ -825,6 +826,7 @@ export default function KarjakStudio() {
               conversationId,
               message: trimmed,
               mode: activeMode,
+              model,
               effort: activeEffort,
               guardMode,
               timezone: localTimezone(),
@@ -896,7 +898,7 @@ export default function KarjakStudio() {
     window.addEventListener('bb:karjak-command', onCap);
     return () => window.removeEventListener('bb:karjak-command', onCap);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId, streaming, stageSource, screenActive, visionHeld, domElements, mode, effort, guardMode, desktop.online, desktop.mode]);
+  }, [conversationId, streaming, stageSource, screenActive, visionHeld, domElements, mode, model, effort, guardMode, desktop.online, desktop.mode]);
 
   useEffect(() => {
     if (location.state?.launchPrompt && !launchHandledRef.current) {
@@ -975,6 +977,7 @@ export default function KarjakStudio() {
             </button>
           </div>
 
+          <ModelPicker value={model} onChange={setModel} meta={meta} metaError={metaError} disabled={streaming} allowPc={false} />
           <EffortPicker value={effort} onChange={setEffort} disabled={streaming} />
         </div>
 
@@ -1524,7 +1527,15 @@ export default function KarjakStudio() {
             </div>
             <div className="sd-composer-foot">
               <span>
-                {!meta ? 'Checking models…' : !meta.models?.length ? 'No AI model is set up' : lastModel ? `Model: ${lastModel}` : 'Model: best for your effort level'}
+                {!meta
+                  ? 'Checking models…'
+                  : !meta.models?.length
+                    ? 'No AI model is set up'
+                    : model
+                      ? `Model: ${modelName(model, meta)}`
+                      : lastModel
+                        ? `Model: Auto (${lastModel})`
+                        : 'Model: Auto (best for your effort level)'}
               </span>
               <span>Ctrl+D talk · Esc clear · Esc×2 stop</span>
             </div>

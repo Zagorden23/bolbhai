@@ -1,0 +1,4 @@
+mock:
+  command: 'npm test'
+  local: true
+  recordRequests: false

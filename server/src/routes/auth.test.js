@@ -1,18 +1,33 @@
-import { after, beforeEach, test } from 'node:test';
+import { after, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { once } from 'node:events';
 import mongoose from 'mongoose';
 
 // No real mail and no real database: the mail service is a stand-in, the database a local one that is thrown away.
+process.env.JWT_SECRET = 'bolbhai-auth-test-deterministic-secret-0123456789abcdef';
 process.env.BREVO_API_KEY = 'stand-in';
 process.env.BREVO_SENDER_EMAIL = 'bolbhai@example.test';
+// Deterministic clock and 6-digit OTPs so recorded MongoDB mocks replay identically regardless of when replay runs.
+mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 26, 0, 0, 0) });
+const realRandomInt = crypto.randomInt;
+let otpSeq = 100001;
+crypto.randomInt = (min, max) => {
+  if (min === 100000 && max === 1000000) {
+    const next = otpSeq;
+    otpSeq = 100000 + ((otpSeq - 100000 + 137) % 900000);
+    return next;
+  }
+  return realRandomInt(min, max);
+};
 const { createApp } = await import('../app.js');
 const { User } = await import('../models/User.js');
 const { newPass, puzzles } = await import('../services/captcha.js');
 
 const hasDb = await mongoose
-  .connect(`mongodb://127.0.0.1:27017/bolbhai_auth_test_${process.pid}`, { serverSelectionTimeoutMS: 1500 })
+  .connect('mongodb://127.0.0.1:27017/bolbhai_auth_test', { serverSelectionTimeoutMS: 1500 })
   .then(() => true, () => false);
+if (hasDb) await mongoose.connection.dropDatabase();
 const skip = !hasDb && 'needs a local MongoDB';
 const server = createApp().listen(0, '127.0.0.1');
 await once(server, 'listening');
@@ -32,9 +47,14 @@ beforeEach(() => {
   mailWorks = true;
 });
 after(async () => {
+  crypto.randomInt = realRandomInt;
+  mock.timers.reset();
   globalThis.fetch = realFetch;
   server.close();
   if (hasDb) await mongoose.connection.dropDatabase();
+  // Drain pooled sessions before close so the driver skips its fire-and-forget noResponse endSessions op.
+  const sessions = mongoose.connection.getClient?.()?.s?.sessionPool?.sessions;
+  while (sessions?.length > 0) sessions.shift();
   await mongoose.disconnect();
 });
 

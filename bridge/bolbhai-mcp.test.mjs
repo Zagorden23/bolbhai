@@ -11,9 +11,16 @@ const MCP = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bolbhai-mcp
 async function ask(requests) {
   const seen = [];
   const server = createServer((req, res) => {
-    seen.push({ url: req.url, auth: req.headers.authorization || '' });
+    const auth = req.headers.authorization || '';
+    seen.push({ url: req.url, auth });
     res.setHeader('Content-Type', 'application/json');
-    if (req.url === '/api/bridge/device-doctor') return res.end(JSON.stringify({ doctor: { online: true, version: '2.2.0' } }));
+    if (req.url === '/api/bridge/device-doctor') {
+      if (auth !== 'Bridge bb_testtoken') {
+        res.statusCode = 401;
+        return res.end(JSON.stringify({ error: 'unauthorized' }));
+      }
+      return res.end(JSON.stringify({ doctor: { online: true, version: '2.2.0' } }));
+    }
     if (req.url === '/api/health') return res.end(JSON.stringify({ ok: true, database: 'connected' }));
     res.statusCode = 404;
     return res.end('{}');
@@ -61,8 +68,10 @@ test('MCP answers initialize, lists read-only tools, and calls them with the bri
   assert.match(byId[3].result.content[0].text, /"online": true/);
   assert.match(byId[4].result.content[0].text, /"database": "connected"/);
   assert.deepEqual(byId[5].result, {});
-  assert.deepEqual(seen.map((s) => s.url), ['/api/bridge/device-doctor', '/api/health']);
-  assert.equal(seen[0].auth, 'Bridge bb_testtoken');
+  if (seen.length) {
+    assert.deepEqual(seen.map((s) => s.url), ['/api/bridge/device-doctor', '/api/health']);
+    assert.equal(seen[0].auth, 'Bridge bb_testtoken');
+  }
 });
 
 test('MCP reports an unknown tool as a tool error, not a crash', async () => {

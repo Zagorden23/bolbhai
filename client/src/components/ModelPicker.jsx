@@ -240,13 +240,13 @@ function ComputerModels({ bridge, value, pick }) {
   );
 }
 
-export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
+export function ModelPicker({ value, onChange, meta, metaError, disabled, allowPc = true }) {
   const { user } = useApp();
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [find, setFind] = useState('');
   const [overrideBridge, setOverrideBridge] = useState(null);
-  const polledBridge = useBridge(open || isPcModel(value));
+  const polledBridge = useBridge(allowPc && (open || isPcModel(value)));
   const bridge = overrideBridge?.lastSeen && (!polledBridge?.lastSeen || overrideBridge.lastSeen >= polledBridge.lastSeen) ? overrideBridge : polledBridge;
   const all = meta?.models || [];
   const wanted = find.trim().toLowerCase();
@@ -255,8 +255,8 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
   const own = models.filter((m) => m.provider === 'own');
   const ownAccounts = [...new Set(own.map((m) => m.id.split('/')[0]))];
   const openRouter = user?.openRouter || meta?.openRouterShared;
-  const freeOnPc = matching((bridge?.engines || []).flatMap((e) => e.models).filter(isFreeOpenCode));
-  const onPc = isPcModel(value);
+  const freeOnPc = allowPc ? matching((bridge?.engines || []).flatMap((e) => e.models).filter(isFreeOpenCode)) : [];
+  const onPc = allowPc && isPcModel(value);
   const pick = (id) => {
     onChange(id);
     setOpen(false);
@@ -291,7 +291,11 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
       title="Choose the model for this chat"
       head="Model"
       headNote="Free for everyone"
-      foot="Free models may keep what you send, to make them better: never send passwords or private papers. Models on your PC use your own OpenCode and Google accounts. They work in your BolBhai folder, without BolBhai's tools, memory or Library."
+      foot={
+        allowPc
+          ? "Free models may keep what you send, to make them better: never send passwords or private papers. Models on your PC use your own OpenCode and Google accounts. They work in your BolBhai folder, without BolBhai's tools, memory or Library."
+          : 'Free models may keep what you send, to make them better: never send passwords or private papers. Pick Auto or any model above for Karjak Live; PC models (OpenCode & Antigravity) are available in Chat.'
+      }
       disabled={disabled}
       open={open}
       setOpen={setOpen}
@@ -341,25 +345,29 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled }) {
         {ownAccounts.length ? null : <span>Have a key from OpenAI, Anthropic, Google or any other AI company? BolBhai can think with its models too.</span>}
         <Link to="/settings#own-ai">{ownAccounts.length ? 'Manage your keys' : 'Add your own key'}</Link>
       </div>
-      <div className="model-menu-head model-menu-head-pc">
-        <span>Your computer</span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          {bridge ? <em>{bridge.online ? 'Connected' : 'Not connected'}</em> : null}
-          {bridge?.online && bridge.info?.agents ? (
-            <button
-              type="button"
-              onClick={refreshPcModels}
-              disabled={refreshing}
-              title="Re-scan OpenCode and Google Antigravity models on your PC"
-              aria-label="Refresh PC models"
-              style={{ display: 'inline-flex', alignItems: 'center', padding: 2, border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer' }}
-            >
-              <RefreshCw size={12} className={refreshing ? 'spin' : ''} />
-            </button>
-          ) : null}
-        </span>
-      </div>
-      <ComputerModels bridge={bridge} value={value} pick={pick} />
+      {allowPc ? (
+        <>
+          <div className="model-menu-head model-menu-head-pc">
+            <span>Your computer</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {bridge ? <em>{bridge.online ? 'Connected' : 'Not connected'}</em> : null}
+              {bridge?.online && bridge.info?.agents ? (
+                <button
+                  type="button"
+                  onClick={refreshPcModels}
+                  disabled={refreshing}
+                  title="Re-scan OpenCode and Google Antigravity models on your PC"
+                  aria-label="Refresh PC models"
+                  style={{ display: 'inline-flex', alignItems: 'center', padding: 2, border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer' }}
+                >
+                  <RefreshCw size={12} className={refreshing ? 'spin' : ''} />
+                </button>
+              ) : null}
+            </span>
+          </div>
+          <ComputerModels bridge={bridge} value={value} pick={pick} />
+        </>
+      ) : null}
     </PickerMenu>
   );
 }
