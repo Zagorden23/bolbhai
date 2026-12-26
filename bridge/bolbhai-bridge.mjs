@@ -11,8 +11,10 @@
 // No npm install needed (Node 18 or newer).
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import dns from 'node:dns/promises';
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import readline from 'node:readline';
 import path from 'node:path';
@@ -294,7 +296,10 @@ public static class BB {
 
   // A part of the screen as large as it goes, to read small text.
   static string Zoom(int x, int y, int w, int h, int maxW) {
-    var r = Rectangle.Intersect(new Rectangle(x, y, w, h), new Rectangle(0, 0, A.Width, A.Height));
+    int cx = Math.Max(0, Math.Min(x, Math.Max(0, A.Width - 1)));
+    int cy = Math.Max(0, Math.Min(y, Math.Max(0, A.Height - 1)));
+    var r = Rectangle.Intersect(new Rectangle(cx, cy, Math.Max(1, w), Math.Max(1, h)), new Rectangle(0, 0, A.Width, A.Height));
+    if (r.Width <= 0 || r.Height <= 0) throw new InvalidOperationException("Zoom area is outside the screen.");
     using (var b = Part(r, Math.Max(1, Math.Min(maxW, r.Width * 3)))) return b.Width + " " + b.Height + " " + Jpeg(b, 80L);
   }
 
@@ -688,7 +693,7 @@ export function startNative(onEsc, onExit = () => {}, { startCommand = '', onQui
   });
   let stderr = '';
   ps.stderr.on('data', (d) => {
-    stderr += d;
+    stderr = (stderr + d).slice(-4000);
   });
   ps.on('exit', (code) => {
     readyReject(new Error(`Native helper exited (${code}). ${stderr.trim().slice(0, 800)}`));
@@ -704,6 +709,7 @@ export function startNative(onEsc, onExit = () => {}, { startCommand = '', onQui
       const [, w, h, monitors] = line.split(' ');
       return readyResolve({ width: Number(w), height: Number(h), monitors: Number(monitors) });
     }
+    if (!line.startsWith('OK') && !line.startsWith('ERR')) return;
     const next = waiting.shift();
     if (!next) return;
     if (line.startsWith('OK')) next.resolve(line.slice(3));
@@ -738,15 +744,15 @@ export function steadyNative(start, limitMs = CALL_MS) {
     },
     async call(cmd) {
       const mine = running();
-      await mine.ready;
       let timer;
       const late = new Promise((_, reject) => {
         timer = setTimeout(() => {
+          if (helper === mine) helper = null;
           mine.kill();
           reject(new Error('This computer did not react in time. Take a new screenshot and try again.'));
         }, limitMs);
       });
-      return Promise.race([mine.call(cmd), late]).finally(() => clearTimeout(timer));
+      return Promise.race([mine.ready.then(() => mine.call(cmd)), late]).finally(() => clearTimeout(timer));
     },
     kill: () => helper?.kill(),
   };
@@ -1284,10 +1290,13 @@ export async function macBackend(run = exec) {
       await run('screencapture', ['-x', '-C', '-m', '-t', 'jpg', file]);
       const w = Math.min(MAX_SHOT_WIDTH, screen.width);
       const h = Math.round((screen.height * w) / screen.width);
-      await run('sips', ['--resampleHeightWidth', String(h), String(w), file]);
-      const data = await readFile(file);
-      await rm(file, { force: true });
-      return shot('jpeg', data, w, h);
+      try {
+        await run('sips', ['--resampleHeightWidth', String(h), String(w), file]);
+        const data = await readFile(file);
+        return shot('jpeg', data, w, h);
+      } finally {
+        await rm(file, { force: true }).catch(() => {});
+      }
     },
     cursor: async () => (await mouse('pos')).split(' ').map(Number),
     move: (x, y) => mouse('move', x, y),
@@ -1359,7 +1368,8 @@ export async function linuxBackend(run = exec) {
   if (process.env.XDG_SESSION_TYPE === 'wayland') {
     throw new Error('This is a Wayland session, which does not let programs control the screen. Log out, and on the sign-in screen pick an "Xorg" or "X11" session. If there is none, BolBhai cannot control this computer yet.');
   }
-  if (!onPath('xdotool') || !onPath('import')) throw new Error('Install two tools first:  sudo apt install xdotool imagemagick   (Fedora: sudo dnf install xdotool ImageMagick)');
+  const converter = onPath('convert') ? 'convert' : onPath('magick') ? 'magick' : '';
+  if (!onPath('xdotool') || !onPath('import') || !converter) throw new Error('Install two tools first:  sudo apt install xdotool imagemagick   (Fedora: sudo dnf install xdotool ImageMagick)');
   const xdo = (...args) => run('xdotool', args.map(String));
   const size = async () => {
     const [width, height] = String(await xdo('getdisplaygeometry')).trim().split(/\s+/).map(Number);
@@ -1379,7 +1389,7 @@ export async function linuxBackend(run = exec) {
       const { height } = viewed;
       const parts = changes && pngParts(before, viewed);
       if (parts && parts.reduce((sum, part) => sum + part.image.length, 0) < 60_000) return { parts, width, height }; // more than that, and one JPEG is smaller
-      return shot('jpeg', await run('convert', ['-size', `${width}x${height}`, '-depth', '8', 'rgb:-', '-quality', '60', 'jpg:-'], { encoding: 'buffer', input: rgb }), width, height);
+      return shot('jpeg', await run(converter, ['-size', `${width}x${height}`, '-depth', '8', 'rgb:-', '-quality', '60', 'jpg:-'], { encoding: 'buffer', input: rgb }), width, height);
     }),
     async screenshot() {
       Object.assign(screen, await size()); // a monitor may have been plugged in or turned
@@ -1394,7 +1404,7 @@ export async function linuxBackend(run = exec) {
     },
     async cursor() {
       const out = String(await xdo('getmouselocation', '--shell'));
-      return [Number(/X=(\d+)/.exec(out)[1]), Number(/Y=(\d+)/.exec(out)[1])];
+      return [Number(/X=(-?\d+)/.exec(out)?.[1] || 0), Number(/Y=(-?\d+)/.exec(out)?.[1] || 0)];
     },
     move: (x, y) => xdo('mousemove', x, y),
     click: (x, y, button, count) => xdo('mousemove', x, y, 'click', '--repeat', count, '--delay', 60, button === 'right' ? 3 : 1),
@@ -1677,14 +1687,7 @@ function localPath(value) {
   return path.resolve(text);
 }
 
-/**
- * The exact path that may be deleted or moved, or an error that says why not. It only looks and never changes anything.
- * Refused: drives, system and program folders, and your main personal folders (what is in the personal ones is fine).
- */
-export function changeablePath(value) {
-  const full = localPath(value);
-  if (!lstatSync(full, { throwIfNoEntry: false })) throw new Error(`${full} is not there.`);
-  const exact = full === path.parse(full).root ? full : path.join(realpathSync.native(path.dirname(full)), path.basename(full));
+function protectedDirs() {
   const home = os.homedir();
   const system = WINDOWS
     ? [process.env.SystemRoot || 'C:\\Windows', process.env.ProgramData].filter(Boolean)
@@ -1693,17 +1696,67 @@ export function changeablePath(value) {
         path.join(home, '.ssh'),
         path.join(home, 'Library'),
       ];
+  const programs = WINDOWS ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean) : [];
   const temporary = WINDOWS ? null : realpathSync.native(os.tmpdir()); // on a Mac it lies inside /private
   const keep = [
-    ...system, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], home,
+    ...system, ...programs, home,
     ...['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos', 'Movies', 'AppData', 'AppData/Local', 'AppData/Roaming', 'OneDrive', '.config'].map((f) => path.join(home, f)),
   ].filter(Boolean);
-  for (const p of [exact, realpathSync.native(full)]) {
-    if (p === path.parse(p).root || system.some((f) => inside(p, f) && !(temporary && inside(p, temporary))) || keep.some((f) => inside(f, p))) {
+  return { system, programs, temporary, keep };
+}
+
+function resolveNearestReal(full) {
+  const missing = [];
+  let cur = full;
+  while (cur && !lstatSync(cur, { throwIfNoEntry: false })) {
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    missing.unshift(path.basename(cur));
+    cur = parent;
+  }
+  try {
+    return path.join(realpathSync.native(cur), ...missing);
+  } catch {
+    return full;
+  }
+}
+
+/**
+ * The exact path that may be deleted or moved, or an error that says why not. It only looks and never changes anything.
+ * Refused: drives, system and program folders, and your main personal folders (what is in the personal ones is fine).
+ */
+export function changeablePath(value) {
+  const full = localPath(value);
+  if (!lstatSync(full, { throwIfNoEntry: false })) throw new Error(`${full} is not there.`);
+  const exact = full === path.parse(full).root ? full : path.join(realpathSync.native(path.dirname(full)), path.basename(full));
+  let real = exact;
+  try {
+    real = realpathSync.native(full);
+  } catch {
+    real = exact; // broken symlink: keep exact parent-resolved path so it can still be recycled/moved safely
+  }
+  const { system, programs, temporary, keep } = protectedDirs();
+  const forbidden = [...system, ...programs];
+  for (const p of [exact, real]) {
+    if (p === path.parse(p).root || forbidden.some((f) => inside(p, f) && !(temporary && inside(p, temporary))) || keep.some((f) => inside(f, p))) {
       throw new Error(`${p} is protected: BolBhai never moves or deletes drives, system and program folders, or your main personal folders.`);
     }
   }
   return exact;
+}
+
+/** Validates a destination path for moving/renaming files so nothing is written into system, program, or protected roots. */
+export function writableTargetPath(value) {
+  const full = localPath(value);
+  const real = resolveNearestReal(full);
+  const { system, programs, temporary, keep } = protectedDirs();
+  const forbidden = [...system, ...programs];
+  for (const p of [full, real]) {
+    if (p === path.parse(p).root || forbidden.some((f) => inside(p, f) && !(temporary && inside(p, temporary))) || keep.some((f) => inside(f, p))) {
+      throw new Error(`${p} is protected: BolBhai never moves files into drives, system or program folders, or overwrites your main personal folders.`);
+    }
+  }
+  return real;
 }
 
 const kindOf = (entry) => (entry.isDirectory() ? 'folder' : 'file');
@@ -1793,10 +1846,67 @@ function recycle(full) {
 const DOCUMENT = /\.(pdf|pptx?|ppsx?|docx?|xlsx?|od[pst]|rtf|csv|epub)$/i;
 const MAX_DOWNLOAD = 200 * 1024 * 1024;
 
+function isPrivateHostIp(ip) {
+  const s = String(ip || '').toLowerCase().split('%')[0];
+  if (net.isIPv4(s)) {
+    const [a, b] = s.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
+  }
+  if (net.isIPv6(s)) {
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+    if (mapped) return isPrivateHostIp(mapped[1]);
+    return s === '::' || s === '::1' || /^(fc|fd|fe[89ab]|ff|2001:0?db8:)/i.test(s);
+  }
+  return true;
+}
+
+async function assertDownloadUrl(raw, allowLocal = false) {
+  let u;
+  try {
+    u = new URL(String(raw || ''));
+  } catch {
+    throw new Error('That download address is not valid.');
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Only http and https downloads are allowed.');
+  if (allowLocal) return u;
+  const bare = u.hostname.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+  if (!bare || bare === 'localhost' || bare.endsWith('.localhost') || bare.endsWith('.local') || bare.endsWith('.internal')) {
+    throw new Error('Private or local network downloads are blocked.');
+  }
+  if (net.isIP(bare)) {
+    if (isPrivateHostIp(bare)) throw new Error('Private or local network downloads are blocked.');
+    return u;
+  }
+  const addrs = await dns.lookup(bare, { all: true });
+  if (!addrs.length || addrs.some((r) => isPrivateHostIp(r.address))) throw new Error('Private or local network downloads are blocked.');
+  return u;
+}
+
 /** Saves a document from the web in Downloads, under a name that is still free. Anything else, such as a program, is refused. */
-async function saveDocument({ url, name }, folder) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(180_000), headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' } });
-  if (!res.ok) throw new Error(`The website did not give the file (${res.status}).`);
+async function saveDocument({ url, name }, folder, allowLocal = false) {
+  let current = await assertDownloadUrl(url, allowLocal);
+  let res;
+  for (let hop = 0; hop <= 5; hop += 1) {
+    res = await fetch(current, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(180_000),
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' },
+    });
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const loc = res.headers.get('location');
+      await res.body?.cancel().catch(() => {});
+      if (!loc) break;
+      if (hop === 5) throw new Error('Too many redirects while downloading the file.');
+      current = await assertDownloadUrl(new URL(loc, current).toString(), allowLocal);
+      continue;
+    }
+    break;
+  }
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`The website did not give the file (${res.status}).`);
+  }
+  if (!res.body) throw new Error('The website gave an empty file, so nothing was saved.');
   const parts = [];
   let size = 0;
   for await (const part of res.body) {
@@ -1842,15 +1952,16 @@ export async function fileAction(cmd, tools = {}) {
     case 'facts': {
       // What the user is shown before they approve: is it a folder, and how much is in it?
       const full = cmd.change ? changeablePath(cmd.path) : localPath(cmd.path);
+      const to = cmd.to ? writableTargetPath(cmd.to) : '';
       const s = await stat(full);
-      if (s.isFile()) return { ok: true, path: full, kind: 'file', size: s.size };
+      if (s.isFile()) return { ok: true, path: full, ...(to ? { to } : {}), kind: 'file', size: s.size };
       const found = [];
       const complete = await walk([full], FACTS_MS, (dir, e) => {
         if (e.isFile()) found.push(path.join(dir, e.name));
         return '';
       });
       const sizes = await Promise.all(found.slice(0, 5000).map((f) => stat(f).then((x) => x.size, () => 0)));
-      return { ok: true, path: full, kind: 'folder', files: found.length, size: sizes.reduce((a, b) => a + b, 0), complete: complete && found.length <= 5000 };
+      return { ok: true, path: full, ...(to ? { to } : {}), kind: 'folder', files: found.length, size: sizes.reduce((a, b) => a + b, 0), complete: complete && found.length <= 5000 };
     }
     case 'open': {
       const full = localPath(cmd.path);
@@ -1860,7 +1971,7 @@ export async function fileAction(cmd, tools = {}) {
     }
     case 'move': {
       const from = changeablePath(cmd.path);
-      const to = localPath(cmd.to);
+      const to = writableTargetPath(cmd.to);
       if (existsSync(to)) throw new Error(`There is already something at ${to}.`);
       if (path.parse(from).root.toLowerCase() !== path.parse(to).root.toLowerCase()) throw new Error('Moving to another drive is not possible yet, only within the same drive.');
       await rename(from, to);
@@ -1872,7 +1983,7 @@ export async function fileAction(cmd, tools = {}) {
       return { ok: true, path: full, done: !existsSync(full) };
     }
     case 'download':
-      return saveDocument(cmd, tools.downloads || path.join(os.homedir(), 'Downloads'));
+      return saveDocument(cmd, tools.downloads || path.join(os.homedir(), 'Downloads'), Boolean(tools.allowLocal));
     default:
       throw new Error(`Unsupported file action "${cmd.op}".`);
   }
@@ -1893,11 +2004,18 @@ const AGY =
   (WINDOWS ? path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe') : path.join(os.homedir(), '.local', 'bin', 'agy'));
 const OPENCODE_BIN = process.env.BOLBHAI_OPENCODE_BIN || '';
 
+function winCmd(bin, args) {
+  if (!WINDOWS) return [bin, args];
+  if (/\.(exe|com)$/i.test(bin)) return [bin, args];
+  const quoted = [bin, ...args].map((a) => (/[\s"&|<>^]/.test(a) ? `"${String(a).replace(/"/g, '""')}"` : a)).join(' ');
+  return ['cmd.exe', ['/d', '/s', '/c', `"${quoted}"`]];
+}
+
 const ENGINES = {
   opencode: {
     name: 'OpenCode',
     installed: () => (OPENCODE_BIN ? existsSync(OPENCODE_BIN) : onPath('opencode')),
-    command: OPENCODE_BIN ? [OPENCODE_BIN, ['acp']] : WINDOWS ? ['cmd.exe', ['/d', '/s', '/c', 'opencode acp']] : ['opencode', ['acp']],
+    command: () => winCmd(OPENCODE_BIN || 'opencode', ['acp']),
     env: {
       OPENCODE_DISABLE_CLAUDE_CODE: '1',
       // Reading is free; commands, edits and anything outside the folder ask you first.
@@ -1916,7 +2034,7 @@ const ENGINES = {
   agy: {
     name: 'Google Antigravity',
     installed: () => existsSync(AGY) || onPath('agy'),
-    command: [existsSync(AGY) ? AGY : 'agy', ['acp', '--include-default-customizations=false']],
+    command: () => winCmd(existsSync(AGY) ? AGY : 'agy', ['acp', '--include-default-customizations=false']),
     env: {},
     keep: () => true,
     free: () => false,
@@ -1960,10 +2078,18 @@ export function connectAcp(child, handlers) {
       if (msg.error) entry?.reject(new Error(msg.error.data?.message || msg.error.message || 'The program reported an error.'));
       else entry?.resolve(msg.result || {});
     } else if (msg.method === 'session/update') {
-      handlers(msg.params.sessionId)?.onUpdate(msg.params.update);
+      try {
+        if (msg.params?.sessionId && msg.params?.update) handlers(msg.params.sessionId)?.onUpdate(msg.params.update);
+      } catch {
+        /* malformed update */
+      }
     } else if (msg.method === 'session/request_permission') {
-      const outcome = (await handlers(msg.params.sessionId)?.onPermission(msg.params)) || { outcome: 'cancelled' };
-      write({ id: msg.id, result: { outcome } });
+      try {
+        const outcome = (msg.params?.sessionId && (await handlers(msg.params.sessionId)?.onPermission(msg.params))) || { outcome: 'cancelled' };
+        if (msg.id != null) write({ id: msg.id, result: { outcome } });
+      } catch {
+        if (msg.id != null) write({ id: msg.id, result: { outcome: { outcome: 'cancelled' } } });
+      }
     } else if (msg.id != null) {
       write({ id: msg.id, error: { code: -32601, message: 'Not supported' } });
     }
@@ -2029,8 +2155,9 @@ export function createAgentRunner({ sendEvents, specs = ENGINES, dir = AGENT_DIR
     if (!engines.has(id)) {
       const sessions = new Map(); // session id -> { onUpdate, onPermission }
       const { command, env } = specs[id];
+      const [bin, binArgs] = typeof command === 'function' ? command() : command;
       mkdirSync(dir, { recursive: true });
-      const child = spawn(command[0], command[1], { cwd: dir, env: { ...process.env, ...env }, windowsHide: true });
+      const child = spawn(bin, binArgs, { cwd: dir, env: { ...process.env, ...env }, windowsHide: true, windowsVerbatimArguments: bin === 'cmd.exe' });
       const acp = connectAcp(child, (sessionId) => sessions.get(sessionId));
       const ready = acp.request('initialize', {
         protocolVersion: 1,
@@ -2128,16 +2255,18 @@ export function createAgentRunner({ sendEvents, specs = ENGINES, dir = AGENT_DIR
           else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') sendTool(update);
         },
         onPermission({ toolCall, options }) {
-          sendTool(toolCall, 'in_progress');
+          const tc = toolCall || {};
+          const opts = Array.isArray(options) ? options : [];
+          sendTool(tc, 'in_progress');
           const requestId = crypto.randomUUID();
-          const t = seen.get(toolCall.toolCallId);
+          const t = seen.get(tc.toolCallId) || tc;
           const detail = describeInput(t.rawInput) || (t.locations || []).map((l) => l.path).join('\n');
           out.push({ type: 'permission', requestId, title: t.title || 'run a step', detail: detail.slice(0, 6000) });
           return new Promise((resolve) => {
             run.permissions.set(requestId, (approved) => {
               run.permissions.delete(requestId);
               // Only ever "allow once": a lasting permission is yours to give inside the program itself.
-              const option = options.find((o) => o.kind === (approved ? 'allow_once' : 'reject_once'));
+              const option = opts.find((o) => o.kind === (approved ? 'allow_once' : 'reject_once'));
               resolve(option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' });
             });
           });
@@ -2221,7 +2350,13 @@ async function goOnWithoutWindow() {
   const self = fileURLToPath(import.meta.url);
   if (self.toLowerCase() !== SCRIPT.toLowerCase()) copyFileSync(self, SCRIPT);
   writeFileSync(SAVED, JSON.stringify({ server: SERVER, token: TOKEN }));
-  rmSync(LOG, { force: true });
+  try {
+    rmSync(LOG, { force: true });
+  } catch {
+    /* previous tray bridge may still hold bridge.log open on Windows until 409 handoff */
+  }
+  const initialLen = existsSync(LOG) ? readFileSync(LOG, 'utf8').length : 0;
+  let shown = initialLen;
   const log = openSync(LOG, 'a');
   const child = spawn(process.execPath, [SCRIPT, '--here', '--tray'], {
     cwd: HOME,
@@ -2230,14 +2365,23 @@ async function goOnWithoutWindow() {
     stdio: ['ignore', log, log],
     env: { ...process.env, BOLBHAI_SERVER: SERVER, BOLBHAI_BRIDGE_TOKEN: TOKEN },
   });
-  let shown = 0;
+  closeSync(log);
+  let connected = false;
   for (let i = 0; i < 400; i += 1) { // two minutes: a free host may have to wake up first
     await sleep(300);
     const text = readFileSync(LOG, 'utf8');
-    process.stdout.write(text.slice(shown));
+    const fresh = text.slice(shown);
+    process.stdout.write(fresh);
     shown = text.length;
     if (child.exitCode !== null) process.exit(1); // it has just said why
-    if (text.includes(CONNECTED)) break;
+    if (text.slice(initialLen).includes(CONNECTED)) {
+      connected = true;
+      break;
+    }
+  }
+  if (!connected) {
+    console.error('Timed out waiting for the background bridge to connect.');
+    process.exit(1);
   }
   console.log('\nYou can close this window: BolBhai goes on in the background. The B icon next to the clock shows that');
   console.log('(it may be behind the small arrow there). Right-click it to disconnect, or to let it start with Windows.');

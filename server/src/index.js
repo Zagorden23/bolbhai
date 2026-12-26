@@ -53,6 +53,8 @@ async function main() {
       await disconnectDB().catch(() => {});
       process.exit(0);
     });
+    // Close idle/long-poll connections so server.close finishes and disconnects MongoDB cleanly before the hard timeout.
+    setTimeout(() => server.closeAllConnections?.(), 1500).unref();
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));

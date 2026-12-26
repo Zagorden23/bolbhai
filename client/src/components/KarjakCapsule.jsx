@@ -40,10 +40,11 @@ const tellStage = (detail) => window.dispatchEvent(new CustomEvent('bb:live', { 
 function LiveView({ screen, marks }) {
   const ref = useRef(null);
   useEffect(() => {
-    const { canvas } = screen;
+    const { canvas } = screen || {};
+    if (!canvas || !canvas.width || !canvas.height || !ref.current) return;
     const width = Math.min(canvas.width, 640);
-    Object.assign(ref.current, { width, height: Math.round((width * canvas.height) / canvas.width) });
-    ref.current.getContext('2d').drawImage(canvas, 0, 0, ref.current.width, ref.current.height);
+    Object.assign(ref.current, { width, height: Math.max(1, Math.round((width * canvas.height) / canvas.width)) });
+    ref.current.getContext('2d')?.drawImage(canvas, 0, 0, ref.current.width, ref.current.height);
   }, [screen]);
   return (
     <figure className="sd-talk-screen">
@@ -71,6 +72,8 @@ export default function KarjakCapsule() {
 
   const inputRef = useRef(null);
   const talkRef = useRef(null);
+  const onTopRef = useRef(null);
+  onTopRef.current = onTop;
   // A call outlives many renders, so its callbacks read the page from here.
   const nowRef = useRef({});
   nowRef.current = { path: location.pathname, mode };
@@ -115,7 +118,13 @@ export default function KarjakCapsule() {
     if (!talking) onTop?.close();
   }, [talking, onTop]);
 
-  useEffect(() => () => talkRef.current?.end(), []);
+  useEffect(
+    () => () => {
+      talkRef.current?.end();
+      onTopRef.current?.close();
+    },
+    [],
+  );
 
   // How the work that was started by voice is going (KarjakStudio), so the voice can say it.
   useEffect(() => {

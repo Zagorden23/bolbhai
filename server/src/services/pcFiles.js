@@ -57,7 +57,12 @@ export async function fileQuestion(user, args, signal) {
     const file = await webDocument(args.url, signal);
     return { title: `Save this in Downloads on ${cleanString(args.device, 40) || 'your computer'}?`, detail: `${file.name}${file.size ? ` · ${sizeText(file.size)}` : ''}\n${file.url}` };
   }
-  const facts = await send(user, args, { op: 'facts', path: cleanString(args.path, 1000), change: args.action !== 'open' }, signal);
+  const facts = await send(
+    user,
+    args,
+    { op: 'facts', path: cleanString(args.path, 1000), change: args.action !== 'open', ...(args.action === 'move' ? { to: cleanString(args.to, 1000) } : {}) },
+    signal,
+  );
   const amount =
     facts.kind === 'folder'
       ? `Folder with ${facts.complete ? '' : 'more than '}${Number(facts.files).toLocaleString('en')} file${facts.files === 1 ? '' : 's'}, ${sizeText(facts.size)}`
@@ -65,7 +70,7 @@ export async function fileQuestion(user, args, signal) {
   const where = cleanString(args.device, 40) || 'your computer';
   const titles = { open: `Open this on ${where}?`, move: `Move or rename this on ${where}?`, delete: `Move this to the ${facts.bin}?` };
   const on = args.device && args.action === 'delete' ? `On ${where}: ` : '';
-  return { title: titles[args.action] || `Change this on ${where}?`, detail: `${on}${facts.path}${args.action === 'move' ? `\n→ ${cleanString(args.to, 1000)}` : ''}\n${amount}` };
+  return { title: titles[args.action] || `Change this on ${where}?`, detail: `${on}${facts.path}${args.action === 'move' ? `\n→ ${facts.to || cleanString(args.to, 1000)}` : ''}\n${amount}` };
 }
 
 export async function implFiles(args, ctx) {

@@ -43,14 +43,21 @@ export function computeNextRun(schedule, now = new Date()) {
 
   if (schedule.type === 'daily') {
     let candidate = atTime(nowZ);
-    if (candidate.toMillis() <= nowZ.toMillis()) candidate = candidate.plus({ days: 1 });
+    if (candidate.toMillis() <= nowZ.toMillis()) candidate = atTime(nowZ.plus({ days: 1 }));
     return candidate.toUTC().toJSDate();
   }
 
   if (schedule.type === 'weekdays') {
-    let candidate = atTime(nowZ);
-    if (candidate.toMillis() <= nowZ.toMillis()) candidate = candidate.plus({ days: 1 });
-    while (candidate.weekday > 5) candidate = candidate.plus({ days: 1 });
+    let day = nowZ;
+    let candidate = atTime(day);
+    if (candidate.toMillis() <= nowZ.toMillis()) {
+      day = day.plus({ days: 1 });
+      candidate = atTime(day);
+    }
+    while (candidate.weekday > 5) {
+      day = day.plus({ days: 1 });
+      candidate = atTime(day);
+    }
     return candidate.toUTC().toJSDate();
   }
 
@@ -61,12 +68,7 @@ export function computeNextRun(schedule, now = new Date()) {
     if (candidate.weekday !== target || candidate.toMillis() <= nowZ.toMillis()) {
       let delta = (target - candidate.weekday + 7) % 7;
       if (delta === 0) delta = 7;
-      if (candidate.toMillis() <= nowZ.toMillis() && candidate.weekday !== target) {
-        // delta already points forward
-      } else if (candidate.toMillis() <= nowZ.toMillis()) {
-        delta = 7;
-      }
-      candidate = candidate.plus({ days: delta });
+      candidate = atTime(nowZ.plus({ days: delta }));
     }
     return candidate.toUTC().toJSDate();
   }
@@ -78,7 +80,7 @@ export function describeSchedule(s) {
   const time = s.time || '09:00';
   switch (s.type) {
     case 'once':
-      return s.runAt ? `Once at ${new Date(s.runAt).toLocaleString('en-US', { timeZone: s.timezone || 'UTC', dateStyle: 'medium', timeStyle: 'short' })}` : 'Once';
+      return s.runAt ? `Once at ${new Date(s.runAt).toLocaleString('en-US', { timeZone: normalizeTimezone(s.timezone), dateStyle: 'medium', timeStyle: 'short' })}` : 'Once';
     case 'hourly':
       return 'Every hour';
     case 'daily':

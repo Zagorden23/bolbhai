@@ -41,13 +41,15 @@ const WMO_CODES = {
 
 export const wmoDescription = (code) => WMO_CODES[Number(code)] || 'Mixed conditions';
 
+const strictNum = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN);
+
 /** Validates and sanitizes a GPS/device/manual location object; returns null if invalid. */
 export function normalizeLocation(raw, fallbackTz = '') {
   if (!raw || typeof raw !== 'object') return null;
-  const lat = Number(raw.lat ?? raw.latitude);
-  const lon = Number(raw.lon ?? raw.lng ?? raw.longitude);
+  const lat = strictNum(raw.lat ?? raw.latitude);
+  const lon = strictNum(raw.lon ?? raw.lng ?? raw.longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
-  const accuracyRaw = Number(raw.accuracy);
+  const accuracyRaw = strictNum(raw.accuracy);
   const accuracy = Number.isFinite(accuracyRaw) && accuracyRaw >= 0 ? Math.min(500_000, Math.round(accuracyRaw)) : null;
   const source = ['gps', 'device', 'manual'].includes(raw.source) ? raw.source : 'gps';
   const label = cleanString(raw.label || '', 120);
@@ -128,7 +130,8 @@ export async function geocodePlace(place, { signal } = {}) {
 /** Keyless current conditions + multi-day forecast via Open-Meteo (cached 10m). */
 export async function fetchWeather({ lat, lon, label = '', timezone = '', days = 3, signal } = {}) {
   const nDays = Math.max(1, Math.min(7, Math.round(Number(days) || 3)));
-  const cacheKey = `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}:${nDays}`;
+  const tzKey = timezone || 'auto';
+  const cacheKey = `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}:${nDays}:${tzKey}`;
   const cached = readCache(weatherCache, cacheKey, WEATHER_CACHE_MS);
   const resolvedLabel = label || (await reverseGeocode(lat, lon, { signal }));
   if (cached) {

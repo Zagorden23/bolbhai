@@ -175,4 +175,13 @@ test('nobody reaches a device of somebody else, or one that is off', async (t) =
   assert.equal(got.length, 0);
 });
 
+test('liveCommands preserves explicit scroll direction/amount, wait ms, and flags opening a terminal as risky', () => {
+  const [up, wait, term] = liveCommands([
+    { action: 'scroll', target: 'Scroll up', direction: 'up', amount: 12 },
+    { action: 'wait', target: 'Wait', ms: 250 },
+    { action: 'open', target: 'helper', text: 'powershell' },
+  ]);
+  assert.deepEqual([up.direction, up.amount, wait.ms, term.risky], ['up', 12, 250, true]);
+});
+
 after(() => mongoose.disconnect());

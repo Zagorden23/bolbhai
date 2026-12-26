@@ -7,6 +7,7 @@ import { NAMES, drawSheet } from './captchaArt.js';
 // ordinary bots. A bot that is made for this site and uses AI can still solve it; the code by email is the real lock.
 const LIFE_MS = 10 * 60 * 1000;
 const USES = 5; // so that a wrong password does not bring up a new puzzle
+const MAX_ENTRIES = 5000;
 
 // shortcut: this process alone knows the open puzzles and the passes; keep them in the database once there is a second server.
 export const puzzles = new Map(); // id → { answer, until }
@@ -15,6 +16,7 @@ const passes = new Map(); // id → { left, until }
 function keep(map, value) {
   const now = Date.now();
   for (const [id, { until }] of map) if (until < now) map.delete(id);
+  while (map.size >= MAX_ENTRIES) map.delete(map.keys().next().value);
   const id = randomToken(16);
   map.set(id, { ...value, until: now + LIFE_MS });
   return id;

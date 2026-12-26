@@ -171,7 +171,9 @@ export function mountSky(host) {
 
   // Warm studio reflections make the chocolate look glossy and wet.
   const pmrem = new PMREMGenerator(renderer);
-  const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+  const room = new RoomEnvironment();
+  const envTarget = pmrem.fromScene(room, 0.04);
+  room.dispose();
   scene.environment = envTarget.texture;
   scene.environmentIntensity = 0.55;
   pmrem.dispose();

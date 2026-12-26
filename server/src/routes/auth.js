@@ -73,7 +73,7 @@ const codeLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   limit: 10,
   skipFailedRequests: true,
-  keyGenerator: (req) => `${req.route.path} ${normalizeEmail(req.body?.email || readTicket(req.body?.ticket)?.email)}`,
+  keyGenerator: (req) => `${req.route.path} ${normalizeEmail(req.route.path === '/code/resend' ? readTicket(req.body?.ticket)?.email : (req.body?.email || readTicket(req.body?.ticket)?.email))}`,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { error: 'Too many codes for this account. Please try again in an hour.' },
@@ -180,6 +180,11 @@ async function useCode(who, purpose, code) {
   if (!safeEqual(otpDigest(user.email, purpose, digits), user[slot].digest)) {
     throw new HttpError(400, 'That code is incorrect. Check the digits and try again.');
   }
+  const consumed = await User.updateOne(
+    { _id: user._id, [`${slot}.digest`]: user[slot].digest },
+    { $set: { [slot]: {}, emailVerified: true } },
+  );
+  if (!consumed.modifiedCount) throw new HttpError(400, 'That code has expired or was entered wrong too often. Request a new one.');
   user[slot] = {};
   user.emailVerified = true;
   return user;
@@ -217,7 +222,7 @@ authRouter.get('/captcha', puzzleLimiter, wordsLimiter, (req, res) => {
   res.set('Cache-Control', 'no-store').json(newPuzzle(req.query.kind));
 });
 
-authRouter.post('/captcha', (req, res) => {
+authRouter.post('/captcha', puzzleLimiter, (req, res) => {
   res.json({ pass: solvePuzzle(req.body) });
 });
 
@@ -331,13 +336,16 @@ authRouter.post(
     if (!user) {
       return res.json({ ok: true, sent: true, message: 'If that email has an account, a code is on its way.' });
     }
-    mustWait(user.otp);
+    const wait = Math.ceil((new Date(user.otp?.lastSentAt || 0).getTime() + 45_000 - Date.now()) / 1000);
+    if (wait > 0) {
+      return res.json({ ok: true, sent: true, message: 'If that email has an account, a code is on its way.' });
+    }
 
     const info = await issueOtp(user, 'reset');
     return res.json({
       ok: true,
       sent: info.sent,
-      message: info.sent ? 'Code sent — check your inbox.' : info.warning || 'Code generated.',
+      message: info.sent ? 'If that email has an account, a code is on its way.' : info.warning || 'Code generated.',
       ...(info.warning ? { warning: info.warning } : {}),
       ...(info.devCode ? { devCode: info.devCode } : {}),
     });

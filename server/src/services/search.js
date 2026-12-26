@@ -44,7 +44,13 @@ async function askParallel({ query, also, site, since, signal }) {
 
 /** The text of a page that does not let this server in. Not for addresses that hold a secret. */
 export async function readElsewhere(url, signal) {
-  if (/[?&#][^=]*(token|key|sig|auth|pass|secret|code)[^=]*=/i.test(url)) throw new Error('is a private address');
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error('is a private address');
+  }
+  if (u.username || u.password || /[?&#][^=]*(token|key|sig|auth|pass|secret|code)[^=]*=/i.test(url)) throw new Error('is a private address');
   const [page] = await callParallel('web_fetch', { urls: [url], full_content: true, objective: 'The full text of this page.' }, signal, 25_000);
   const text = page?.full_content || asArray(page?.excerpts).join('\n\n');
   if (!text) throw new Error('has no text');
@@ -157,7 +163,10 @@ function searchLanguage(text) {
 async function searchBing(query, limit, signal) {
   const url = `https://www.bing.com/search?format=rss&count=${Math.min(10, limit + 2)}&q=${encodeURIComponent(query)}`;
   const { res } = await safeFetch(url, { signal, timeoutMs: 12000 });
-  if (!res.ok) throw new Error(`Bing returned ${res.status}`);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`Bing returned ${res.status}`);
+  }
   const xml = await readLimited(res, 1_200_000);
   const parsed = xmlParser.parse(xml);
   const items = asArray(parsed?.rss?.channel?.item);
@@ -176,7 +185,10 @@ async function searchGoogleNews(query, limit, signal, timezone) {
   const edition = india ? `hl=${lang === 'en' ? 'en-IN' : lang}&gl=IN&ceid=IN:${lang}` : 'hl=en-US&gl=US&ceid=US:en';
   const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${edition}`;
   const { res } = await safeFetch(url, { signal, timeoutMs: 12000 });
-  if (!res.ok) throw new Error(`Google News returned ${res.status}`);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`Google News returned ${res.status}`);
+  }
   const xml = await readLimited(res, 1_500_000);
   const parsed = xmlParser.parse(xml);
   const items = asArray(parsed?.rss?.channel?.item);
@@ -210,7 +222,10 @@ async function searchWikipedia(query, limit, signal) {
   // The introduction of each article says who, what and until when; the plain search only returns scraps of text.
   const url = `https://${host}/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchWords(query).join(' '))}&gsrlimit=${limit}&prop=extracts%7Crevisions&rvprop=content%7Ctimestamp&rvslots=main&rvsection=0&exintro=1&explaintext=1&exchars=600&exlimit=max&format=json&formatversion=2`;
   const { res } = await safeFetch(url, { signal, timeoutMs: 6000, headers: { Accept: 'application/json', 'User-Agent': 'AssistantWebSearch/2.0 (server-side; low volume)' } });
-  if (!res.ok) throw new Error(`Wikipedia returned ${res.status}`);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`Wikipedia returned ${res.status}`);
+  }
   const j = await res.json();
   return asArray(j?.query?.pages)
     .sort((a, b) => a.index - b.index)

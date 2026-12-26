@@ -37,7 +37,6 @@ body::after {
 }
 #root {
   position: relative;
-  z-index: 2;
 }
 
 /* ---- 2. Editorial typography pairing: crisp UI sans + warm serif ----- */

@@ -132,7 +132,8 @@ export function openCloudScreen({ canvas, pad, control, always = false, onState,
   let closed = false;
   let failures = 0;
   let attempt = 0;
-  let timer = null;
+  let picTimer = null;
+  let retryTimer = null;
   let state = '';
   const outgoing = inputQueue((r) => {
     if (ws?.readyState === WebSocket.OPEN) ws.send(packet(INPUT, generation, 0, r));
@@ -192,13 +193,18 @@ export function openCloudScreen({ canvas, pad, control, always = false, onState,
       if (res.status === 409) return tell('off');
       if (res.ok) {
         const image = await createImageBitmap(await res.blob());
-        draw(image, image.width, image.height);
+        try {
+          draw(image, image.width, image.height);
+        } finally {
+          image?.close?.();
+        }
       }
     } catch {
       /* the next one may work */
     }
-    clearTimeout(timer);
-    timer = setTimeout(picture, PICTURE_MS);
+    if (closed || hidden()) return;
+    clearTimeout(picTimer);
+    picTimer = setTimeout(picture, PICTURE_MS);
   }
 
   function showCursor(view, buffer) {
@@ -241,7 +247,8 @@ export function openCloudScreen({ canvas, pad, control, always = false, onState,
   /* Connection ---------------------------------------------------------- */
 
   function disconnect() {
-    clearTimeout(timer);
+    clearTimeout(picTimer);
+    clearTimeout(retryTimer);
     outgoing.clear();
     stopDecoder();
     waiting = [];
@@ -255,8 +262,8 @@ export function openCloudScreen({ canvas, pad, control, always = false, onState,
 
   function again() {
     failures += 1;
-    clearTimeout(timer);
-    timer = setTimeout(connect, Math.min(8000, 400 * 2 ** failures));
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connect, Math.min(8000, 400 * 2 ** failures));
   }
 
   async function connect() {

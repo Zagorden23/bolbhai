@@ -13,7 +13,8 @@
     "build": "npm run build -w client",
     "start": "npm run start -w server",
     "smoke": "node scripts/api-test.mjs",
-    "test": "node --test \"bridge/*.test.mjs\" \"server/src/**/*.test.js\" \"client/src/**/*.test.js\""
+    "test": "node --test \"bridge/*.test.mjs\" \"server/src/**/*.test.js\" \"client/src/**/*.test.js\"",
+    "test:coverage": "node -e \"import('node:fs').then(f=>f.mkdirSync('coverage',{recursive:true}))\" && node --test --experimental-test-coverage --test-coverage-exclude=\"**/*.test.*\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"bridge/*.test.mjs\" \"server/src/**/*.test.js\" \"client/src/**/*.test.js\""
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

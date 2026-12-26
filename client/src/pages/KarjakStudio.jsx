@@ -231,6 +231,7 @@ function injectBridge(html) {
 
 export default function KarjakStudio() {
   const location = useLocation();
+  const navigate = useNavigate();
   const { user, setUser, meta, metaError, notify } = useApp();
 
   const [mode, setMode] = useState(location.state?.launchMode || 'act');
@@ -290,6 +291,9 @@ export default function KarjakStudio() {
   const runIdRef = useRef(''); // the run on screen, for Stop
   const feedEndRef = useRef(null);
   const launchHandledRef = useRef(false);
+  const sendRef = useRef(null);
+  const stageSourceRef = useRef(stageSource);
+  stageSourceRef.current = stageSource;
 
   const bridgedSrcDoc = useMemo(() => injectBridge(sandboxHtml), [sandboxHtml]);
 
@@ -309,15 +313,18 @@ export default function KarjakStudio() {
   }, []);
 
   /* Load HTML library artifacts, timeline & routines */
-  const refreshTimeline = useCallback(async (kind = timelineFilter) => {
+  const timelineFilterRef = useRef(timelineFilter);
+  timelineFilterRef.current = timelineFilter;
+  const refreshTimeline = useCallback(async (kind) => {
+    const filter = kind ?? timelineFilterRef.current;
     try {
-      const data = await api.get(`/karjak/timeline?kind=${encodeURIComponent(kind)}&limit=80`);
+      const data = await api.get(`/karjak/timeline?kind=${encodeURIComponent(filter)}&limit=80`);
       setTimeline(data.events || []);
       if (data.summary) setTimelineSummary(data.summary);
     } catch {
       /* best-effort */
     }
-  }, [timelineFilter]);
+  }, []);
 
   const refreshRoutines = useCallback(async () => {
     try {
@@ -354,6 +361,7 @@ export default function KarjakStudio() {
   /* Listen for live DOM snapshots from the sandbox iframe */
   useEffect(() => {
     const onMsg = (ev) => {
+      if (!iframeRef.current?.contentWindow || ev.source !== iframeRef.current.contentWindow) return;
       const d = ev.data || {};
       if (d.type === 'bb:dom-snapshot' && Array.isArray(d.elements)) {
         setDomElements(d.elements);
@@ -447,6 +455,16 @@ export default function KarjakStudio() {
     window.addEventListener('bb:live', onLive);
     return () => window.removeEventListener('bb:live', onLive);
   }, []);
+
+  useEffect(() => {
+    // Re-attach the active screen/camera MediaStream whenever the user switches back to the live video stage.
+    if (stageSource === 'screen' && screenActive && streamRef.current && videoRef.current) {
+      if (videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+      }
+      videoRef.current.play().catch(() => {});
+    }
+  }, [stageSource, screenActive]);
 
   useEffect(() => {
     // Without messages there is nothing to follow, and on a phone this would scroll the whole page down on opening.
@@ -769,7 +787,7 @@ export default function KarjakStudio() {
             } else if (ev.type === 'cursor_action' && ev.cursorAction) {
               const ca = ev.cursorAction;
               setCursor({ visible: true, x: ca.x, y: ca.y, label: ca.targetLabel || ca.action, clicking: true, thinking: false });
-              if (stageSource === 'sandbox' && iframeRef.current?.contentWindow) {
+              if (stageSourceRef.current === 'sandbox' && iframeRef.current?.contentWindow) {
                 iframeRef.current.contentWindow.postMessage({ type: 'bb:cursor-action', cursorAction: ca }, '*');
               }
               setTimeout(() => setCursor((c) => ({ ...c, clicking: false })), 650);
@@ -854,15 +872,17 @@ export default function KarjakStudio() {
     } finally {
       // After a redirect the newer run owns the Stop button and the approvals, so this one leaves them alone.
       if (abortRef.current === ac) {
+        abortRef.current = null;
         setStreaming(false);
         setStatusNote('');
         setApprovals([]);
         setCursor((c) => ({ ...c, thinking: false }));
       }
-      refreshTimeline(timelineFilter);
+      refreshTimeline();
       window.dispatchEvent(new CustomEvent('bb:conversations-changed'));
     }
   };
+  sendRef.current = sendCommand;
 
   /* A screen run still going (the phone locked, or another device started it) is shown again. */
   useEffect(() => {
@@ -893,12 +913,11 @@ export default function KarjakStudio() {
     const onCap = (ev) => {
       const d = ev.detail || {};
       if (d.mode) setMode(d.mode);
-      if (d.text) sendCommand(d.text, { mode: d.mode });
+      if (d.text) sendRef.current?.(d.text, { mode: d.mode });
     };
     window.addEventListener('bb:karjak-command', onCap);
     return () => window.removeEventListener('bb:karjak-command', onCap);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId, streaming, stageSource, screenActive, visionHeld, domElements, mode, model, effort, guardMode, desktop.online, desktop.mode]);
+  }, []);
 
   useEffect(() => {
     if (location.state?.launchPrompt && !launchHandledRef.current) {
@@ -1046,10 +1065,18 @@ export default function KarjakStudio() {
           <div className="sd-stage-toolbar">
             <div className="sd-stage-sources">
               {screenActive ? (
-                <button type="button" className="btn btn-sm btn-primary" onClick={stopScreenStream}>
-                  <MonitorOff size={14} />
-                  {screenKind === 'camera' ? 'Stop Camera' : 'Stop Screen Share'}
-                </button>
+                <>
+                  {stageSource !== 'screen' ? (
+                    <button type="button" className="btn btn-sm btn-outline" onClick={() => setStageSource('screen')}>
+                      {screenKind === 'camera' ? <Camera size={14} /> : <MonitorUp size={14} />}
+                      {screenKind === 'camera' ? 'Show Live Camera' : 'Show Shared Screen'}
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn btn-sm btn-primary" onClick={stopScreenStream}>
+                    <MonitorOff size={14} />
+                    {screenKind === 'camera' ? 'Stop Camera' : 'Stop Screen Share'}
+                  </button>
+                </>
               ) : (
                 <>
                   {canShareScreen ? (

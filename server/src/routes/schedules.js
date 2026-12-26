@@ -125,6 +125,8 @@ schedulesRouter.get(
 schedulesRouter.post(
   '/',
   asyncHandler(async (req, res) => {
+    const existingCount = await Schedule.countDocuments({ userId: req.user._id });
+    if (existingCount >= 25) throw new HttpError(400, 'You have reached the limit of 25 schedules. Delete an old schedule first.');
     const data = applyFields(req.body || {}, {});
     data.userId = req.user._id;
     data.nextRunAt = null;
@@ -179,7 +181,7 @@ schedulesRouter.post(
     const schedule = await ownedSchedule(req);
     const run = await triggerManualRun(schedule);
     const fresh = await Schedule.findById(schedule._id);
-    res.status(202).json({ run: scheduleRunToPublic(run), schedule: publicSchedule(fresh) });
+    res.status(202).json({ run: scheduleRunToPublic(run), schedule: publicSchedule(fresh || schedule) });
   }),
 );
 

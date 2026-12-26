@@ -39,9 +39,15 @@ test('redact scrubs auth headers, URL query params, provider keys, JWTs, PEM blo
   }
 });
 
-test('redact handles objects and null cleanly without mangling benign text', () => {
+test('redact handles objects, circular refs, BigInt, and null cleanly without mangling benign text', () => {
   assert.equal(redact(null, { env: {} }), '');
   assert.equal(redact('Hello world, 42 items saved.', { env: {} }), 'Hello world, 42 items saved.');
   const objOut = redact({ err: 'bad key', token: 'bb_0123456789abcdef0123' }, { env: {} });
   assert.ok(!objOut.includes('bb_0123456789abcdef0123'));
+  const circular = { secret: 'sk-live-9876543210abcdef', big: 42n };
+  circular.self = circular;
+  const circOut = redact(circular, { env: {} });
+  assert.ok(!circOut.includes('sk-live-9876543210abcdef'));
+  assert.ok(circOut.includes('[Circular]'));
+  assert.ok(circOut.includes('42'));
 });

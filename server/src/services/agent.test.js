@@ -21,19 +21,21 @@ test('an order that was stopped, replaced or failed is marked for the model, and
 });
 
 test('attached files reach the model: texts as they are, pictures as pictures, whatever type the browser names', async () => {
-  const file = (name, mime, body) => ({ name, mime, data: Buffer.from(body) });
+  const file = (name, mime, body, extra = {}) => ({ name, mime, data: Buffer.from(body), ...extra });
   const { text, images } = await assetParts([
     file('notes.txt', 'text/plain', 'milk and rice'),
     file('marks.csv', 'application/vnd.ms-excel', 'Asha,91'),
     file('run.PY', '', 'print(1)'),
     file('photo.png', 'image/png', 'pixels'),
     file('song.bin', 'application/octet-stream', 'xx'),
+    file('app.py', 'application/octet-stream', 'def hi(): pass', { earlier: true }),
   ]);
   assert.match(text[0], /notes\.txt\n```\nmilk and rice\n```/);
   assert.match(text[1], /Asha,91/);
   assert.match(text[2], /print\(1\)/);
   assert.deepEqual(images, [{ mimeType: 'image/png', data: Buffer.from('pixels').toString('base64') }]);
   assert.match(text[4], /song\.bin \(application\/octet-stream, 2 bytes\)/);
+  assert.match(text[5], /app\.py \(sent earlier in this chat\)\n```\ndef hi\(\): pass\n```/);
 });
 
 test('the oldest messages are left out when the chat is too long, and files are mentioned', async () => {

@@ -12,6 +12,7 @@ import { mailConfigured, sendScheduleEmail, logMailFailure } from './mailer.js';
 const STALE_LOCK_MS = 12 * 60 * 1000;
 const runningIds = new Set();
 let timer = null;
+let bootTimer = null;
 let ticking = false;
 
 function claimFilter(id, now) {
@@ -164,12 +165,19 @@ export async function triggerManualRun(schedule) {
     throw err;
   }
   runningIds.add(String(claimed._id));
-  const run = await ScheduleRun.create({
-    scheduleId: claimed._id,
-    userId: claimed.userId,
-    trigger: 'manual',
-    status: 'queued',
-  });
+  let run;
+  try {
+    run = await ScheduleRun.create({
+      scheduleId: claimed._id,
+      userId: claimed.userId,
+      trigger: 'manual',
+      status: 'queued',
+    });
+  } catch (err) {
+    runningIds.delete(String(claimed._id));
+    await Schedule.findOneAndUpdate({ _id: claimed._id }, { $set: { lockedAt: null, lastStatus: 'failed' } }).catch(() => {});
+    throw err;
+  }
   setImmediate(() => {
     executeClaimed(claimed, run, 'manual').catch((e) => log.error('Manual autopilot run error', e?.message));
   });
@@ -241,7 +249,7 @@ export async function tickScheduler() {
         runningIds.delete(String(claimed._id));
         await Schedule.findOneAndUpdate(
           { _id: claimed._id },
-          { $set: { lockedAt: null, lastStatus: 'failed' } }
+          { $set: { lockedAt: null, lastStatus: 'failed', enabled: schedule.enabled, nextRunAt: schedule.nextRunAt } },
         ).catch(() => {});
         log.error('Scheduled autopilot run creation failed', err?.message);
         continue;
@@ -261,13 +269,18 @@ export function startScheduler() {
   timer = setInterval(() => {
     tickScheduler().catch(() => {});
   }, 25_000);
-  setTimeout(() => {
+  timer.unref?.();
+  bootTimer = setTimeout(() => {
+    bootTimer = null;
     tickScheduler().catch(() => {});
   }, 2500);
+  bootTimer.unref?.();
   log.info('Autopilot scheduler started (25s tick)');
 }
 
 export function stopScheduler() {
   if (timer) clearInterval(timer);
+  if (bootTimer) clearTimeout(bootTimer);
   timer = null;
+  bootTimer = null;
 }

@@ -561,7 +561,11 @@ export default function Library() {
   );
 
   useEffect(() => {
+    document.title = 'Library · BolBhai';
     loadOverview();
+    return () => {
+      document.title = 'BolBhai — The autonomous AI workspace';
+    };
   }, [loadOverview]);
 
   useEffect(() => {

@@ -6,7 +6,7 @@ import { recordAudit } from './agent.js';
 import { cloudCommand } from './cloudComputer.js';
 import { bridgeStatus, sendDesktopCommand, trackRun } from './desktopBridge.js';
 import { activeRuns } from './runs.js';
-import { deniedShellReason, isRisky, looksLikeSecretText, isSensitiveLabel, requestApproval, resolveApproval } from './safetyGate.js';
+import { isRisky, looksLikeSecretText, isSensitiveLabel, requestApproval, resolveApproval } from './safetyGate.js';
 import { desktopCommand, pickComputer, screenAnswer, screenMarks } from './tools.js';
 import { NO_PICTURES, picturesAllowed } from './traffic.js';
 
@@ -16,8 +16,10 @@ const MAX_STEPS = 8;
 const ORDER_MS = 10 * 60_000;
 const MARKS_MS = 12_000;
 
+const lastFrontmost = new Map(); // device -> frontmostApp from last screen step
+
 /** The steps of one call as the computers take them, checked. Text with a place is a click there first, and with `replace` the old text goes. */
-export function liveCommands(steps) {
+export function liveCommands(steps, { frontmostApp = '' } = {}) {
   if (!Array.isArray(steps) || !steps.length) throw new Error('Give the steps to do.');
   if (steps.length > MAX_STEPS) throw new Error(`Nothing was done: give at most ${MAX_STEPS} steps at once, then look at the new picture.`);
   return steps.flatMap((given, i) => {
@@ -32,11 +34,11 @@ export function liveCommands(steps) {
       target_label: label,
       target: text || label, // open
       text: step?.action === 'type' ? text.replace(/[\r\n]+$/, '') : text, // Enter can send something, so it is a step of its own
-      direction: /up/i.test(text) ? 'up' : 'down',
-      amount: number || undefined,
-      ms: number * 1000,
+      direction: step?.direction === 'up' || step?.direction === 'down' ? step.direction : /up/i.test(text) ? 'up' : 'down',
+      amount: Number(step?.amount) || number || undefined,
+      ms: Number(step?.ms) || number * 1000,
     });
-    const named = isRisky(cmd.action, label, { keys: cmd.keys, text: cmd.text });
+    const named = isRisky(cmd.action, label, { keys: cmd.keys, text: cmd.action === 'open' ? cmd.target : cmd.text, frontmostApp });
     const unwaivable = (cmd.action === 'type' && looksLikeSecretText(cmd.text)) || (cmd.action !== 'screenshot' && isSensitiveLabel(label));
     const risky = named || (String(step.risky) === 'true' && !/\bsave\b/i.test(label)); // the AI calls saving risky now and then
     const before = steps[i - 1];
@@ -152,7 +154,7 @@ export async function liveAct(user, body, gone) {
   let left = '';
   let agreed = false;
   if (body.token) {
-    const answer = resolveApproval(body.token, user._id, body.approved === true);
+    const answer = resolveApproval(body.token, user._id, body.approved === true, '', (entry) => Boolean(entry.args?.steps));
     if (!answer.found || !answer.args?.steps) throw new HttpError(404, 'That question has expired. Ask BolBhai again.');
     recordAudit(user._id, { kind: 'approval', mode: 'act', title: `${answer.approved ? 'Approved' : 'Rejected'}: ${answer.title}`.slice(0, 180), status: answer.approved ? 'approved' : 'rejected' });
     if (!answer.approved) return { rejected: true };
@@ -160,11 +162,14 @@ export async function liveAct(user, body, gone) {
     ({ device, steps: commands, left } = answer.args);
   }
 
+  const frontmostKey = `${user._id}:${device || ''}`;
+  const frontmostApp = cleanString(lastFrontmost.get(frontmostKey) || body.frontmostApp || '', 80);
+
   // A dry run only shows the plan: the same checks as a real call, but nothing is carried out,
   // held, or rotated away, so previewing can never cancel the talk it previews.
   if (!body.token && body.dryRun === true && Array.isArray(body.steps)) {
     try {
-      const all = liveCommands(body.steps);
+      const all = liveCommands(body.steps, { frontmostApp });
       const cmds = foreseeable(all);
       recordAudit(user._id, {
         runId: run,
@@ -188,7 +193,7 @@ export async function liveAct(user, body, gone) {
   let held = null;
   try {
     if (!commands) {
-      const all = liveCommands(body.steps);
+      const all = liveCommands(body.steps, { frontmostApp });
       commands = foreseeable(all);
       left = inWords(all.slice(commands.length));
     }
@@ -196,7 +201,13 @@ export async function liveAct(user, body, gone) {
     target = await targetOf(user, device);
     const first = commands.findIndex((c, i) => (c.unwaivable || (user.prefs?.guardMode !== false && c.risky)) && !(agreed && i === 0));
     const now = first < 0 ? commands : commands.slice(0, first);
-    if (now.length) result = await carryOut(user, target, now, { pace: user.prefs?.actionSpeed, have, run, fresh: agreed, signal: AbortSignal.any([signal, gone]) });
+    if (now.length) {
+      result = await carryOut(user, target, now, { pace: user.prefs?.actionSpeed, have, run, fresh: agreed, signal: AbortSignal.any([signal, gone]) });
+      if (result?.frontmostApp) {
+        if (lastFrontmost.size > 200) lastFrontmost.clear();
+        lastFrontmost.set(frontmostKey, cleanString(result.frontmostApp, 80));
+      }
+    }
     if (first >= 0 && !result.error) {
       const steps = commands.slice(first);
       const title = describeStep(steps[0]);

@@ -569,7 +569,7 @@ function mergeToolCalls(acc, deltaCalls) {
       entry = acc.byIndex.get(tc.index);
     } else {
       entry = list[list.length - 1] || null;
-      if (!entry || (Number.isInteger(tc.index) && acc.byIndex.has(tc.index) && acc.byIndex.get(tc.index) !== entry)) {
+      if (!entry || Number.isInteger(tc.index)) {
         entry = { id: '', name: '', arguments: '', extra_content: null };
         list.push(entry);
         if (Number.isInteger(tc.index)) acc.byIndex.set(tc.index, entry);

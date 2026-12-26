@@ -41,7 +41,8 @@ export function normalizeForDeny(text) {
 export function deniedShellReason(action, text) {
   if (action !== 'type' || typeof text !== 'string' || !text.trim()) return '';
   const norm = normalizeForDeny(text);
-  if (UNIX_DENY_RE.test(norm) || WIN_DENY_RE.test(norm)) {
+  // Test raw text too so Windows full paths (e.g. C:\Windows\System32\shutdown.exe) keep their backslashes.
+  if (UNIX_DENY_RE.test(norm) || WIN_DENY_RE.test(text) || WIN_DENY_RE.test(norm)) {
     return 'Refused: destructive system or shell commands are never typed automatically. Run them yourself in your own terminal if intended.';
   }
   return '';
@@ -113,6 +114,7 @@ export function isChatComposerPlaceholder(label) {
 export function isRisky(action, target, { keys = '', text = '', frontmostApp = '' } = {}) {
   const cleanTarget = String(target || '').trim();
   if (isSensitiveLabel(cleanTarget) || (action === 'type' && looksLikeSecretText(text))) return true;
+  if (action === 'open' && (isTerminalApp(cleanTarget) || isTerminalApp(text))) return true;
   if (action === 'key' && isDangerousKey(keys)) return true;
   if (action === 'type' && hasMultilineText(text)) return true;
   if ((action === 'type' || (action === 'key' && /\benter\b/i.test(String(keys)))) && isTerminalApp(frontmostApp)) return true;
@@ -123,21 +125,33 @@ export function isRisky(action, target, { keys = '', text = '', frontmostApp = '
 
 const COMMANDS = /\b(terminal|command( prompt| line)?|powershell|shell)\b/i; // whatever is typed there is run
 
+export function desktopTextOf(args = {}) {
+  return [args?.text, ...Object.keys(args || {}).filter((k) => k.startsWith('text_')).map((k) => args[k])].find((t) => t && typeof t === 'string') || '';
+}
+
+export function desktopKeysOf(args = {}) {
+  return typeof args?.keys === 'string' && args.keys.trim() ? args.keys : typeof args?.text === 'string' ? args.text : '';
+}
+
 export function needsApproval(toolName, args, guardMode, ctx = {}) {
   if (toolName === 'files') return changesFiles(args); // the user's own files: asked even with Guard off
   const target = `${args?.target_label || ''}`.trim();
+  const typedText = desktopTextOf(args);
+  const pressedKeys = desktopKeysOf(args);
   // Unwaivable secret floor: never type credentials/card numbers or interact with password/OTP fields without asking.
   if (toolName === 'karjak_cursor_action' || toolName === 'desktop') {
-    if (args?.action === 'type' && looksLikeSecretText(args?.text)) return true;
+    if (args?.action === 'type' && looksLikeSecretText(typedText)) return true;
     if (args?.action !== 'screenshot' && args?.action !== 'controls' && isSensitiveLabel(target)) return true;
   }
   if (!guardMode) return false;
   if (SENSITIVE_TOOLS.has(toolName)) return true;
   if ((toolName === 'karjak_cursor_action' || toolName === 'desktop') && !['screenshot', 'controls', 'clear_marks'].includes(args?.action)) {
+    const openTarget = args?.action === 'open' ? String(args?.target || args?.text || '').trim() : '';
     if (
       args?.risk_level === 'sensitive' ||
-      isRisky(args?.action, target, { keys: args?.keys, text: args?.text, frontmostApp: ctx.frontmostApp }) ||
+      isRisky(args?.action, target, { keys: pressedKeys, text: openTarget || typedText, frontmostApp: ctx.frontmostApp }) ||
       COMMANDS.test(target) ||
+      isTerminalApp(openTarget) ||
       isTerminalApp(ctx.frontmostApp)
     ) {
       return true;
@@ -167,6 +181,7 @@ export function requestApproval({ userId, tool, title, detail, args, signal, ttl
 
       const onAbort = () => finish({ approved: false, reason: 'stopped' });
       const timer = setTimeout(() => finish({ approved: false, reason: 'timed_out' }), ttl);
+      timer.unref?.();
       if (signal?.aborted) {
         finish({ approved: false, reason: 'stopped' });
         return;
@@ -186,10 +201,11 @@ export function requestApproval({ userId, tool, title, detail, args, signal, ttl
   };
 }
 
-export function resolveApproval(token, userId, approved, note = '') {
+export function resolveApproval(token, userId, approved, note = '', match = null) {
   const entry = pending.get(String(token || ''));
   if (!entry) return { found: false, reason: 'expired_or_unknown' };
   if (entry.userId !== String(userId)) return { found: false, reason: 'forbidden' };
+  if (typeof match === 'function' && !match(entry)) return { found: false, reason: 'wrong_kind' };
   entry.resolve({ approved: Boolean(approved), reason: approved ? 'user_approved' : 'user_rejected', note });
   return { found: true, approved: Boolean(approved), tool: entry.tool, title: entry.title, args: entry.args };
 }

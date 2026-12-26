@@ -1024,7 +1024,8 @@ body {
   background: rgba(var(--amber-rgb), 0.14);
   border-color: rgba(var(--amber-rgb), 0.34);
 }
-.sd-ov {
+.sd-ov-box,
+.sd-ov-callout {
   border-radius: 18px;
   box-shadow: var(--cocoa-edge), 0 26px 60px -26px rgba(4, 2, 2, 0.98), 0 0 40px -20px rgba(var(--amber-rgb), 0.4);
 }

@@ -65,9 +65,26 @@ function configuredSecrets(env = process.env) {
  * Replaces configured env secrets, `extra` secret values, and known token patterns with `[redacted]`.
  * Sorts literal secret values longest-first so a short prefix never leaves a tail exposed.
  */
+export function safeStringify(value) {
+  if (typeof value === 'string') return value;
+  const seen = new WeakSet();
+  try {
+    return JSON.stringify(value, (_k, v) => {
+      if (typeof v === 'bigint') return v.toString();
+      if (v && typeof v === 'object') {
+        if (seen.has(v)) return '[Circular]';
+        seen.add(v);
+      }
+      return v;
+    });
+  } catch {
+    return String(value);
+  }
+}
+
 export function redact(input, { extra = [], env = process.env } = {}) {
   if (input == null) return '';
-  let text = typeof input === 'string' ? input : JSON.stringify(input);
+  let text = typeof input === 'string' ? input : safeStringify(input);
   if (!text) return text;
   const literals = [...new Set([...configuredSecrets(env), ...extra.filter((v) => typeof v === 'string' && v.length >= MIN_SECRET_LEN)])].sort(
     (a, b) => b.length - a.length,

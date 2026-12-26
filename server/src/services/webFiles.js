@@ -190,7 +190,7 @@ export async function implFindFile(args, ctx) {
   };
   pages.forEach((p, place) => direct(p.url) && add(p.url, p.title, p, 0.3 - place * 0.06));
   const firstOnes = [...candidates.values()].sort((a, b) => b.points - a.points).slice(0, 6);
-  firstOnes.forEach((c) => check(c.url, 7000)); // while the pages below are opened
+  firstOnes.forEach((c) => check(c.url, 7000).catch(() => {})); // while the pages below are opened
 
   if (given || firstOnes.filter((c) => !kind || kindOfUrl(c.url) === kind).length < 3) {
     const toOpen = pages.filter((p) => !LOCKED.test(domainOf(p.url)) && (given || !direct(p.url))).sort((a, b) => says(b.title) - says(a.title)).slice(0, 5);

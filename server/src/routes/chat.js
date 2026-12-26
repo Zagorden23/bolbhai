@@ -37,7 +37,7 @@ async function earlierFiles(userId, conversationId) {
   const sent = await Message.findOne({ conversationId, userId, 'attachments.0': { $exists: true } }).sort({ createdAt: -1 }).select('attachments').lean();
   const ids = (sent?.attachments || []).filter((a) => a.kind !== 'image').map((a) => a.assetId);
   const files = ids.length ? await Asset.find({ _id: { $in: ids }, userId }).select('+data') : [];
-  for (const file of files) file.name = `${file.name} (sent earlier in this chat)`; // only here, it is not saved
+  for (const file of files) file.earlier = true; // only here, it is not saved; keep file.name intact for extension matching
   return files;
 }
 
@@ -211,157 +211,161 @@ async function answer(req, res, run) {
   run.attach(res);
   const untrackRun = trackRun(req.user._id, run.ac);
 
-  run.push({
-    type: 'meta',
-    conversationId: String(convo._id),
-    userMessage: userMessage.toPublic(),
-    assistantId: String(assistantId),
-    runId,
-    mode,
-    effort,
-    model: selected.id,
-    modelName: selected.name,
-    title: convo.title,
-    note: !pcOff
-      ? ''
-      : pcReady(req.user)
-        ? `${pcModelName(req.user, choice)} is at its limit on your computer, so ${selected.name} is answering instead.`
-        : `Your computer is not connected, so ${selected.name} is answering instead.`,
-  });
-
-  let result;
   try {
-    const job = {
-      user: req.user,
-      conversationId: convo._id,
+    run.push({
+      type: 'meta',
+      conversationId: String(convo._id),
+      userMessage: userMessage.toPublic(),
+      assistantId: String(assistantId),
       runId,
       mode,
       effort,
-      guardMode,
-      model: pcOff ? '' : choice,
-      history,
-      userText: message,
-      assets: files,
-      inlineFrame,
-      screenContext,
-      timezone,
-      location,
-      held: heldDevice(req.body?.device, req.get('user-agent')),
-      signal: run.ac.signal,
-      emit: run.push,
-    };
-    result = await (pcModel ? runPcAgent({ ...job, model: pcModel, auto: autoPc }) : runAgent(job));
-    // One side gave up (often a used-up quota). The user still gets an answer, and is told who gives it.
-    const standIn = pcModel ? best && { run: runAgent, model: '' } : result.limited && spare && { run: runPcAgent, model: spare, auto: true };
-    if (standIn && result.status === 'error' && !run.ac.signal.aborted) {
-      const first = result;
-      const text = pcModel
-        ? `_${selected.name} stopped: ${first.error} BolBhai's own AI is carrying on._\n\n`
-        : `_BolBhai's own free AI models are at their limit, so ${pcModelName(req.user, spare)} on your computer is carrying on._\n\n`;
-      job.emit({ type: 'delta', text });
-      const tried = first.blocks.filter((b) => b.type === 'tool').map((b) => `- ${b.label} (${b.status})`);
-      result = await standIn.run({
-        ...job,
-        model: standIn.model,
-        auto: standIn.auto,
-        userText: tried.length
-          ? `${message}\n\n[Another AI program began this and had to stop. Steps it tried:\n${tried.join('\n')}\nCheck what is already done before you repeat anything.]`
-          : message,
-      });
-      result.blocks = [...first.blocks, { type: 'text', text }, ...result.blocks];
-      result.durationMs += first.durationMs;
-    }
-  } catch (err) {
-    log.error('Unexpected agent error', err?.message);
-    result = {
-      blocks: [],
-      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimated: false },
       model: selected.id,
-      status: 'error',
-      error: err?.message || 'The agent run failed unexpectedly.',
-      steps: 0,
-      durationMs: 0,
-    };
-  }
-
-  // Finalize blocks and persist even if the client disconnected.
-  const blocks = Array.isArray(result.blocks) ? [...result.blocks] : [];
-  if (result.status === 'error') {
-    const errText = result.error || 'The run failed.';
-    if (!blocks.some((b) => b.type === 'text' && b.text.trim())) {
-      blocks.push({ type: 'text', text: '' });
-    }
-    blocks.push({ type: 'error', message: errText });
-  }
-  // When the agent has saved something itself, it was this.
-  if (result.status === 'done' && !blocks.some((b) => b.name === 'save_memory' && b.status === 'done')) {
-    const kept = lesson.then((rule) => keepLesson(req.user._id, rule, convo._id)).catch(() => null);
-    const learned = await Promise.race([kept, sleep(5000)]); // a late one is kept too, only not shown here
-    if (learned) {
-      const block = { type: 'tool', id: `lesson_${learned._id}`, name: 'save_memory', label: 'Learned for next time', args: {}, status: 'done', preview: learned.content, display: { saved: learned.toPublic() } };
-      blocks.push(block);
-      run.push({ ...block, type: 'tool_start' });
-      run.push({ ...block, type: 'tool_end' });
-    }
-  }
-  const finalText = extractFinalText(blocks);
-
-  try {
-    await Message.create({
-      _id: assistantId,
-      conversationId: convo._id,
-      userId: req.user._id,
-      role: 'assistant',
-      content: finalText,
-      blocks,
-      mode,
-      model: result.model || selected.id,
-      usage: result.usage || {},
-      durationMs: result.durationMs || 0,
-      status: result.status === 'done' ? 'done' : result.status === 'stopped' ? 'stopped' : 'error',
-      error: result.error || '',
-      runId,
-      // Stopped by a newer message: that one is saved already, and this belongs before it.
-      ...(result.status === 'stopped' && { createdAt: new Date(userMessage.createdAt.getTime() + 1) }),
+      modelName: selected.name,
+      title: convo.title,
+      note: !pcOff
+        ? ''
+        : pcReady(req.user)
+          ? `${pcModelName(req.user, choice)} is at its limit on your computer, so ${selected.name} is answering instead.`
+          : `Your computer is not connected, so ${selected.name} is answering instead.`,
     });
 
-    const newTitle =
-      !convo.title || convo.title === 'New chat' || convo.title === 'Untitled'
-        ? deriveTitle(message || assets[0]?.name || 'New chat')
-        : convo.title;
-    const count = await Message.countDocuments({ conversationId: convo._id, userId: req.user._id });
-    await Conversation.updateOne(
-      { _id: convo._id },
-      {
-        $set: {
-          title: newTitle,
-          mode,
-          model: choice,
-          effort,
-          lastMessageAt: new Date(),
-          messageCount: count,
-        },
-      },
-    );
-    if (newTitle !== convo.title) run.push({ type: 'title', title: newTitle });
+    let result;
+    try {
+      const job = {
+        user: req.user,
+        conversationId: convo._id,
+        runId,
+        mode,
+        effort,
+        guardMode,
+        model: pcOff ? '' : choice,
+        history,
+        userText: message,
+        assets: files,
+        inlineFrame,
+        screenContext,
+        timezone,
+        location,
+        held: heldDevice(req.body?.device, req.get('user-agent')),
+        signal: run.ac.signal,
+        emit: run.push,
+      };
+      result = await (pcModel ? runPcAgent({ ...job, model: pcModel, auto: autoPc }) : runAgent(job));
+      // One side gave up (often a used-up quota). The user still gets an answer, and is told who gives it.
+      const standIn = pcModel ? best && { run: runAgent, model: '' } : result.limited && spare && { run: runPcAgent, model: spare, auto: true };
+      if (standIn && result.status === 'error' && !run.ac.signal.aborted) {
+        const first = result;
+        const text = pcModel
+          ? `_${selected.name} stopped: ${first.error} BolBhai's own AI is carrying on._\n\n`
+          : `_BolBhai's own free AI models are at their limit, so ${pcModelName(req.user, spare)} on your computer is carrying on._\n\n`;
+        job.emit({ type: 'delta', text });
+        const tried = first.blocks.filter((b) => b.type === 'tool').map((b) => `- ${b.label} (${b.status})`);
+        result = await standIn.run({
+          ...job,
+          model: standIn.model,
+          auto: standIn.auto,
+          userText: tried.length
+            ? `${message}\n\n[Another AI program began this and had to stop. Steps it tried:\n${tried.join('\n')}\nCheck what is already done before you repeat anything.]`
+            : message,
+        });
+        result.blocks = [...first.blocks, { type: 'text', text }, ...result.blocks];
+        result.durationMs += first.durationMs;
+      }
+    } catch (err) {
+      log.error('Unexpected agent error', err?.message);
+      result = {
+        blocks: [],
+        usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimated: false },
+        model: selected.id,
+        status: 'error',
+        error: err?.message || 'The agent run failed unexpectedly.',
+        steps: 0,
+        durationMs: 0,
+      };
+    }
 
+    // Finalize blocks and persist even if the client disconnected.
+    const blocks = Array.isArray(result.blocks) ? [...result.blocks] : [];
     if (result.status === 'error') {
-      run.push({ type: 'error', message: result.error || 'The run failed.', messageId: String(assistantId) });
+      const errText = result.error || 'The run failed.';
+      if (!blocks.some((b) => b.type === 'text' && b.text.trim())) {
+        blocks.push({ type: 'text', text: '' });
+      }
+      blocks.push({ type: 'error', message: errText });
     }
-    run.push({
-      type: 'done',
-      messageId: String(assistantId),
-      status: result.status,
-      usage: result.usage,
-      durationMs: result.durationMs,
-      model: result.model || selected.id,
-      error: result.error || '',
-      title: newTitle,
-    });
-  } catch (persistErr) {
-    log.error('Failed to persist assistant message', persistErr?.message);
-    run.push({ type: 'error', message: 'The answer could not be saved. Please try again.' });
-    run.push({ type: 'done', status: 'error' });
+    // When the agent has saved something itself, it was this.
+    if (result.status === 'done' && !blocks.some((b) => b.name === 'save_memory' && b.status === 'done')) {
+      const kept = lesson.then((rule) => keepLesson(req.user._id, rule, convo._id)).catch(() => null);
+      const timerAc = new AbortController();
+      const learned = await Promise.race([kept, sleep(5000, null, { signal: timerAc.signal }).catch(() => null)]); // a late one is kept too, only not shown here
+      timerAc.abort();
+      if (learned) {
+        const block = { type: 'tool', id: `lesson_${learned._id}`, name: 'save_memory', label: 'Learned for next time', args: {}, status: 'done', preview: learned.content, display: { saved: learned.toPublic() } };
+        blocks.push(block);
+        run.push({ ...block, type: 'tool_start' });
+        run.push({ ...block, type: 'tool_end' });
+      }
+    }
+    const finalText = extractFinalText(blocks);
+
+    try {
+      await Message.create({
+        _id: assistantId,
+        conversationId: convo._id,
+        userId: req.user._id,
+        role: 'assistant',
+        content: finalText,
+        blocks,
+        mode,
+        model: result.model || selected.id,
+        usage: result.usage || {},
+        durationMs: result.durationMs || 0,
+        status: result.status === 'done' ? 'done' : result.status === 'stopped' ? 'stopped' : 'error',
+        error: result.error || '',
+        runId,
+        // Stopped by a newer message: that one is saved already, and this belongs before it.
+        ...(result.status === 'stopped' && { createdAt: new Date(userMessage.createdAt.getTime() + 1) }),
+      });
+
+      const newTitle =
+        !convo.title || convo.title === 'New chat' || convo.title === 'Untitled'
+          ? deriveTitle(message || assets[0]?.name || 'New chat')
+          : convo.title;
+      const count = await Message.countDocuments({ conversationId: convo._id, userId: req.user._id });
+      await Conversation.updateOne(
+        { _id: convo._id },
+        {
+          $set: {
+            title: newTitle,
+            mode,
+            model: choice,
+            effort,
+            lastMessageAt: new Date(),
+            messageCount: count,
+          },
+        },
+      );
+      if (newTitle !== convo.title) run.push({ type: 'title', title: newTitle });
+
+      if (result.status === 'error') {
+        run.push({ type: 'error', message: result.error || 'The run failed.', messageId: String(assistantId) });
+      }
+      run.push({
+        type: 'done',
+        messageId: String(assistantId),
+        status: result.status,
+        usage: result.usage,
+        durationMs: result.durationMs,
+        model: result.model || selected.id,
+        error: result.error || '',
+        title: newTitle,
+      });
+    } catch (persistErr) {
+      log.error('Failed to persist assistant message', persistErr?.message);
+      run.push({ type: 'error', message: 'The answer could not be saved. Please try again.' });
+      run.push({ type: 'done', status: 'error' });
+    }
   } finally {
     untrackRun();
   }

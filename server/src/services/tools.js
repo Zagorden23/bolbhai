@@ -12,7 +12,7 @@ import { isDocument, MAX_DOCUMENT, readDocument } from './docText.js';
 import { readHtml } from './pageText.js';
 import { implFindPapers } from './papers.js';
 import { implFiles } from './pcFiles.js';
-import { deniedShellReason, requestApproval } from './safetyGate.js';
+import { deniedShellReason, desktopKeysOf, desktopTextOf, requestApproval } from './safetyGate.js';
 import { sendDesktopCommand } from './desktopBridge.js';
 import { implWebSearch, readElsewhere } from './search.js';
 import { NO_PICTURES, picturesAllowed } from './traffic.js';
@@ -474,11 +474,15 @@ async function readPage(address, maxChars, { user, signal }) {
   const { res, finalUrl } = await safeFetch(address, { signal, timeoutMs: 18000, maxRedirects: 5 });
   const url = finalUrl.toString();
   if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
     const blocked = res.status === 403 || res.status === 429;
     throw Object.assign(new Error(`The page returned HTTP ${res.status}${blocked ? ' (it may block automated readers)' : ''}.`), { final: res.status === 404 || res.status === 410 });
   }
   const type = (res.headers.get('content-type') || '').toLowerCase();
-  if (/image\/|video\/|audio\//.test(type)) throw noText();
+  if (/image\/|video\/|audio\//.test(type)) {
+    await res.body?.cancel().catch(() => {});
+    throw noText();
+  }
   const bytes = await readBytes(res, /html|json|text\//.test(type) ? 2_000_000 : MAX_DOCUMENT);
   if (isDocument(bytes, type)) {
     const { text, pages, unit } = await readDocument(bytes, { maxChars, user: user?._id, signal });
@@ -781,6 +785,9 @@ async function implCreateSchedule(args, ctx) {
   const nextRunAt = computeNextRun(draft, new Date());
   if (!nextRunAt) throw new Error('Could not compute the next run time. Check the date and timezone.');
 
+  const existingCount = await Schedule.countDocuments({ userId: ctx.user._id });
+  if (existingCount >= 25) throw new Error('You have reached the limit of 25 schedules. Delete an old schedule first.');
+
   const doc = await Schedule.create({
     userId: ctx.user._id,
     title,
@@ -917,6 +924,7 @@ async function implClearAnnotations(args, ctx) {
 }
 
 async function implKarjakCursorAction(args, ctx) {
+  if (ctx.unattended) throw new Error('Stage cursor actions are off in unattended Autopilot runs.');
   const action = ['click', 'type', 'scroll', 'hover', 'focus', 'select', 'press'].includes(args.action) ? args.action : null;
   if (!action) throw new Error('Invalid cursor action.');
   const targetLabel = cleanString(args.target_label || args.selector || action, 120);
@@ -982,14 +990,14 @@ export function desktopCommand(args = {}) {
   }
   if (action === 'type') {
     // Free models sometimes name the field "text_by_user" or "text_to_type"; asking again costs half a minute.
-    cmd.text = [args.text, ...Object.keys(args).filter((k) => k.startsWith('text_')).map((k) => args[k])].find((t) => t && typeof t === 'string') || '';
+    cmd.text = desktopTextOf(args);
     if (!cmd.text) throw new Error('text is required for action=type.');
     if (cmd.text.length > 2000) throw new Error('Type at most 2,000 characters per action.');
     const denied = deniedShellReason('type', cmd.text);
     if (denied) throw new Error(denied);
   }
   if (action === 'key') {
-    cmd.keys = cleanString(args.keys || args.text || '', 60);
+    cmd.keys = cleanString(desktopKeysOf(args), 60);
     if (!cmd.keys) throw new Error('keys is required for action=key, e.g. "enter" or "ctrl+l".');
   }
   if (action === 'open') {
@@ -1040,6 +1048,7 @@ async function implDesktop(args, ctx) {
   const width = clampInt(result.width, 1, 10000, 0);
   const height = clampInt(result.height, 1, 10000, 0);
   if (action === 'open') ctx.openSite = domainOf(cmd.target);
+  if (result.frontmostApp) ctx.frontmostApp = cleanString(result.frontmostApp, 80);
   // The browser already has the cloud computer's live picture, so only the action is sent for that one.
   if (image) ctx.screenShown = true;
   if (image) ctx.emit?.({ type: 'desktop_frame', cloud, device, image: cloud ? '' : image, action, x: cmd.x, y: cmd.y, label, width, height });
@@ -1071,6 +1080,7 @@ const USER_STEPS = {
 
 /** Opens a website and waits until the user has signed in there. No picture is taken meanwhile: they type their password. */
 async function implAskSignIn(args, ctx) {
+  if (ctx.unattended) throw new Error('Sign-in cannot be requested during an unattended Autopilot run.');
   const url = desktopCommand({ action: 'open', target: args.url }).target;
   if (!/^https:\/\//i.test(url)) throw new Error('url has to be the https address of the website.');
   const page = await workingUrl(url);
@@ -1137,7 +1147,10 @@ async function implWebInspectDom(args, ctx) {
   if (!raw) throw new Error('A URL is required.');
   const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
   const { res, finalUrl } = await safeFetch(normalized, { signal: ctx.signal, timeoutMs: 16000 });
-  if (!res.ok) throw new Error(`Page returned HTTP ${res.status}.`);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`Page returned HTTP ${res.status}.`);
+  }
   const html = await readLimited(res, 1_800_000);
   const found = await readHtml('outline', html, { base: finalUrl.toString(), user: ctx.user?._id, signal: ctx.signal });
   const { headings, buttons, inputs, links } = found;
@@ -1209,7 +1222,8 @@ async function implGetWeather(args, ctx) {
           : 'No GPS or device location has been shared yet. Click the Location button in Karjak Live or Settings to share browser GPS, or name a city.',
       );
     }
-    target = { lat: loc.lat, lon: loc.lon, label: loc.label, timezone: loc.timezone || ctx.timezone || '' };
+    const fallbackTz = ctx.timezone && ctx.timezone !== 'UTC' ? ctx.timezone : '';
+    target = { lat: loc.lat, lon: loc.lon, label: loc.label, timezone: loc.timezone || fallbackTz };
   }
   const weather = await fetchWeather({ ...target, days, signal: ctx.signal });
   return {

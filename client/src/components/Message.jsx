@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Copy, Feather, Loader2, Sparkles, Square, ThumbsDown, ThumbsUp, Volume2 } from 'lucide-react';
 import Markdown from './Markdown.jsx';
 import ToolCard from './ToolCard.jsx';
@@ -14,7 +14,10 @@ export default function Message({ message, streaming = false, statusNote = '', o
   const { notify, meta } = useApp();
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const speakingRef = useRef(false);
+  speakingRef.current = speaking;
   const [rating, setRating] = useState(message.rating || 0);
+  useEffect(() => () => { if (speakingRef.current) stopSpeaking(); }, []);
 
   if (message.role === 'user') {
     const attachments = message.attachments || [];

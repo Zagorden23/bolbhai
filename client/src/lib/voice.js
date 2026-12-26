@@ -83,6 +83,7 @@ async function readMic(audio, stream, onPiece, onSilent) {
       clearInterval(watch);
       return;
     }
+    if (!track) return;
     const nothing = Date.now() - soundAt > (track.muted ? MUTED_MS : NO_SOUND_MS);
     if (nothing === silent) return;
     silent = nothing;
@@ -360,7 +361,9 @@ export function startTalk(on) {
         .post('/voice/tool', { name, args, timezone: localTimezone(), ...(loc ? { location: loc } : {}) })
         .catch((err) => ({ error: err.message }));
       looking -= 1;
-      if (display) on.found(display);
+      if (ended) return { id, name, response: {} };
+      if (display) on.found?.(display);
+      if (!looking && !playing.size) rest();
       response = told;
     }
     return { id, name, response };
@@ -432,11 +435,18 @@ export function startTalk(on) {
     const pass = await api.post('/voice/session', { attempt, conversationId, timezone: localTimezone(), ...(loc ? { location: loc } : {}) });
     if (ended) return;
     model = pass.model;
-    const line = new WebSocket(`${LIVE_URL}?access_token=${pass.token}`);
+    const line = new WebSocket(`${LIVE_URL}?access_token=${encodeURIComponent(pass.token)}`);
     ws = line;
     line.binaryType = 'arraybuffer';
     line.onopen = () => line.send(JSON.stringify({ setup: { model } }));
-    line.onmessage = ({ data }) => receive(JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data)), line);
+    line.onmessage = ({ data }) => {
+      try {
+        const parsed = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data));
+        receive(parsed, line).catch(() => {});
+      } catch {
+        /* ignore malformed frame */
+      }
+    };
     line.onclose = ({ reason }) => {
       if (ended) return;
       const refused = !ready || /quota/i.test(reason); // it does not answer, or its free limit is used up

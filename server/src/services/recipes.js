@@ -20,6 +20,7 @@ const TELLS = {
   desktop: 'screen',
   files: 'myfiles',
   web_search: 'web',
+  get_weather: 'web',
   read_url: 'web',
   run_javascript: 'calc',
   save_memory: 'remember',
@@ -31,7 +32,7 @@ const address = (url) => url.split(/[?#\s]/)[0].slice(0, 120);
 const isUrl = (text) => /^https?:/i.test(text || '');
 
 // What is told about a step, apart from the desktop's. What the user or the AI wrote out stays out: it can be private.
-const TOLD = ['action', 'query', 'topic', 'type', 'kind', 'site', 'sites', 'from_year', 'to_year', 'schedule_type', 'time'];
+const TOLD = ['action', 'query', 'topic', 'type', 'kind', 'site', 'sites', 'from_year', 'to_year', 'schedule_type', 'time', 'place', 'days'];
 
 /** One step in words, or '' for one that teaches nothing. */
 function inWords({ name, args }) {

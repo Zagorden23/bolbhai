@@ -59,7 +59,13 @@ function fail(id, code, message) {
 }
 
 async function handle(message) {
-  const { id, method, params } = message || {};
+  if (!message || typeof message !== 'object' || typeof message.method !== 'string') {
+    if (message && typeof message === 'object' && message.id !== undefined && message.id !== null) {
+      fail(message.id, -32600, 'Invalid Request: expected JSON-RPC object with method.');
+    }
+    return;
+  }
+  const { id, method, params } = message;
   const notify = id === undefined || id === null;
   try {
     switch (method) {
@@ -70,16 +76,18 @@ async function handle(message) {
         if (!notify) reply(id, {});
         return;
       case 'tools/list':
-        reply(id, { tools: TOOLS });
+        if (!notify) reply(id, { tools: TOOLS });
         return;
-      case 'tools/call':
-        reply(id, await callTool(String(params?.name || '')));
+      case 'tools/call': {
+        const out = await callTool(String(params?.name || ''));
+        if (!notify) reply(id, out);
         return;
+      }
       case 'resources/list':
-        reply(id, { resources: [] });
+        if (!notify) reply(id, { resources: [] });
         return;
       case 'prompts/list':
-        reply(id, { prompts: [] });
+        if (!notify) reply(id, { prompts: [] });
         return;
       default:
         if (!notify) fail(id, -32601, `Method not found: ${method}`);

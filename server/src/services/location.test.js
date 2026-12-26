@@ -23,6 +23,11 @@ test('normalizeLocation validates bounds and strips invalid coordinates', () => 
   assert.deepEqual([ok.lat, ok.lon, ok.accuracy, ok.label, ok.source], [22.57265, 88.3639, 25, 'Kolkata, West Bengal, India', 'gps']);
   assert.equal(normalizeLocation({ lat: 95, lon: 10 }), null);
   assert.equal(normalizeLocation({ lat: 22, lon: 200 }), null);
+  assert.equal(normalizeLocation({ lat: '', lon: '' }), null);
+  assert.equal(normalizeLocation({ lat: '   ', lon: '   ' }), null);
+  assert.equal(normalizeLocation({ lat: false, lon: true }), null);
+  assert.equal(normalizeLocation({ lat: 22.57, lon: 88.36, accuracy: '' }).accuracy, null);
+  assert.equal(normalizeLocation({ lat: 22.57, lon: 88.36, accuracy: null }).accuracy, null);
   assert.equal(normalizeLocation(null), null);
 });
 

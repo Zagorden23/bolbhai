@@ -56,7 +56,10 @@ export function pollForCommand(deviceId, info, res) {
   // Two bridges with one token would push each other out without end: the one that started last stays.
   if (info.boot && s.retired.has(info.boot)) return res.status(409).json({ error: 'This device has been connected again since.' });
   const restarted = s.info?.boot !== info.boot;
-  if (restarted && s.info?.boot) s.retired.add(s.info.boot);
+  if (restarted && s.info?.boot) {
+    s.retired.add(s.info.boot);
+    while (s.retired.size > 50) s.retired.delete(s.retired.values().next().value);
+  }
   s.lastSeen = Date.now();
   s.info = info;
   if (restarted) {
@@ -226,9 +229,24 @@ export function deliverDesktopEvents(deviceId, body) {
   return true;
 }
 
+export function isRetiredBoot(deviceId, boot) {
+  if (!boot) return false;
+  return Boolean(bridges.get(String(deviceId))?.retired.has(boot));
+}
+
 export function forgetBridge(deviceId) {
   const s = bridges.get(String(deviceId));
-  if (s?.waiter && !s.waiter.res.headersSent) s.waiter.res.status(204).end();
+  if (s) {
+    if (s.waiter) {
+      clearTimeout(s.waiter.timer);
+      if (!s.waiter.res.headersSent) s.waiter.res.status(204).end();
+      s.waiter = null;
+    }
+    for (const p of [...s.pending.values()]) {
+      p.fail(new Error('That computer was disconnected.'));
+    }
+    s.queue.length = 0;
+  }
   bridges.delete(String(deviceId));
 }
 

@@ -1,4 +1,4 @@
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
@@ -25,14 +25,26 @@ filesRouter.get(
     const gone = new AbortController();
     res.on('close', () => gone.abort());
     const file = await safeFetch(url, { signal: gone.signal, timeoutMs: 60_000, maxRedirects: 5, headers: { Accept: '*/*' } }).catch(() => null);
+    if (gone.signal.aborted) {
+      await file?.res.body?.cancel().catch(() => {});
+      return;
+    }
     const size = Number(file?.res.headers.get('content-length') || 0);
-    if (!file?.res.ok || !size || size > MAX_BYTES || /html/i.test(file.res.headers.get('content-type') || '')) {
-      await file?.res.body?.cancel();
+    if (!file?.res.ok || !file.res.body || !size || size > MAX_BYTES || /html/i.test(file.res.headers.get('content-type') || '')) {
+      await file?.res.body?.cancel().catch(() => {});
       return res.redirect(url);
     }
     res.attachment(name);
     res.setHeader('Cache-Control', 'private, no-store');
     if (!file.res.headers.get('content-encoding')) res.setHeader('Content-Length', size);
-    await pipeline(Readable.fromWeb(file.res.body), res).catch(() => res.destroy());
+    let sent = 0;
+    const cap = new Transform({
+      transform(chunk, _enc, cb) {
+        sent += chunk.length;
+        if (sent > MAX_BYTES) return cb(new Error('File exceeded size limit.'));
+        return cb(null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(file.res.body), cap, res).catch(() => res.destroy());
   }),
 );

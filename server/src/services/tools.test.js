@@ -1,7 +1,12 @@
 import { test, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import dns from 'node:dns/promises';
+import { EventEmitter } from 'node:events';
+import tls from 'node:tls';
 import { executeTool, TOOL_SPECS } from './tools.js';
+import { Schedule } from '../models/Schedule.js';
+import { assertPublicUrl, isPrivateIp } from '../utils/web.js';
+import { computeNextRun } from '../utils/scheduleUtils.js';
 import { TOOL_COUNT } from '../../../client/src/lib/utils.js';
 
 const realFetch = globalThis.fetch;
@@ -18,6 +23,11 @@ const runJs = async (code) => {
 /** Both search services are at their limit, and the sources behind them answer from here. `bing` gets the wording and returns the titles of the pages. */
 function stubSearch(bing, { wiki = [], news = [] } = {}) {
   mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
+  mock.method(tls, 'connect', () => {
+    const socket = new EventEmitter();
+    setImmediate(() => socket.emit('error', new Error('stubbed tls')));
+    return socket;
+  });
   const asked = [];
   globalThis.fetch = async (url) => {
     const u = new URL(url);
@@ -142,7 +152,60 @@ test('create_schedule: "08:30 PM" is rejected as not-24h, and run_at without an 
   const bad = await executeTool('create_schedule', { title: 't', prompt: 'p', schedule_type: 'daily', time: '08:30 PM', timezone: 'Asia/Kolkata' }, { mode: 'agent', user: { _id: 'u1' } });
   assert.equal(bad.isError, true);
   assert.match(bad.display.error || JSON.parse(bad.content).error, /24-hour/);
-  // run_at without an offset must not fail with a timezone/format error
-  const once = await executeTool('create_schedule', { title: 't', prompt: 'p', schedule_type: 'once', run_at: '2027-01-05T09:00:00', timezone: 'Asia/Kolkata' }, { mode: 'agent', user: { _id: 'u1' } });
-  assert.ok(!once.isError || !/timezone|format|invalid/i.test((once.display.error || JSON.parse(once.content || '{}').error || '')), String(once.display.error || once.content));
+  let saved = null;
+  mock.method(Schedule, 'countDocuments', async () => 0);
+  mock.method(Schedule, 'create', async (doc) => {
+    saved = doc;
+    return { _id: 's1', ...doc, toPublic: () => ({ id: 's1', ...doc }) };
+  });
+  const year = new Date().getUTCFullYear() + 1;
+  const once = await executeTool('create_schedule', { title: 't', prompt: 'p', schedule_type: 'once', run_at: `${year}-01-05T09:00:00`, timezone: 'Asia/Kolkata' }, { mode: 'agent', user: { _id: 'u1' } });
+  assert.equal(once.isError, false, String(once.content));
+  assert.equal(saved.runAt.toISOString(), `${year}-01-05T03:30:00.000Z`);
+});
+
+test('SSRF guards block IPv6 bypass encodings while keeping public IPv4/IPv6 ranges allowed', async () => {
+  for (const blocked of [
+    '::1',
+    '::127.0.0.1',
+    '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+    '::ffff:0:127.0.0.1',
+    '64:ff9b::169.254.169.254',
+    '64:ff9b:1::10.0.0.1',
+    '2001:0000::1',
+    '2002:7f00:0001::',
+    'fec0::1',
+    '100::1',
+    '169.254.169.254',
+    '192.0.2.1',
+    '198.51.100.1',
+    '203.0.113.1',
+  ]) {
+    assert.equal(isPrivateIp(blocked), true, `expected private: ${blocked}`);
+  }
+  for (const allowed of ['93.184.216.34', '192.0.1.1', '198.51.99.1', '203.0.114.1', '2606:4700:4700::1111']) {
+    assert.equal(isPrivateIp(allowed), false, `expected public: ${allowed}`);
+  }
+  await assert.rejects(assertPublicUrl(new URL('http://[::127.0.0.1]/')), (err) => /blocked/i.test(err.message) && err.final === true);
+  await assert.rejects(assertPublicUrl(new URL('https://user:secret@example.com/')), (err) => /credentials/i.test(err.message) && err.final === true);
+  await assert.rejects(assertPublicUrl(new URL('http://[64:ff9b::169.254.169.254]/latest/meta-data/')), /blocked/i);
+});
+
+test('computeNextRun preserves wall-clock time across DST spring-forward transitions', () => {
+  // 2026-03-08 02:00 is US spring-forward in America/New_York (02:00 -> 03:00).
+  // Daily 02:30 scheduled on 2026-03-08 should NOT permanently drift to 03:30 on 2026-03-09.
+  const next = computeNextRun({ type: 'daily', time: '02:30', timezone: 'America/New_York' }, new Date('2026-03-08T08:00:00Z'));
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(next);
+  const by = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  assert.deepEqual([by.year, by.month, by.day, by.hour, by.minute], ['2026', '03', '09', '02', '30']);
+});
+
+test('unattended Autopilot blocks ask_sign_in and karjak_cursor_action directly', async () => {
+  const signIn = await executeTool('ask_sign_in', { url: 'https://example.com', site: 'Example' }, { mode: 'agent', unattended: true, user: { _id: 'u1' } });
+  assert.equal(signIn.isError, true);
+  assert.match(signIn.content, /unattended/i);
+  const cursor = await executeTool('karjak_cursor_action', { action: 'click', x: 500, y: 500 }, { mode: 'act', unattended: true, user: { _id: 'u1' } });
+  assert.equal(cursor.isError, true);
+  assert.match(cursor.content, /unattended/i);
 });

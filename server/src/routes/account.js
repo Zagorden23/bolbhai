@@ -21,6 +21,8 @@ import { allCatalogModels, modelChoice } from '../services/providers.js';
 import { EFFORTS, SPEEDS } from '../services/effort.js';
 import { VOICES } from '../services/voice.js';
 import { cloudAvailable, eraseCloud, syncCloudLocation } from '../services/cloudComputer.js';
+import { forgetBridge, stopRuns } from '../services/desktopBridge.js';
+import { cancelApprovalsForUser } from '../services/safetyGate.js';
 import { normalizeLocation, reverseGeocode } from '../services/location.js';
 import { COMPUTER_MODES } from '../services/computers.js';
 import { log } from '../utils/logger.js';
@@ -190,6 +192,10 @@ accountRouter.delete(
       throw new HttpError(400, 'Type DELETE to confirm erasing your account.');
     }
     const uid = req.user._id;
+    stopRuns(uid);
+    cancelApprovalsForUser(uid);
+    const ownedDevices = await Device.find({ userId: uid }).select('_id').lean();
+    for (const d of ownedDevices) forgetBridge(d._id);
     // If Azure cannot be reached right now, its own rules still pause and then erase that computer.
     await eraseCloud(req.user).catch((err) => log.warn(`Cloud computer not erased with its account: ${err?.message}`));
     await Promise.all([

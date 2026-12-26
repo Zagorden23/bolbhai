@@ -35,15 +35,24 @@ export async function examine(model) {
   const system = `You are BolBhai, an assistant that does the work for the user with tools. Take the tool that is made for the job and fill it in exactly as the user asks. Answer in the user's language. Today is ${new Date().toDateString()}.`;
   let right = 0;
   let limited = false;
+  let failed = false;
   const watched = {
     ...model,
     fetch: async (...request) => {
-      const res = await fetch(...request);
-      limited = res.status === 429;
-      return res;
+      try {
+        const res = await fetch(...request);
+        failed = !res.ok;
+        limited = res.status === 429;
+        return res;
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
     },
   };
   for (const [ask, isRight] of EXAM) {
+    failed = false;
+    limited = false;
     const got = { text: '', calls: [] };
     const messages = [{ role: 'system', content: system }, ...(Array.isArray(ask) ? ask : [{ role: 'user', content: ask }])];
     try {
@@ -53,7 +62,7 @@ export async function examine(model) {
         if (ev.type === 'done') got.calls = ev.toolCalls;
       }
     } catch (err) {
-      if (limited || err?.name !== 'AbortError') throw err; // else it had its minute and gave no answer, which is a wrong one
+      if (failed || limited || err?.name !== 'AbortError') throw err; // else it had its minute and gave no answer, which is a wrong one
     }
     got.calls = got.calls.map(({ function: f }) => {
       try {

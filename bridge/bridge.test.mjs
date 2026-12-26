@@ -221,6 +221,15 @@ test('files: finds by words in any order, lists, counts, and moves without overw
   assert.deepEqual([facts.kind, facts.files, facts.size, facts.complete], ['folder', 1, 2000, true]);
 
   await assert.rejects(fileAction({ op: 'move', path: path.join(dir, 'notes.txt'), to: path.join(dir, 'other.txt') }), /already/);
+  await assert.rejects(fileAction({ op: 'move', path: path.join(dir, 'notes.txt'), to: path.join(process.env.SystemRoot || 'C:\\Windows', 'evil.txt') }), /protected/);
+  await assert.rejects(fileAction({ op: 'facts', path: path.join(dir, 'notes.txt'), change: true, to: path.join(process.env.ProgramFiles || 'C:\\Program Files', 'evil.txt') }), /protected/);
+  const moveFacts = await fileAction({ op: 'facts', path: path.join(dir, 'notes.txt'), change: true, to: path.join(dir, 'games', '..', 'renamed.txt') });
+  assert.equal(path.basename(moveFacts.to), 'renamed.txt');
+  assert.ok(!moveFacts.to.includes('..'));
+  const progChild = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Common Files');
+  if (existsSync(progChild)) {
+    await assert.rejects(fileAction({ op: 'facts', path: progChild, change: true }), /protected/);
+  }
   await fileAction({ op: 'move', path: path.join(dir, 'notes.txt'), to: path.join(dir, 'renamed.txt') });
   assert.ok(existsSync(path.join(dir, 'renamed.txt')) && !existsSync(path.join(dir, 'notes.txt')));
 });
@@ -240,8 +249,9 @@ test('files: a document from the web lands in Downloads under a free name, and n
   const web = http.createServer((req, res) => res.end(req.url === '/page' ? '<html>Are you a person?</html>' : req.url === '/setup' ? 'MZ program' : '%PDF-1.7 hello'));
   await new Promise((ready) => web.listen(0, '127.0.0.1', ready));
   t.after(() => web.close());
-  const save = (page, name) => fileAction({ op: 'download', url: `http://127.0.0.1:${web.address().port}/${page}`, name }, { downloads });
+  const save = (page, name) => fileAction({ op: 'download', url: `http://127.0.0.1:${web.address().port}/${page}`, name }, { downloads, allowLocal: true });
 
+  await assert.rejects(fileAction({ op: 'download', url: `http://127.0.0.1:${web.address().port}/book`, name: 'book.pdf' }, { downloads }), /blocked/);
   assert.equal(path.basename((await save('book', 'Class 10: Science.pdf')).path), 'Class 10  Science.pdf');
   assert.equal(path.basename((await save('book', 'Class 10: Science.pdf')).path), 'Class 10  Science (1).pdf', 'the first one is not overwritten');
   assert.equal(path.basename((await save('book', '..\\..\\Startup\\run.bat')).path), 'Startup run.bat.pdf', 'only ever a document in this folder');

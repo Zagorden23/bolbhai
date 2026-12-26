@@ -199,24 +199,24 @@ export default function Insights() {
   const [measureId, setMeasureId] = useState('minutes');
   const [asTable, setAsTable] = useState(false);
   const [loading, setLoading] = useState(false);
-  const loadingRef = useRef(false);
+  const reqRef = useRef(0);
   const measure = MEASURES.find((m) => m.id === measureId);
 
   const load = useCallback(async () => {
-    if (loadingRef.current) return; // a second click while one refresh is already running changes nothing
-    loadingRef.current = true;
+    const seq = ++reqRef.current;
     setLoading(true);
     const timezone = encodeURIComponent(localTimezone());
     try {
       const [insights, habits] = await Promise.all([api.get(`/insights?timezone=${timezone}&day=${day}`), api.get(`/insights/habits?timezone=${timezone}`)]);
+      if (reqRef.current !== seq) return;
       setData(insights);
       setLearned(habits);
       setError('');
     } catch (err) {
+      if (reqRef.current !== seq) return;
       setError(err?.message || 'Please try again.');
     } finally {
-      loadingRef.current = false;
-      setLoading(false);
+      if (reqRef.current === seq) setLoading(false);
     }
   }, [day]);
 
@@ -340,30 +340,32 @@ export default function Insights() {
             {!data ? (
               <div className="bar-loading" aria-hidden="true" />
             ) : asTable ? (
-              <div className="insight-table">
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">Hour</th>
-                      {MEASURES.map((m) => (
-                        <th key={m.id} scope="col">
-                          {m.id === 'minutes' ? 'Minutes active' : m.label}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.hours.map((h) => (
-                      <tr key={h.hour}>
-                        <th scope="row">{hourLabel(h.hour)}</th>
+              <SectionBoundary>
+                <div className="insight-table">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">Hour</th>
                         {MEASURES.map((m) => (
-                          <td key={m.id}>{num(h[m.id])}</td>
+                          <th key={m.id} scope="col">
+                            {m.id === 'minutes' ? 'Minutes active' : m.label}
+                          </th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {(Array.isArray(data.hours) ? data.hours : []).map((h) => (
+                        <tr key={h.hour}>
+                          <th scope="row">{hourLabel(h.hour)}</th>
+                          {MEASURES.map((m) => (
+                            <td key={m.id}>{num(h[m.id])}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </SectionBoundary>
             ) : (
               <SectionBoundary>
                 <BarChart bars={hours} unit={measure.unit} label={`${measure.label} by hour`} />

@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react';
 import IdleGuard, { endReports } from '../components/IdleGuard.jsx';
 import { api } from '../lib/api.js';
-import { voiceCall } from '../lib/utils.js';
+import { stopSpeaking, voiceCall } from '../lib/utils.js';
 
 const AppContext = createContext(null);
 
@@ -118,6 +119,7 @@ export function AppProvider({ children }) {
   );
 
   const logout = useCallback(async () => {
+    stopSpeaking();
     try {
       await endReports();
       await api.post('/auth/logout');
@@ -166,22 +168,25 @@ export function AppProvider({ children }) {
     <AppContext.Provider value={value}>
       {children}
       {user ? <IdleGuard onIdle={onIdle} /> : null}
-      <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.type}`}>
-            <span className="toast-icon" aria-hidden="true">
-              {t.type === 'success' ? <CheckCircle2 size={17} /> : t.type === 'error' || t.type === 'warning' ? <AlertTriangle size={17} /> : <Info size={17} />}
-            </span>
-            <div className="toast-body">
-              {t.title ? <strong>{t.title}</strong> : null}
-              <span>{t.message}</span>
+      {createPortal(
+        <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
+          {toasts.map((t) => (
+            <div key={t.id} className={`toast toast-${t.type}`}>
+              <span className="toast-icon" aria-hidden="true">
+                {t.type === 'success' ? <CheckCircle2 size={17} /> : t.type === 'error' || t.type === 'warning' ? <AlertTriangle size={17} /> : <Info size={17} />}
+              </span>
+              <div className="toast-body">
+                {t.title ? <strong>{t.title}</strong> : null}
+                <span>{t.message}</span>
+              </div>
+              <button type="button" className="toast-close" onClick={() => dismissToast(t.id)} aria-label="Dismiss notification">
+                <X size={14} />
+              </button>
             </div>
-            <button type="button" className="toast-close" onClick={() => dismissToast(t.id)} aria-label="Dismiss notification">
-              <X size={14} />
-            </button>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>,
+        document.body,
+      )}
     </AppContext.Provider>
   );
 }

@@ -79,3 +79,14 @@ test('MCP reports an unknown tool as a tool error, not a crash', async () => {
   assert.equal(lines[0].result.isError, true);
   assert.match(lines[0].result.content[0].text, /Unknown tool "bolbhai_click"/);
 });
+
+test('MCP emits no response for JSON-RPC notifications across list methods', async () => {
+  const { lines } = await ask([
+    { jsonrpc: '2.0', method: 'tools/list' },
+    { jsonrpc: '2.0', method: 'resources/list' },
+    { jsonrpc: '2.0', method: 'prompts/list' },
+    { jsonrpc: '2.0', id: 10, method: 'ping' },
+  ]);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].id, 10);
+});

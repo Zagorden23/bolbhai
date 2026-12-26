@@ -186,12 +186,14 @@ export async function followRun(runId, { signal, onEvent, first = null, unsent =
   let failures = 0;
   const take = (event) => {
     seen += 1;
+    failures = 0;
     if (event.type === 'done') done = true;
     onEvent?.(event);
   };
 
   while (true) {
     if (res) {
+      const before = seen;
       try {
         await readEvents(res, take);
       } catch {
@@ -200,12 +202,15 @@ export async function followRun(runId, { signal, onEvent, first = null, unsent =
       if (signal?.aborted) throw stopped();
       if (done) return;
       res = null;
+      if (seen === before) {
+        failures += 1;
+        if (failures > (unsent ? 2 : 20)) throw unsent || new ApiError('The live connection was lost. Please try again.', 0, 'stream_interrupted');
+      }
       onEvent?.({ type: 'status', message: 'Reconnecting…' });
     }
     await untilAwake(Math.min(8000, 500 * 2 ** failures), signal);
     try {
       res = await openRun(`/api/chat/runs/${runId}?after=${seen}`, { signal });
-      failures = 0;
       onEvent?.({ type: 'status', message: '' });
     } catch (err) {
       if (err.name === 'AbortError' || err.status === 401) throw err;

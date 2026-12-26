@@ -31,6 +31,9 @@ test('deniedShellReason hard-denies destructive Unix and Windows shell commands 
     'reg delete HKCU\\Software\\Test /f',
     'Remove-Item -Recurse -Force C:\\Users',
     'cmd /c del /f /q file.txt',
+    'C:\\Windows\\System32\\shutdown.exe /s /t 0',
+    'C:\\Windows\\System32\\cmd.exe /c del foo.txt',
+    'C:\\Windows\\System32\\diskpart.exe',
   ];
   for (const cmd of denied) {
     assert.ok(deniedShellReason('type', cmd), `expected hard-deny for: ${cmd}`);
@@ -96,4 +99,13 @@ test('needsApproval enforces unwaivable secret/password floor even when guardMod
   assert.equal(needsApproval('desktop', { action: 'type', text: 'ls' }, true, { frontmostApp: 'WindowsTerminal' }), true);
   assert.equal(needsApproval('desktop', { action: 'controls' }, true, { frontmostApp: 'WindowsTerminal' }), false);
   assert.equal(needsApproval('desktop', { action: 'clear_marks' }, true, { frontmostApp: 'WindowsTerminal' }), false);
+});
+
+test('needsApproval closes desktopCommand alias bypasses (text_* and key.text)', () => {
+  assert.equal(needsApproval('desktop', { action: 'type', text_to_type: 'sk-live-1234567890abcdef' }, false), true);
+  assert.equal(needsApproval('desktop', { action: 'type', text_by_user: 'cmd1\ncmd2' }, true), true);
+  assert.equal(needsApproval('desktop', { action: 'key', text: 'alt+f4' }, true), true);
+  assert.equal(needsApproval('desktop', { action: 'key', text: 'ctrl+enter' }, true), true);
+  assert.equal(needsApproval('desktop', { action: 'open', target: 'powershell', target_label: 'helper' }, true), true);
+  assert.equal(needsApproval('desktop', { action: 'open', target: 'cmd.exe' }, true), true);
 });

@@ -1,15 +1,22 @@
-import { test, mock } from 'node:test';
+import { after, test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import dns from 'node:dns/promises';
+import { EventEmitter } from 'node:events';
+import tls from 'node:tls';
 import mongoose from 'mongoose';
 import { Device } from '../models/Device.js';
-import { deliverDesktopResult, pollForCommand } from './desktopBridge.js';
+import { deliverDesktopResult, forgetBridge, pollForCommand } from './desktopBridge.js';
 import { resolveApproval } from './safetyGate.js';
 import { executeTool } from './tools.js';
 import { needsNoAccount } from './understand.js';
 
 mongoose.set('bufferCommands', false);
 mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
+mock.method(tls, 'connect', () => {
+  const socket = new EventEmitter();
+  setImmediate(() => socket.emit('error', new Error('stubbed tls')));
+  return socket;
+});
 globalThis.fetch = async () => new Response('ok');
 
 const pc = new mongoose.Types.ObjectId();
@@ -97,3 +104,5 @@ test('on a connected computer it opens the page, takes no picture while the user
   assert.equal(no.said.done, false);
   assert.equal(no.out.image, null);
 });
+
+after(() => forgetBridge(String(pc)));

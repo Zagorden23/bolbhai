@@ -374,29 +374,31 @@ export async function assetParts(assets, signal) {
   for (const asset of assets) {
     const mime = String(asset.mime || '').toLowerCase();
     const data = asset.data || Buffer.alloc(0);
+    const displayName = asset.earlier ? `${asset.name} (sent earlier in this chat)` : asset.name;
     const textExt = /\.([a-z0-9]+)$/i.exec(String(asset.name || ''))?.[1].toLowerCase();
     const isText =
+      asset.kind === 'text' ||
       mime.startsWith('text/') ||
       /json|csv|xml|javascript|markdown/.test(mime) ||
       ['txt','md','csv','json','js','jsx','ts','tsx','py','html','css','xml','yaml','yml','log','ini','toml','cfg','sh','bat','rb','go','rs','java','kt','swift','c','cpp','h','hpp','sql','graphql'].includes(textExt);
     if (mime.startsWith('image/')) {
       if (data.length) {
         images.push({ mimeType: asset.mime, data: data.toString('base64') });
-        text.push(`- Image: ${asset.name} (${asset.source === 'screen' ? 'live screen capture' : 'uploaded image'}) — inspect it carefully.`);
+        text.push(`- Image: ${displayName} (${asset.source === 'screen' ? 'live screen capture' : 'uploaded image'}) — inspect it carefully.`);
       } else {
-        text.push(`- Image attached: ${asset.name} (it is empty).`);
+        text.push(`- Image attached: ${displayName} (it is empty).`);
       }
     } else if (isText) {
-      text.push(`- File: ${asset.name}\n\`\`\`\n${truncate(data.toString('utf8'), room)}\n\`\`\``);
+      text.push(`- File: ${displayName}\n\`\`\`\n${truncate(data.toString('utf8'), room)}\n\`\`\``);
     } else if (isDocument(data, mime)) {
       const read = await readDocument(data, { maxChars: room, user: asset.userId, signal }).catch((err) => ({ error: err.message }));
       text.push(
         read.error
-          ? `- File attached: ${asset.name}. Its text could not be read: ${read.error}`
-          : `- File: ${asset.name}${read.pages ? ` (${read.pages} ${read.unit}${read.pages === 1 ? '' : 's'})` : ''}\n\`\`\`\n${read.text}\n\`\`\``,
+          ? `- File attached: ${displayName}. Its text could not be read: ${read.error}`
+          : `- File: ${displayName}${read.pages ? ` (${read.pages} ${read.unit}${read.pages === 1 ? '' : 's'})` : ''}\n\`\`\`\n${read.text}\n\`\`\``,
       );
     } else {
-      text.push(`- File attached: ${asset.name} (${asset.mime || 'binary'}, ${asset.size || data.length} bytes).`);
+      text.push(`- File attached: ${displayName} (${asset.mime || 'binary'}, ${asset.size || data.length} bytes).`);
     }
   }
   return { text, images };
@@ -736,7 +738,7 @@ export async function runAgent({
 
       // Human-in-the-Loop Safety Gate for sensitive actions. In an Autopilot run nobody is there to agree, so nothing is
       // deleted then. An email is all right: it only reaches the user's own inbox.
-      const ask = !(unattended && name === 'send_email') && needsApproval(name, args, guardMode);
+      const ask = !(unattended && name === 'send_email') && needsApproval(name, args, guardMode, ctx);
       if (ask && unattended) {
         refuse('Needs the approval of the user', 'This needs the approval of the user, and nobody is there in an automatic run. Leave it, and tell them in your answer.');
         continue;
@@ -895,7 +897,7 @@ export async function runAgent({
   if (dead.length && status === 'done') correct(`${dead.length === 1 ? 'this link does' : 'these links do'} not work: ${dead.join(', ')}`);
 
   if (status === 'done' && !blocks.some((b) => b.type === 'text' && b.text.trim()) && !error) {
-    if (steps === 0) {
+    if (!blocks.some((b) => b.type === 'tool')) {
       // The model gave no answer at all: try another model instead of pretending success.
       status = 'error';
       error = 'The model gave no answer.';

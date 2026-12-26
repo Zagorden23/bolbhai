@@ -1,4 +1,4 @@
 mock:
-  command: 'npm test'
+  command: 'npm run test:coverage'
   local: true
   recordRequests: false

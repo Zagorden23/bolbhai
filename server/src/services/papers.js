@@ -226,7 +226,7 @@ export async function implFindPapers(args, ctx) {
   const { groups, notes } = askedPublishers(args.sites);
   const { signal } = ctx;
 
-  const key = JSON.stringify([!!ctx.unattended, topic.toLowerCase(), from, to, count, free, groups.map((g) => g[0].site)]);
+  const key = JSON.stringify([!!ctx.unattended, topic.toLowerCase(), from, to, count, free, groups.map((g) => g.map((p) => p.id).join('+')), notes]);
   const known = kept.get(key);
   if (known && Date.now() - known.at < 6 * 3600_000) return known.result;
 

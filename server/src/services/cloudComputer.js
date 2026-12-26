@@ -258,6 +258,8 @@ export async function pauseCloud(user) {
 
 export async function eraseCloud(user) {
   const uid = String(user._id);
+  // Wait for any in-flight start so it cannot create an orphaned sandbox after account deletion.
+  if (starting.has(uid)) await starting.get(uid).catch(() => {});
   const s = await load(uid);
   if (!s) return;
   await azure('DELETE', `/sandboxes/${s.sandboxId}`).catch((err) => {
@@ -401,6 +403,11 @@ export async function sweepCloud(now = Date.now()) {
 
 let sweeper = null;
 export function startCloudSweeper() {
-  if (cloudAvailable()) sweeper = setInterval(sweepCloud, 60_000);
+  if (sweeper || !cloudAvailable()) return;
+  sweeper = setInterval(sweepCloud, 60_000);
+  sweeper.unref?.();
 }
-export const stopCloudSweeper = () => clearInterval(sweeper);
+export function stopCloudSweeper() {
+  if (sweeper) clearInterval(sweeper);
+  sweeper = null;
+}

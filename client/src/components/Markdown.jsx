@@ -57,10 +57,10 @@ const components = {
   ),
 };
 
-/** Writes the product name in bold italic, except inside code, links and longer words. */
+/** Writes the product name in bold italic, except inside code, URLs, links and longer words. */
 const brandify = (text) =>
   text
-    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`|https?:\/\/[^\s)>\]]+)/)
     .map((part, i) => (i % 2 ? part : part.replace(/(?<![\w*@/.-])BolBhai(?![\w*@/-]|\.\w)/g, '***BolBhai***')))
     .join('');
 

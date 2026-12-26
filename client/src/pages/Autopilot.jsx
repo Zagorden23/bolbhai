@@ -194,7 +194,10 @@ function AutomationModal({ editing, template, meta, mailConfigured, notify, onCl
   const [saving, setSaving] = useState(false);
   const tzOptions = useMemo(() => timezoneOptions(form.timezone), [form.timezone]);
   const models = meta?.models || [];
-  const modes = meta?.modes?.length ? meta.modes : MODE_FALLBACK;
+  const modes = useMemo(() => {
+    const list = (meta?.modes || []).filter((m) => Object.hasOwn(MODE_LABEL, m.id));
+    return list.length ? list : MODE_FALLBACK;
+  }, [meta?.modes]);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
 
   const setType = (next) => {
@@ -619,11 +622,13 @@ export default function Autopilot() {
   );
 
   useEffect(() => {
+    document.title = 'Autopilot · BolBhai';
     aliveRef.current = true;
     refresh();
     api.get('/meta/status').then((s) => aliveRef.current && setStatus(s)).catch(() => {});
     const t = setInterval(() => refresh({ silent: true }), 15000);
     return () => {
+      document.title = 'BolBhai — The autonomous AI workspace';
       aliveRef.current = false;
       clearInterval(t);
       for (const timer of timersRef.current.values()) clearInterval(timer);

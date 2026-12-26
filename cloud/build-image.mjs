@@ -20,20 +20,20 @@ const box = await azure('POST', '/sandboxes', {
 console.log('Building in', box.id, box.resources);
 try {
   const b64 = Buffer.from(setup).toString('base64');
-  await runIn(box.id, 'sh', ['-c', `echo ${b64} | base64 -d > /root/s.sh; nohup bash /root/s.sh > /root/s.log 2>&1 & echo ok`], { user: 'root' });
+  await runIn(box.id, 'sh', ['-c', `echo ${b64} | base64 -d > /root/s.sh && nohup bash /root/s.sh > /root/s.log 2>&1 & echo $! > /root/s.pid && echo ok`], { user: 'root' });
   for (let i = 0; ; i += 1) {
     await sleep(10_000);
-    const state = await runIn(box.id, 'sh', ['-c', 'tail -n 1 /root/s.log; pgrep -f "bash /root/[s].sh" >/dev/null && echo BUSY || echo STOPPED'], { user: 'root' });
+    const state = await runIn(box.id, 'sh', ['-c', 'tail -n 1 /root/s.log; grep -qx BOLBHAI_IMAGE_READY /root/s.log && echo BOLBHAI_IMAGE_READY || (kill -0 "$(cat /root/s.pid 2>/dev/null)" 2>/dev/null && echo BUSY || echo STOPPED)'], { user: 'root' });
     if (state.includes('BOLBHAI_IMAGE_READY')) break;
     if (state.includes('STOPPED') || i > 60) throw new Error(`Setup failed: ${await runIn(box.id, 'tail', ['-n', '15', '/root/s.log'], { user: 'root' })}`);
     if (i % 3 === 0) console.log('…', state.split('\n')[0].slice(0, 100));
   }
-  await runIn(box.id, 'rm', ['-f', '/root/s.sh', '/root/s.log'], { user: 'root' });
+  await runIn(box.id, 'rm', ['-f', '/root/s.sh', '/root/s.log', '/root/s.pid'], { user: 'root' });
   const { diskImage } = await azure('POST', `/sandboxes/${box.id}/commit`, { labels: { app: 'bolbhai', name: 'desk' } }, { timeoutMs: 180_000 });
   // Azure deletes saved images after 30 days unless told otherwise.
   const kept = await azure('POST', `/diskimages/${diskImage.id}/lifecycle`, { lifecycle: { autoDeletePolicy: { enabled: false } } });
   console.log(`CLOUD_IMAGE_ID=${diskImage.id}`, `${diskImage.sizeInMB} MB`, JSON.stringify(kept.lifecycle ?? kept));
 } finally {
-  await azure('DELETE', `/sandboxes/${box.id}`);
+  await azure('DELETE', `/sandboxes/${box.id}`).catch(() => {});
 }
 process.exit(0);

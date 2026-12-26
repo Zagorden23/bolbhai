@@ -44,7 +44,9 @@ const NUMBERS = 'zero one two three four five six seven eight nine ten eleven tw
 /** Signs up or in like the pages do: the captcha (its question in words), the password, then the code, which the answer shows without a mail service. */
 async function enter(path, body) {
   const { id, question } = (await api('/api/auth/captcha?kind=words')).data;
-  const [, a, b] = /(\w+) plus (\w+)/.exec(question).map((word) => NUMBERS.indexOf(word));
+  const match = /(\w+) plus (\w+)/.exec(question || '');
+  if (!match) throw new Error(`Captcha words unavailable: ${JSON.stringify(question)}`);
+  const [, a, b] = match.map((word) => NUMBERS.indexOf(word));
   const { pass } = (await api('/api/auth/captcha', { method: 'POST', body: { id, answer: String(a + b) } })).data;
   const step = await api(path, { method: 'POST', body: { ...body, captcha: pass } });
   if (!step.data.ticket) return step;
@@ -237,7 +239,7 @@ async function main() {
   const future = new Date(Date.now() + 3600_000).toISOString();
   const sched = await api('/api/schedules', {
     method: 'POST',
-    body: { title: 'Smoke Autopilot', prompt: 'Reply with exactly: Autopilot check OK. Do not call any tools.', type: 'once', runAt: future, timezone: 'Asia/Kolkata', mode: 'chat', model: 'gemini-3.1-flash-lite' },
+    body: { title: 'Smoke Autopilot', prompt: 'Reply with exactly: Autopilot check OK. Do not call any tools.', type: 'once', runAt: future, timezone: 'Asia/Kolkata', mode: 'chat', model: 'gemini-helium' },
   });
   ok('schedule create', sched.status === 201 && sched.data.schedule?.nextRunAt, JSON.stringify(sched.data));
   const schedId = sched.data.schedule?.id;
@@ -264,7 +266,7 @@ async function main() {
   const chat2 = await sseChat({
     message: 'Use web_search for "ISRO latest mission 2026" and then use run_javascript to compute 17*23. Reply with the number and one cited line about ISRO.',
     mode: 'agent',
-    model: 'gemini-3.1-flash-lite',
+    model: 'gemini-helium',
     effort: 'low',
     timezone: 'UTC',
   });

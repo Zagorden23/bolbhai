@@ -2,20 +2,50 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
+// Tracks stacked modals so Escape only dismisses the topmost dialog and body scroll lock restores cleanly.
+const openModals = [];
+let savedOverflow = '';
+
 export default function Modal({ open = true, onClose, title, subtitle, children, size = 'md', className = '', footer = null, hideClose = false }) {
   const panelRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return undefined;
+    const prevFocus = document.activeElement;
+    const token = Symbol('modal');
+    if (openModals.length === 0) {
+      savedOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+    openModals.push(token);
     const onKey = (e) => {
+      if (openModals[openModals.length - 1] !== token) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose?.();
+        onCloseRef.current?.();
+      } else if (e.key === 'Tab' && panelRef.current) {
+        const focusable = Array.from(
+          panelRef.current.querySelectorAll('a[href],button:not([disabled]),textarea:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])'),
+        ).filter((el) => el.offsetParent !== null);
+        if (!focusable.length) {
+          e.preventDefault();
+          panelRef.current.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === panelRef.current)) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     document.addEventListener('keydown', onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     const t = setTimeout(() => {
       if (panelRef.current && !panelRef.current.contains(document.activeElement)) {
         const target = panelRef.current.querySelector('[data-autofocus]') || panelRef.current;
@@ -24,10 +54,13 @@ export default function Modal({ open = true, onClose, title, subtitle, children,
     }, 30);
     return () => {
       document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prev;
+      const idx = openModals.indexOf(token);
+      if (idx >= 0) openModals.splice(idx, 1);
+      if (openModals.length === 0) document.body.style.overflow = savedOverflow;
       clearTimeout(t);
+      prevFocus?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

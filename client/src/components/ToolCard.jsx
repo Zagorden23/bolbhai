@@ -79,6 +79,8 @@ function shortenArgs(args = {}) {
   return out;
 }
 
+const safeUrl = (url) => (typeof url === 'string' && /^(https?:\/\/|\/api\/)/i.test(url.trim()) ? url.trim() : '#');
+
 export default function ToolCard({ block, live = false, short = false, onOpenArtifact }) {
   const [open, setOpen] = useState(false);
   const meta = TOOL_META[block.name] || { icon: Wrench, tint: 'gray' };
@@ -166,8 +168,8 @@ export default function ToolCard({ block, live = false, short = false, onOpenArt
               <span className="tool-detail-label">Sources</span>
               <ul className="tool-sources">
                 {sources.map((s, i) => (
-                  <li key={i}>
-                    <a href={s.url} target="_blank" rel="noopener noreferrer">
+                  <li key={`${s.url || i}-${i}`}>
+                    <a href={safeUrl(s.url)} target="_blank" rel="noopener noreferrer">
                       <span>{s.title || s.url}</span>
                       <ExternalLink size={12} />
                     </a>
@@ -177,7 +179,7 @@ export default function ToolCard({ block, live = false, short = false, onOpenArt
             </div>
           ) : null}
           {d.url && block.name === 'read_url' ? (
-            <a className="tool-link" href={d.url} target="_blank" rel="noopener noreferrer">
+            <a className="tool-link" href={safeUrl(d.url)} target="_blank" rel="noopener noreferrer">
               {d.url} <ExternalLink size={12} />
             </a>
           ) : null}

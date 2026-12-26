@@ -25,7 +25,8 @@ export async function requestBrowserLocation({ prompt = false, timeoutMs = 6000 
   }
   const fresh = cachedLocation();
   if (fresh && !prompt) return fresh;
-  if (!prompt && navigator.permissions?.query) {
+  if (!prompt) {
+    if (!navigator.permissions?.query) return null;
     try {
       const perm = await navigator.permissions.query({ name: 'geolocation' });
       if (perm.state !== 'granted') return null;

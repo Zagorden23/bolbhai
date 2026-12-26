@@ -149,13 +149,19 @@ export function liveScreen(onPicture) {
 
   const paint = async (id, { image, parts = [], tag: next }) => {
     tag = ''; // until it is painted: after a failure a whole picture comes
-    const pieces = await Promise.all((image ? [{ image, x: 0, y: 0 }] : parts).map(async (p) => ({ ...p, bitmap: await bitmapOf(p.image) })));
-    if (source?.id !== id || view) return;
-    if (image) Object.assign(own, { width: pieces[0].bitmap.width, height: pieces[0].bitmap.height });
-    for (const { bitmap, x, y } of pieces) own.getContext('2d').drawImage(bitmap, x, y);
-    tag = next || '';
-    whole = Boolean(image);
-    show();
+    const settled = await Promise.allSettled((image ? [{ image, x: 0, y: 0 }] : parts).map(async (p) => ({ ...p, bitmap: await bitmapOf(p.image) })));
+    const pieces = settled.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+    try {
+      if (pieces.length !== settled.length || !pieces.length) return;
+      if (source?.id !== id || view) return;
+      if (image) Object.assign(own, { width: pieces[0].bitmap.width, height: pieces[0].bitmap.height });
+      for (const { bitmap, x, y } of pieces) own.getContext('2d').drawImage(bitmap, x, y);
+      tag = next || '';
+      whole = Boolean(image);
+      show();
+    } finally {
+      for (const { bitmap } of pieces) bitmap?.close?.();
+    }
   };
 
   /** Runs one request for a picture after the other. */
@@ -175,7 +181,7 @@ export function liveScreen(onPicture) {
   };
   const picture = () => {
     dueAt = Infinity;
-    return alone((id) => post(`/bridge/devices/${id}/control`, { action: 'screenshot', have: tag }))
+    return alone((id) => (id ? post(`/bridge/devices/${id}/control`, { action: 'screenshot', have: tag }) : {}))
       .catch(() => {})
       .then(() => (dueAt = now + pictureWait(whole, now - usedAt)));
   };

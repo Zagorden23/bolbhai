@@ -36,12 +36,23 @@ const boxError = () => new Error(`The page shows a message box: "${box.slice(0, 
 const send = (method, params = {}) =>
   new Promise((resolve, reject) => {
     giveUp = reject;
-    setTimeout(() => reject(new Error('The page does not answer. Try again, or open another web address.')), 10_000);
-    chrome.debugger.sendCommand({ tabId: held }, method, params).then(resolve, reject);
+    const timer = setTimeout(() => reject(new Error('The page does not answer. Try again, or open another web address.')), 10_000);
+    chrome.debugger.sendCommand({ tabId: held }, method, params).then(resolve, reject).finally(() => {
+      clearTimeout(timer);
+      if (giveUp === reject) giveUp = () => {};
+    });
   });
 
 /** Web pages only, and never BolBhai's own, where it could press its own buttons, such as Approve. */
-const allowed = (address) => /^https?:/i.test(address) && new URL(address).origin !== connection.server;
+const allowed = (address) => {
+  try {
+    const u = new URL(String(address || ''));
+    const serverOrigin = connection?.server ? new URL(connection.server).origin : '';
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.origin !== serverOrigin;
+  } catch {
+    return false;
+  }
+};
 
 const pages = async () => (await chrome.tabs.query({})).filter((tab) => allowed(tab.url || tab.pendingUrl));
 
@@ -52,7 +63,7 @@ async function openPage(url) {
 
 /** The page that was opened or used last. */
 async function front() {
-  const tab = (await pages()).sort((a, b) => b.lastAccessed - a.lastAccessed)[0];
+  const tab = (await pages()).sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
   if (!tab) throw new Error('No web page is open in this browser. Use open with a web address first.');
   if (!tab.active) await chrome.tabs.update(tab.id, { active: true });
   return tab;
@@ -105,6 +116,7 @@ async function picture() {
 /** Where a point of the picture (0-1000) is on the page. */
 async function spot({ x, y }) {
   const { result } = await send('Runtime.evaluate', { expression: '[innerWidth, innerHeight]', returnByValue: true });
+  if (!Array.isArray(result?.value) || result.value.length < 2) throw new Error('The page is reloading. Try again in a moment.');
   return { x: (x / 1000) * result.value[0], y: (y / 1000) * result.value[1] };
 }
 
@@ -163,6 +175,7 @@ const BROWSER_KEYS = {
   'ctrl+w': (tab) => chrome.tabs.remove(tab.id),
   'ctrl+tab': async (tab) => {
     const all = await pages();
+    if (!all.length) return;
     await chrome.tabs.update(all[(all.findIndex((t) => t.id === tab.id) + 1) % all.length].id, { active: true });
   },
   'ctrl+l': noAddressBar,
@@ -211,6 +224,7 @@ const ACTIONS = {
 /** One step. Returns whether it may have changed the page. */
 async function act(cmd, remote) {
   const { action } = cmd;
+  if (action === 'clear_marks' || action === 'controls') return false;
   const acting = action !== 'screenshot' && action !== 'wait';
   if (acting && remote) userActedAt = Date.now();
   else if (acting && Date.now() - userActedAt < HOLD_MS) throw new Error('The user is controlling this device themselves right now. Stop and ask how to continue.');
@@ -237,6 +251,11 @@ async function act(cmd, remote) {
 
 /** One step, or the `steps` of the live talk, which end with one picture, also when one of them did not work. */
 async function carryOut(cmd) {
+  if (!cmd.steps) {
+    if (cmd.action === 'clear_marks') return { ok: true };
+    if (cmd.action === 'controls') return { ok: true, controls: [] };
+    if (cmd.action === 'zoom') return { ok: false, error: 'Zoom is not supported in Chrome.' };
+  }
   const steps = cmd.steps || [cmd];
   const pace = PACE[cmd.pace] || 1;
   let done = 0;
@@ -249,11 +268,12 @@ async function carryOut(cmd) {
       done += 1;
       if (acted) {
         await sleep(one === steps.at(-1) ? 500 * pace : 150 * pace);
-        await loaded(4_000);
+        if ((await pages()).length) await loaded(4_000);
       }
       if (box !== null && one !== steps.at(-1)) throw boxError();
     }
-    await hold(await front()); // a click can open another tab
+    if ((await pages()).length) await hold(await front()); // a click can open another tab
+    else await release();
     if (box !== null) throw boxError();
   } catch (err) {
     if (!cmd.steps) throw err;
@@ -285,35 +305,39 @@ function show(connected, title) {
 async function listen() {
   if (listening) return;
   listening = true;
-  connection ||= await (await fetch('connection.json')).json();
-  const { refused } = await chrome.storage.local.get('refused');
-  const { width, height } = await chrome.windows.getLastFocused().catch(() => ({}));
-  const query = new URLSearchParams({ screen: width ? `${width}x${height}` : '', platform: 'chromeos', version: chrome.runtime.getManifest().version, steady: '1', live: '1', boot });
-  let wait = 1000;
-  while (refused !== connection.token) {
-    chrome.runtime.getPlatformInfo(); // Chrome ends a worker that has not used its interface for 30 seconds...
-    try {
-      const res = await api(`poll?${query}`, { signal: AbortSignal.timeout(28_000) }); // ...or whose request takes longer than that
-      if (res.status === 401 || res.status === 409) {
-        await chrome.storage.local.set({ refused: connection.token }); // removed in BolBhai, or connected again since
-        show(false, 'BolBhai is not connected any more. Press Connect again in BolBhai and load the new download.');
-        break;
+  try {
+    connection ||= await (await fetch('connection.json')).json();
+    const { refused } = await chrome.storage.local.get('refused');
+    const { width, height } = await chrome.windows.getLastFocused().catch(() => ({}));
+    const query = new URLSearchParams({ screen: width ? `${width}x${height}` : '', platform: 'chromeos', version: chrome.runtime.getManifest().version, steady: '1', live: '1', boot });
+    let wait = 1000;
+    while (refused !== connection.token) {
+      chrome.runtime.getPlatformInfo(); // Chrome ends a worker that has not used its interface for 30 seconds...
+      try {
+        const res = await api(`poll?${query}`, { signal: AbortSignal.timeout(28_000) }); // ...or whose request takes longer than that
+        if (res.status === 401 || res.status === 409) {
+          await chrome.storage.local.set({ refused: connection.token }); // removed in BolBhai, or connected again since
+          show(false, 'BolBhai is not connected any more. Press Connect again in BolBhai and load the new download.');
+          break;
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        show(true, 'BolBhai is connected. Click to stop what it is doing.');
+        wait = 1000;
+        if (res.status === 200) {
+          const cmd = await res.json();
+          if (cmd.action === 'take_back') takenBack.add(cmd.of);
+          else if (cmd.action === 'zoom') step(cmd);
+          else work = work.then(() => step(cmd)); // one after the other, while it goes on asking
+        }
+      } catch {
+        show(false, 'BolBhai cannot be reached. It tries again by itself.');
+        await sleep(wait);
+        wait = Math.min(wait * 2, 15_000);
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      show(true, 'BolBhai is connected. Click to stop what it is doing.');
-      wait = 1000;
-      if (res.status === 200) {
-        const cmd = await res.json();
-        if (cmd.action === 'take_back') takenBack.add(cmd.of);
-        else work = work.then(() => step(cmd)); // one after the other, while it goes on asking
-      }
-    } catch {
-      show(false, 'BolBhai cannot be reached. It tries again by itself.');
-      await sleep(wait);
-      wait = Math.min(wait * 2, 15_000);
     }
+  } finally {
+    listening = false;
   }
-  listening = false;
 }
 
 function stop(reason) {

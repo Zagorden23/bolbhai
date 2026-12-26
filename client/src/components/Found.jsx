@@ -4,6 +4,7 @@ import { heldDevice } from '../lib/deviceControl.js';
 import { copyText } from '../lib/utils.js';
 
 const outside = { target: '_blank', rel: 'noopener noreferrer' };
+const safeHref = (url) => (typeof url === 'string' && /^(https?:\/\/|\/api\/)/i.test(url.trim()) ? url.trim() : '#');
 
 /** A song or video. `live`: the user has just asked for it, so it starts by itself where the browser allows that. */
 function Video({ videos, live }) {
@@ -11,7 +12,7 @@ function Video({ videos, live }) {
   const [playing, setPlaying] = useState(live && heldDevice().kind === 'computer');
   const [refused, setRefused] = useState('');
   const frame = useRef(null);
-  const video = videos[at];
+  const video = videos[at] || videos[0];
   const inPage = video.embed && refused !== video.id;
   // YouTube's player tells the page around it when it may not show a video there. The picture then leads to YouTube itself.
   useEffect(() => {
@@ -34,7 +35,7 @@ function Video({ videos, live }) {
     <div className="found found-video">
       <div className="found-screen">
         {!inPage ? (
-          <a href={video.link} {...outside} aria-label={`Play ${video.title} on YouTube`}>
+          <a href={safeHref(video.link)} {...outside} aria-label={`Play ${video.title} on YouTube`}>
             {picture}
           </a>
         ) : playing ? (
@@ -42,7 +43,7 @@ function Video({ videos, live }) {
             key={video.id}
             ref={frame}
             src={`https://www.youtube-nocookie.com/embed/${video.id}?autoplay=1&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`}
-            onLoad={() => frame.current?.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: video.id, channel: 'widget' }), '*')}
+            onLoad={() => frame.current?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: video.id, channel: 'widget' }), '*')}
             title={video.title}
             allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
             referrerPolicy="strict-origin-when-cross-origin"
@@ -64,11 +65,11 @@ function Video({ videos, live }) {
         ) : null}
         <div className="found-actions">
           {/* Only a tap may start an app. youtube:// goes straight into the app, without a question from Safari. */}
-          <a className="btn btn-artifact-open" {...(onIphone ? { href: `youtube://www.youtube.com/watch?v=${video.id}` } : { href: video.link, ...outside })}>
+          <a className="btn btn-artifact-open" {...(onIphone ? { href: `youtube://www.youtube.com/watch?v=${video.id}` } : { href: safeHref(video.link), ...outside })}>
             <Play size={14} /> {heldDevice().kind === 'computer' ? 'Open on YouTube' : 'Open in the YouTube app'}
           </a>
           {onIphone ? (
-            <a className="found-link" href={video.link} {...outside}>
+            <a className="found-link" href={safeHref(video.link)} {...outside}>
               In the browser <ExternalLink size={12} />
             </a>
           ) : null}
@@ -187,20 +188,20 @@ export default function Found({ display, live = false, pages = false, short = fa
   return (
     <div className="found">
       <ol>
-        {shown.map((item) => (
-          <li key={item.link}>
-            <a className="found-title" href={item.link} {...outside}>
+        {shown.map((item, idx) => (
+          <li key={`${item.link || item.title || 'item'}-${idx}`}>
+            <a className="found-title" href={safeHref(item.link)} {...outside}>
               {item.title}&nbsp;<ExternalLink size={12} aria-hidden="true" />
             </a>
             <span className="found-about">{about(item)}</span>
             {item.save || item.pdf ? (
               <div className="found-actions">
                 {item.save ? (
-                  <a className="btn btn-artifact-open" href={item.save}>
+                  <a className="btn btn-artifact-open" href={safeHref(item.save)}>
                     <Download size={14} /> Download
                   </a>
                 ) : (
-                  <a className="found-link" href={item.pdf} {...outside}>
+                  <a className="found-link" href={safeHref(item.pdf)} {...outside}>
                     <FileText size={13} /> Free PDF
                   </a>
                 )}

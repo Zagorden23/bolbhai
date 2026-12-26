@@ -35,6 +35,7 @@ voiceRouter.post(
     const conversationId = mongoose.isObjectIdOrHexString(req.body?.conversationId) ? req.body.conversationId : null;
     const timezone = normalizeTimezone(req.body?.timezone);
     const location = req.body?.location ? await rememberLocation(req.user, req.body.location, timezone) : null;
+    found.delete(String(req.user._id));
     res.json(await createVoicePass({ user: req.user, timezone, location, attempt, conversationId }));
   }),
 );
@@ -42,12 +43,30 @@ voiceRouter.post(
 // What the finders found in a talk, until the exchange is saved together with it.
 // shortcut: lives in this process only, move it to the database when several servers run
 const found = new Map();
+const FOUND_TTL_MS = 30 * 60_000;
+const FOUND_MAX = 500;
+
+function rememberFound(userId, block) {
+  const now = Date.now();
+  for (const [k, v] of found) {
+    if (now - v.at > FOUND_TTL_MS) found.delete(k);
+  }
+  const prev = found.get(userId)?.items || [];
+  found.delete(userId);
+  found.set(userId, { at: now, items: [...prev, block].slice(-6) });
+  while (found.size > FOUND_MAX) found.delete(found.keys().next().value);
+}
 
 /** A result in the few words that the voice needs. The user sees all of it. */
 function forTheVoice(name, { content, display, isError }) {
-  const items = display.papers || display.files || display.videos;
+  const items = display?.papers || display?.files || display?.videos;
   if (isError || !items) return content;
-  const { note } = JSON.parse(content);
+  let note = '';
+  try {
+    note = JSON.parse(content)?.note || '';
+  } catch {
+    note = '';
+  }
   return JSON.stringify({
     note: `${name === 'play_video' ? '' : note} The user sees this on the screen with every link and button. Never read links or the whole list aloud.`.trim(),
     found: items.map(({ title, authors, year, journal, type, source, channel, link }) => ({ title, authors, year, journal, type, source, channel, link })),
@@ -68,7 +87,7 @@ voiceRouter.post(
     if (name !== 'save_memory' && !result.isError) {
       const args = Object(req.body.args);
       const block = { type: 'tool', id: `voice_${startedAt}`, name, label: TOOL_LABELS[name], args, status: 'done', durationMs: Date.now() - startedAt, display: result.display, preview: summarizePreview(name, args, result) };
-      found.set(userId, [...(found.get(userId) || []), block].slice(-6));
+      rememberFound(userId, block);
     }
     res.json({ result: forTheVoice(name, result), display: result.display });
   }),
@@ -127,6 +146,7 @@ async function learn(user, conversationId) {
 // Saves one exchange, so a voice talk is a normal chat that can be read, searched and continued by typing.
 voiceRouter.post(
   '/turn',
+  perUser(120, 'Too many voice turns saved. Please wait a few minutes.'),
   asyncHandler(async (req, res) => {
     const userId = req.user._id;
     const said = cleanString(req.body?.user, 4000);
@@ -145,7 +165,7 @@ voiceRouter.post(
 
     const shared = { conversationId: convo._id, userId, mode: 'chat', model, status: 'done' };
     if (said) await Message.create({ ...shared, role: 'user', content: said, mood });
-    const cards = found.get(String(userId)) || [];
+    const cards = found.get(String(userId))?.items || [];
     found.delete(String(userId));
     await Message.create({ ...shared, role: 'assistant', content: reply, blocks: [...cards, { type: 'text', text: reply }] });
     await Conversation.updateOne({ _id: convo._id }, { $inc: { messageCount: said ? 2 : 1 }, $set: { lastMessageAt: new Date() } });

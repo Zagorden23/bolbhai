@@ -23,11 +23,13 @@ const words = (delta) => new Response(`data: ${JSON.stringify({ choices: [{ delt
 
 test('a model that only goes on searching is stopped in time, and the user still gets an answer', async (t) => {
   t.mock.method(AiAccount, 'find', () => chain([]));
+  t.mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
   let calls = 0;
   const choices = [];
   globalThis.fetch = async (url, init) => {
     if (/keenable/.test(url)) return Response.json({ results: [{ title: 'Page', url: 'https://www.site.org/a', snippet: 'text' }] });
     if (/parallel/.test(url)) return new Response('', { status: 429 });
+    if (/wikipedia/.test(url)) return Response.json({ query: { pages: [] } });
     const { tools, tool_choice: choice, messages } = JSON.parse(init.body);
     choices.push(choice);
     if (choice === 'none') {

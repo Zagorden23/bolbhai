@@ -9,6 +9,8 @@ import { asyncHandler, cleanString, escapeRegex, HttpError } from '../utils/vali
 import { modelChoice } from '../services/providers.js';
 import { noteModel } from '../services/modelRecords.js';
 import { cleanEffort, EFFORTS } from '../services/effort.js';
+import { abortConversation, abortRun, activeRuns } from '../services/runs.js';
+import { stopRuns } from '../services/desktopBridge.js';
 
 export const conversationsRouter = Router();
 conversationsRouter.use(requireAuth);
@@ -114,6 +116,7 @@ conversationsRouter.delete(
   '/:id',
   asyncHandler(async (req, res) => {
     const convo = await ownedConversation(req);
+    abortConversation(req.user._id, convo._id);
     // Its files go with it, except those that another chat uses too.
     const mine = { userId: req.user._id };
     const sent = await Message.distinct('attachments.assetId', { ...mine, conversationId: convo._id });
@@ -130,9 +133,12 @@ conversationsRouter.delete(
 conversationsRouter.delete(
   '/',
   asyncHandler(async (req, res) => {
+    for (const r of activeRuns(req.user._id)) abortRun(req.user._id, r.id);
+    stopRuns(req.user._id);
     await Promise.all([
       Message.deleteMany({ userId: req.user._id }),
       Conversation.deleteMany({ userId: req.user._id }),
+      Asset.deleteMany({ userId: req.user._id }),
     ]);
     res.json({ ok: true });
   }),

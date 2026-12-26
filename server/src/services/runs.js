@@ -55,6 +55,7 @@ export function createRun({ userId, runId, conversationId = '', mode = '' }) {
     attach(res, after = 0) {
       for (const event of events.slice(after)) write(res, line(event));
       if (run.ended) return res.end();
+      if (res.writableEnded || res.destroyed) return undefined;
       clearTimeout(orphan);
       const beat = setInterval(() => write(res, ': ping\n\n'), HEARTBEAT_MS);
       beat.unref?.();

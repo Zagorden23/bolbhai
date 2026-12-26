@@ -240,7 +240,7 @@ export default function Workspace() {
   const { user, meta, metaError, notify, loadMeta, words } = useApp();
 
   const prefs = user?.prefs || {};
-  const defaultMode = prefs.defaultMode || 'agent';
+  const defaultMode = MODE_META[prefs.defaultMode] ? prefs.defaultMode : 'agent';
   const defaultModelPref = prefs.defaultModel || '';
   const defaultEffort = prefs.effort || 'auto';
   const firstName = (user?.name || 'there').split(/\s+/)[0];
@@ -330,6 +330,8 @@ export default function Workspace() {
   /* Load or reset when the route changes. */
   useEffect(() => {
     if (!id) {
+      recRef.current?.abort();
+      recRef.current = null;
       runSeq.current += 1;
       abortRef.current?.abort();
       streamingRef.current = false;
@@ -363,6 +365,8 @@ export default function Workspace() {
       return undefined;
     }
     skipLoadRef.current = null;
+    recRef.current?.abort();
+    recRef.current = null;
     runSeq.current += 1;
     abortRef.current?.abort();
     streamingRef.current = false;
@@ -600,7 +604,8 @@ export default function Workspace() {
    * What was said is an order: it goes out by itself, together with what is already in the box. It replaces an answer
    * that is still running, and waits for files that are still on their way.
    */
-  const sendSpoken = async (said) => {
+  const sendSpoken = async (said, startConvoId = convoIdRef.current) => {
+    if (convoIdRef.current !== startConvoId) return;
     const typed = textareaRef.current?.value.trimEnd() || '';
     const text = typed ? `${typed} ${said}` : said;
     const rec = recRef.current;
@@ -608,8 +613,9 @@ export default function Workspace() {
     stopRun();
     while (streamingRef.current || attachmentsRef.current.some((a) => a.uploading)) {
       await new Promise((resolve) => setTimeout(resolve, 100));
-      if (recRef.current !== rec) return; // the page was left, or the microphone was tapped again: the words are in the box
+      if (recRef.current !== rec || convoIdRef.current !== startConvoId) return; // the page was left, or the microphone was tapped again: the words are in the box
     }
+    if (convoIdRef.current !== startConvoId) return;
     sendRef.current(text);
   };
 
@@ -619,6 +625,7 @@ export default function Workspace() {
       recRef.current?.stop();
       return;
     }
+    const startConvoId = convoIdRef.current;
     setListening(true);
     recRef.current = startDictation({
       open: setMicStream,
@@ -626,7 +633,7 @@ export default function Workspace() {
         setListening(false);
         setWriting(true);
       },
-      text: sendSpoken,
+      text: (said) => sendSpoken(said, startConvoId),
       end: (message) => {
         setListening(false);
         setWriting(false);

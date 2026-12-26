@@ -8,22 +8,30 @@ export default function VoiceWaveform({ stream = null }) {
   const rafRef = useRef(0);
 
   useEffect(() => {
-    if (!stream) {
+    if (!stream?.getAudioTracks?.().length) {
       setBars(IDLE_BARS);
       return undefined;
     }
-    const audio = new (window.AudioContext || window.webkitAudioContext)();
-    const analyser = audio.createAnalyser();
-    analyser.fftSize = 64;
-    analyser.smoothingTimeConstant = 0.72;
-    audio.createMediaStreamSource(stream).connect(analyser);
-    const data = new Uint8Array(analyser.frequencyBinCount);
-    const tick = () => {
-      analyser.getByteFrequencyData(data);
-      setBars([1, 3, 6, 10, 15].map((i) => Math.min(1, 0.18 + (data[i] / 255) * 1.15)));
-      rafRef.current = requestAnimationFrame(tick);
-    };
-    tick();
+    let audio;
+    try {
+      audio = new (window.AudioContext || window.webkitAudioContext)();
+      audio.resume?.().catch(() => {});
+      const analyser = audio.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.72;
+      audio.createMediaStreamSource(stream).connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteFrequencyData(data);
+        setBars([1, 3, 6, 10, 15].map((i) => Math.min(1, 0.18 + (data[i] / 255) * 1.15)));
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch {
+      audio?.close?.().catch(() => {});
+      setBars(IDLE_BARS);
+      return undefined;
+    }
     return () => {
       cancelAnimationFrame(rafRef.current);
       audio.close().catch(() => {});

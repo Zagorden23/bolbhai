@@ -36,72 +36,139 @@ EOF
 cat > /usr/local/bin/bolbhai-geo <<'EOF'
 #!/usr/bin/env node
 // Applies user-permitted GPS coordinates and timezone to Chrome inside the cloud computer via loopback CDP.
+// Keeps a single lightweight browser-level CDP watcher alive so session-scoped overrides persist across new tabs.
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { spawn } = require('node:child_process');
 
 const cfgPath = path.join(os.homedir(), '.config', 'bolbhai-geo.json');
-let [lat, lon, acc, tz] = process.argv.slice(2);
-if (!lat || !lon) {
+const pidPath = path.join(os.homedir(), '.config', 'bolbhai-geo.pid');
+const args = process.argv.slice(2);
+
+function readConfig() {
   try {
     const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-    lat = String(saved.lat);
-    lon = String(saved.lon);
-    acc = String(saved.accuracy ?? 50);
-    tz = String(saved.timezone || '');
+    const lat = Number(saved.lat);
+    const lon = Number(saved.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    return { lat, lon, accuracy: Math.max(1, Number(saved.accuracy) || 50), timezone: String(saved.timezone || '') };
   } catch {
+    return null;
+  }
+}
+
+if (args[0] === '--daemon') {
+  let cfg = readConfig();
+  let ws = null;
+  let nextId = 1;
+  const sessions = new Set();
+
+  function send(method, params, sessionId) {
+    if (!ws || ws.readyState !== 1) return;
+    const msg = { id: nextId++, method, params };
+    if (sessionId) msg.sessionId = sessionId;
+    try { ws.send(JSON.stringify(msg)); } catch {}
+  }
+
+  function applyToSession(sessionId) {
+    if (!cfg) return;
+    send('Emulation.setGeolocationOverride', { latitude: cfg.lat, longitude: cfg.lon, accuracy: cfg.accuracy }, sessionId);
+    if (cfg.timezone) send('Emulation.setTimezoneOverride', { timezoneId: cfg.timezone }, sessionId);
+  }
+
+  function applyAll() {
+    cfg = readConfig();
+    for (const sid of sessions) applyToSession(sid);
+  }
+
+  const cleanupPid = () => {
+    try {
+      if (Number(fs.readFileSync(pidPath, 'utf8').trim()) === process.pid) fs.unlinkSync(pidPath);
+    } catch {}
+  };
+  process.on('SIGHUP', applyAll);
+  process.on('SIGTERM', () => { cleanupPid(); process.exit(0); });
+  process.on('exit', cleanupPid);
+
+  async function loop() {
+    while (true) {
+      try {
+        const res = await fetch('http://127.0.0.1:9222/json/version', { signal: AbortSignal.timeout(2000) });
+        const info = res.ok ? await res.json() : null;
+        if (info?.webSocketDebuggerUrl) {
+          await new Promise((resolve) => {
+            sessions.clear();
+            ws = new WebSocket(info.webSocketDebuggerUrl);
+            ws.onopen = () => {
+              send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+            };
+            ws.onmessage = (ev) => {
+              try {
+                const msg = JSON.parse(String(ev.data || ''));
+                if (msg.method === 'Target.attachedToTarget' && msg.params?.sessionId) {
+                  const sid = msg.params.sessionId;
+                  if (msg.params.targetInfo?.type === 'page') {
+                    sessions.add(sid);
+                    applyToSession(sid);
+                  }
+                } else if (msg.method === 'Target.detachedFromTarget' && msg.params?.sessionId) {
+                  sessions.delete(msg.params.sessionId);
+                }
+              } catch {}
+            };
+            ws.onclose = () => { ws = null; sessions.clear(); resolve(); };
+            ws.onerror = () => { try { ws.close(); } catch {} };
+          });
+        }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  fs.mkdirSync(path.dirname(pidPath), { recursive: true });
+  fs.writeFileSync(pidPath, String(process.pid));
+  loop();
+} else {
+  let [lat, lon, acc, tz] = args;
+  if (lat && lon) {
+    const latitude = Number(lat);
+    const longitude = Number(lon);
+    const accuracy = Math.max(1, Number(acc) || 50);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) process.exit(1);
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+    fs.writeFileSync(cfgPath, JSON.stringify({ lat: latitude, lon: longitude, accuracy, timezone: tz || '' }));
+  } else if (!readConfig()) {
     process.exit(0);
   }
-}
-const latitude = Number(lat);
-const longitude = Number(lon);
-const accuracy = Math.max(1, Number(acc) || 50);
-if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) process.exit(1);
-
-fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
-fs.writeFileSync(cfgPath, JSON.stringify({ lat: latitude, lon: longitude, accuracy, timezone: tz || '' }));
-
-async function applyCdp() {
-  let targets = [];
+  let signalled = false;
   try {
-    const res = await fetch('http://127.0.0.1:9222/json', { signal: AbortSignal.timeout(2000) });
-    if (res.ok) targets = await res.json();
-  } catch {
-    return;
+    const pid = Number(fs.readFileSync(pidPath, 'utf8').trim());
+    if (pid > 1 && fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('bolbhai-geo')) {
+      process.kill(pid, 'SIGHUP');
+      signalled = true;
+    }
+  } catch {}
+  if (!signalled) {
+    const child = spawn(process.execPath, [__filename, '--daemon'], { detached: true, stdio: 'ignore' });
+    child.unref();
   }
-  const pages = targets.filter((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-  await Promise.all(
-    pages.map(
-      (page) =>
-        new Promise((resolve) => {
-          const ws = new WebSocket(page.webSocketDebuggerUrl);
-          const timer = setTimeout(() => { try { ws.close(); } catch {} resolve(); }, 2000);
-          ws.onopen = () => {
-            ws.send(JSON.stringify({ id: 1, method: 'Emulation.setGeolocationOverride', params: { latitude, longitude, accuracy } }));
-            if (tz) ws.send(JSON.stringify({ id: 2, method: 'Emulation.setTimezoneOverride', params: { timezoneId: tz } }));
-            setTimeout(() => { clearTimeout(timer); try { ws.close(); } catch {} resolve(); }, 200);
-          };
-          ws.onerror = () => { clearTimeout(timer); resolve(); };
-        }),
-    ),
-  );
+  process.exit(0);
 }
-applyCdp().finally(() => process.exit(0));
 EOF
 
 cat > /usr/local/bin/bolbhai-open <<'EOF'
 #!/bin/bash
 # bolbhai-open <web address | app>: opens it on the desktop.
-CHROME_FLAGS="--no-first-run --no-default-browser-check --password-store=basic --start-maximized --remote-debugging-port=9222 --remote-debugging-address=127.0.0.1"
+CHROME_FLAGS="--user-data-dir=/home/bolbhai/.config/bolbhai-chrome --no-first-run --no-default-browser-check --password-store=basic --start-maximized --remote-debugging-port=9222 --remote-debugging-address=127.0.0.1"
 case "$1" in
   http://*|https://*)
     screen-relay run -- google-chrome $CHROME_FLAGS "$1"
-    (sleep 1.2 && /usr/local/bin/bolbhai-geo >/dev/null 2>&1) &
+    (sleep 1.2 && /usr/local/bin/bolbhai-geo) </dev/null >/dev/null 2>&1 &
     exit 0
     ;;
   browser)
     screen-relay run -- google-chrome $CHROME_FLAGS
-    (sleep 1.2 && /usr/local/bin/bolbhai-geo >/dev/null 2>&1) &
+    (sleep 1.2 && /usr/local/bin/bolbhai-geo) </dev/null >/dev/null 2>&1 &
     exit 0
     ;;
   files) set -- thunar ;;
@@ -124,6 +191,6 @@ chmod 755 /usr/local/bin/bolbhai-geo /usr/local/bin/bolbhai-open /usr/local/bin/
 
 # Leave nothing behind that every copy would share: no keys, no browser profile, no logs.
 su - bolbhai -c 'screen-relay down --json' >/dev/null 2>&1 || true
-rm -rf /home/bolbhai/.local/state/screen-relay /home/bolbhai/.config/google-chrome /home/bolbhai/.cache /root/.local /root/.npm /root/.cache /tmp/* /var/lib/apt/lists/*
+rm -rf /home/bolbhai/.local/state/screen-relay /home/bolbhai/.config/google-chrome /home/bolbhai/.config/bolbhai-chrome /home/bolbhai/.cache /root/.local /root/.npm /root/.cache /tmp/* /var/lib/apt/lists/*
 apt-get clean
 echo BOLBHAI_IMAGE_READY

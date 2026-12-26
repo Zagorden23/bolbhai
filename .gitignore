@@ -40,6 +40,7 @@ bolbhai.cmd
 __pycache__/
 
 # local tooling
+keploy/
 .mcp.json
 server/.dev-*
 client/.vite-*

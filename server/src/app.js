@@ -46,19 +46,18 @@ export function createApp() {
   );
 
   app.use(
-    cors({
-      origin(origin, cb) {
-        if (!origin) return cb(null, true);
-        if (allowedOrigins.has(origin)) return cb(null, true);
-        try {
-          const originHost = new URL(origin).host;
-          if (originHost && originHost === (this?.req?.headers?.host || '')) return cb(null, true);
-        } catch {
-          /* fall through */
+    cors((req, cb) => {
+      const origin = req.headers.origin;
+      if (!origin || allowedOrigins.has(origin)) return cb(null, { origin: true, credentials: true });
+      try {
+        const u = new URL(origin);
+        if (['http:', 'https:'].includes(u.protocol) && u.protocol === `${req.protocol}:` && u.host && u.host === (req.headers.host || '')) {
+          return cb(null, { origin: true, credentials: true });
         }
-        return cb(null, false);
-      },
-      credentials: true,
+      } catch {
+        /* fall through */
+      }
+      return cb(null, { origin: false, credentials: true });
     }),
   );
 
@@ -67,7 +66,7 @@ export function createApp() {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     if (isProd) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
-    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=()');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=(self)');
     res.setHeader('X-BolBhai-Version', APP_VERSION);
     next();
   });

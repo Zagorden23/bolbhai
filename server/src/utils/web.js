@@ -7,49 +7,101 @@ import tls from 'node:tls';
 function isPrivateIPv4(ip) {
   const parts = ip.split('.').map(Number);
   if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return true;
-  const [a, b] = parts;
+  const [a, b, c] = parts;
   if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 169 && b === 254) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // link-local / cloud metadata
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
-  if (a === 192 && b === 0) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  if (a >= 224) return true;
-  if ((a === 198 && b === 51) || (a === 203 && b === 0)) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF protocol / TEST-NET-1
+  if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+  if (a >= 224) return true; // multicast / reserved
   return false;
 }
 
-function isPrivateIp(ip) {
+function parseIPv6Groups(addr) {
+  let s = addr;
+  const lastColon = s.lastIndexOf(':');
+  const tail = lastColon >= 0 ? s.slice(lastColon + 1) : '';
+  if (tail.includes('.')) {
+    if (!net.isIPv4(tail)) return null;
+    const [a, b, c, d] = tail.split('.').map(Number);
+    s = `${s.slice(0, lastColon + 1)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 1 ? missing !== 0 : missing < 0) return null;
+  const raw = halves.length === 1 ? left : [...left, ...Array(missing).fill('0'), ...right];
+  if (raw.length !== 8) return null;
+  const groups = raw.map((g) => Number.parseInt(g, 16));
+  if (groups.some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
+  return groups;
+}
+
+function groupsToIPv4(hi, lo) {
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
+
+export function isPrivateIp(ip) {
   const addr = String(ip || '').toLowerCase().split('%')[0];
   if (net.isIPv4(addr)) return isPrivateIPv4(addr);
   if (net.isIPv6(addr)) {
-    if (addr === '::' || addr === '::1') return true;
-    if (addr.startsWith('fc') || addr.startsWith('fd') || addr.startsWith('fe8') || addr.startsWith('fe9') || addr.startsWith('fea') || addr.startsWith('feb')) return true;
-    if (addr.startsWith('ff')) return true;
-    const mapped = addr.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateIPv4(mapped[1]);
+    const g = parseIPv6Groups(addr);
+    if (!g) return true;
+    const allZeroPrefix = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+    // :: and ::1 (unspecified / loopback)
+    if (allZeroPrefix && g[5] === 0 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
+    // IPv4-compatible ::w.x.y.z (deprecated) & IPv4-mapped ::ffff:w.x.y.z
+    if (allZeroPrefix && (g[5] === 0 || g[5] === 0xffff)) return isPrivateIPv4(groupsToIPv4(g[6], g[7]));
+    // IPv4-translated ::ffff:0:w.x.y.z
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) return isPrivateIPv4(groupsToIPv4(g[6], g[7]));
+    // NAT64 well-known 64:ff9b::/96 and local-use 64:ff9b:1::/48
+    if (g[0] === 0x0064 && g[1] === 0xff9b && ((g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) || g[2] === 1)) {
+      return isPrivateIPv4(groupsToIPv4(g[6], g[7]));
+    }
+    // 6to4 2002::/16 (embeds IPv4 in g[1], g[2])
+    if (g[0] === 0x2002) return isPrivateIPv4(groupsToIPv4(g[1], g[2]));
+    // Discard-only 100::/64
+    if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
+    // Teredo 2001:0000::/32, benchmarking 2001:0002::/48, documentation 2001:db8::/32
+    if (g[0] === 0x2001 && (g[1] === 0x0000 || (g[1] === 0x0002 && g[2] === 0x0000) || g[1] === 0x0db8)) return true;
+    // Unique local fc00::/7, link-local fe80::/10, deprecated site-local fec0::/10, multicast ff00::/8
+    if ((g[0] & 0xfe00) === 0xfc00) return true;
+    if ((g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0) return true;
+    if ((g[0] & 0xff00) === 0xff00) return true;
     return false;
   }
   return true;
 }
 
+const finalError = (msg) => Object.assign(new Error(msg), { final: true });
+
 export async function assertPublicUrl(urlObj) {
-  if (!['http:', 'https:'].includes(urlObj.protocol)) throw new Error('Only http and https URLs are supported.');
-  if (urlObj.username || urlObj.password) throw new Error('URLs with embedded credentials are not allowed.');
+  if (!['http:', 'https:'].includes(urlObj.protocol)) throw finalError('Only http and https URLs are supported.');
+  if (urlObj.username || urlObj.password) throw finalError('URLs with embedded credentials are not allowed.');
   const host = urlObj.hostname.toLowerCase().replace(/\.$/, '');
-  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
-    throw new Error('Local and private network addresses are blocked.');
+  const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  if (!bare || bare === 'localhost' || bare.endsWith('.localhost') || bare.endsWith('.local') || bare.endsWith('.internal')) {
+    throw finalError('Local and private network addresses are blocked.');
+  }
+  if (net.isIP(bare)) {
+    if (isPrivateIp(bare)) throw finalError('Local and private network addresses are blocked.');
+    return;
   }
   let records;
   try {
-    records = await dns.lookup(host, { all: true, verbatim: true });
+    records = await dns.lookup(bare, { all: true, verbatim: true });
   } catch {
-    throw new Error(`Could not resolve host: ${host}`);
+    throw new Error(`Could not resolve host: ${bare}`);
   }
-  if (!records.length) throw new Error(`Could not resolve host: ${host}`);
+  if (!records.length) throw new Error(`Could not resolve host: ${bare}`);
   for (const rec of records) {
-    if (isPrivateIp(rec.address)) throw new Error('Local and private network addresses are blocked.');
+    if (isPrivateIp(rec.address)) throw finalError('Local and private network addresses are blocked.');
   }
 }
 
@@ -63,6 +115,7 @@ export function combineSignal(signal, timeoutMs) {
 export async function readBytes(res, maxBytes) {
   const len = Number(res.headers.get('content-length') || 0);
   if (len && len > maxBytes) {
+    await res.body?.cancel().catch(() => {});
     throw new Error(`Page is too large (${Math.round(len / 1024)} KB).`);
   }
   if (!res.body) return Buffer.alloc(0);
@@ -111,7 +164,12 @@ const exists = (host) => dns.lookup(host).then(() => true, () => false);
  */
 export async function workingUrl(url) {
   if (!/^https:\/\/(?!www\.)/i.test(url)) return url; // the name of an app, or an address with "www."
-  const u = new URL(url);
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return url;
+  }
   const host = u.hostname;
   let name = reached.get(host);
   if (!name) {
@@ -145,7 +203,7 @@ async function fetchPublic(url, { signal, timeoutMs = 16000, headers = {}, maxRe
   try {
     current = new URL(url);
   } catch {
-    throw new Error('That does not look like a valid URL.');
+    throw finalError('That does not look like a valid URL.');
   }
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     await assertPublicUrl(current);
@@ -170,6 +228,7 @@ async function fetchPublic(url, { signal, timeoutMs = 16000, headers = {}, maxRe
     if ([301, 302, 303, 307, 308].includes(res.status)) {
       const loc = res.headers.get('location');
       if (!loc) return { res, finalUrl: current };
+      await res.body?.cancel().catch(() => {});
       if (hop === maxRedirects) throw new Error('Too many redirects.');
       current = new URL(loc, current);
       continue;

@@ -14,6 +14,7 @@ import {
   bridgeStatus,
   deliverDesktopEvents,
   deliverDesktopResult,
+  isRetiredBoot,
   pollForCommand,
   refreshEngines,
   sendDesktopCommand,
@@ -220,7 +221,7 @@ bridgeRouter.get('/poll', requireBridge, (req, res) => {
     stillguard: req.query.still === '1', // bridge 2.2+: holds back a first click at a changed place
     monitors: Math.min(9, Math.max(1, Number(req.query.monitors) || 1)),
   };
-  if (bridgeStatus(req.deviceId).info?.boot !== info.boot) {
+  if (!isRetiredBoot(req.deviceId, info.boot) && bridgeStatus(req.deviceId).info?.boot !== info.boot) {
     deviceStarted(req.device, info.platform).catch(() => {}); // the user can still pick it by hand
     if (loc) {
       User.findById(req.bridgeUserId)
