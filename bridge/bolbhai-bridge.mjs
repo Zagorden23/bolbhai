@@ -1179,11 +1179,17 @@ export function windowsBackend(native, screen) {
   };
 }
 
+/** Whether a program is installed on a POSIX-style PATH without relying on `which`, which not every Linux system has. */
+const posixOnPath = (name) =>
+  String(process.env.PATH || '')
+    .split(path.delimiter)
+    .some((dir) => dir && existsSync(path.join(dir, name)));
+
 /** Whether a program is installed. Not every Linux system has `which` to ask. */
 const onPath = (name) =>
   WINDOWS
     ? spawnSync('where.exe', [name], { windowsHide: true }).status === 0
-    : String(process.env.PATH).split(':').some((dir) => dir && existsSync(path.join(dir, name)));
+    : posixOnPath(name);
 
 /** Runs a program without a shell, gives it `input`, and returns what it printed. */
 const exec = (file, args, { input, ...options } = {}) =>
@@ -1368,8 +1374,8 @@ export async function linuxBackend(run = exec) {
   if (process.env.XDG_SESSION_TYPE === 'wayland') {
     throw new Error('This is a Wayland session, which does not let programs control the screen. Log out, and on the sign-in screen pick an "Xorg" or "X11" session. If there is none, BolBhai cannot control this computer yet.');
   }
-  const converter = onPath('convert') ? 'convert' : onPath('magick') ? 'magick' : '';
-  if (!onPath('xdotool') || !onPath('import') || !converter) throw new Error('Install two tools first:  sudo apt install xdotool imagemagick   (Fedora: sudo dnf install xdotool ImageMagick)');
+  const converter = posixOnPath('convert') ? 'convert' : posixOnPath('magick') ? 'magick' : '';
+  if (!posixOnPath('xdotool') || !posixOnPath('import') || !converter) throw new Error('Install two tools first:  sudo apt install xdotool imagemagick   (Fedora: sudo dnf install xdotool ImageMagick)');
   const xdo = (...args) => run('xdotool', args.map(String));
   const size = async () => {
     const [width, height] = String(await xdo('getdisplaygeometry')).trim().split(/\s+/).map(Number);
@@ -1670,52 +1676,71 @@ const FACTS_MS = 4_000;
 const RECYCLE_WAIT_MS = 30_000;
 const NOT_SEARCHED = /^(\$.*|system volume information|windows|node_modules|\.git)$/i;
 
-const lower = (p) => path.resolve(p).toLowerCase();
-const inside = (p, folder) => lower(p) === lower(folder) || lower(p).startsWith(`${lower(folder)}${path.sep}`);
+const lower = (p, pmod = path) => pmod.resolve(p).toLowerCase();
+const inside = (p, folder, pmod = path) => lower(p, pmod) === lower(folder, pmod) || lower(p, pmod).startsWith(`${lower(folder, pmod)}${pmod.sep}`);
+
+function hostSys(sys) {
+  if (sys?.pmod) return sys;
+  const isWin = sys?.platform ? sys.platform === 'win32' : WINDOWS;
+  const pmod = isWin ? path.win32 : path.posix;
+  return {
+    isWin,
+    pmod,
+    home: sys?.home || os.homedir(),
+    env: sys?.env || process.env,
+    exists: sys?.exists || ((p) => Boolean(lstatSync(p, { throwIfNoEntry: false }))),
+    realpath:
+      sys?.realpath ||
+      ((p) => (isWin ? pmod.resolve(realpathSync.native(p)) : pmod.resolve(realpathSync.native(p)))),
+    tmpdir: sys?.tmpdir || (isWin ? null : realpathSync.native(os.tmpdir())),
+  };
+}
 
 /** A path as the system really knows it: no "..", short names or trailing dots. Throws when it is not a plain local path. */
-function localPath(value) {
-  if (!WINDOWS) {
+function localPath(value, sys) {
+  const { isWin, pmod } = sys ? hostSys(sys) : { isWin: WINDOWS, pmod: WINDOWS ? path.win32 : path.posix };
+  if (!isWin) {
     const text = String(value || '').trim();
     if (!text.startsWith('/') || /[\u0000-\u001f]/.test(text)) throw new Error('Give one full path on this computer, like /home/you/Downloads/old.zip.');
-    return path.resolve(text);
+    return pmod.resolve(text);
   }
   const text = String(value || '').trim().replace(/\//g, '\\');
   if (!/^[a-z]:\\/i.test(text) || /[*?"<>|\u0000-\u001f]/.test(text) || text.indexOf(':', 2) > 0) {
     throw new Error('Give one full path on this computer, like D:\\Games\\old.zip.');
   }
-  return path.resolve(text);
+  return pmod.resolve(text);
 }
 
-function protectedDirs() {
-  const home = os.homedir();
-  const system = WINDOWS
-    ? [process.env.SystemRoot || 'C:\\Windows', process.env.ProgramData].filter(Boolean)
+function protectedDirs(sys) {
+  const { isWin, pmod, home, env, tmpdir } = hostSys(sys);
+  const system = isWin
+    ? [env.SystemRoot || 'C:\\Windows', env.ProgramData].filter(Boolean)
     : [
-        ...['/bin', '/boot', '/dev', '/etc', '/lib', '/lib64', '/proc', '/root', '/run', '/sbin', '/sys', '/usr', '/var', '/opt', '/System', '/Library', '/Applications', '/private'].filter((d) => !inside(home, d)),
-        path.join(home, '.ssh'),
-        path.join(home, 'Library'),
+        ...['/bin', '/boot', '/dev', '/etc', '/lib', '/lib64', '/proc', '/root', '/run', '/sbin', '/sys', '/usr', '/var', '/opt', '/System', '/Library', '/Applications', '/private'].filter((d) => !inside(home, d, pmod)),
+        pmod.join(home, '.ssh'),
+        pmod.join(home, 'Library'),
       ];
-  const programs = WINDOWS ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean) : [];
-  const temporary = WINDOWS ? null : realpathSync.native(os.tmpdir()); // on a Mac it lies inside /private
+  const programs = isWin ? [env.ProgramFiles, env['ProgramFiles(x86)']].filter(Boolean) : [];
+  const temporary = isWin ? null : tmpdir; // on a Mac it lies inside /private
   const keep = [
     ...system, ...programs, home,
-    ...['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos', 'Movies', 'AppData', 'AppData/Local', 'AppData/Roaming', 'OneDrive', '.config'].map((f) => path.join(home, f)),
+    ...['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos', 'Movies', 'AppData', 'AppData/Local', 'AppData/Roaming', 'OneDrive', '.config'].map((f) => pmod.join(home, f)),
   ].filter(Boolean);
-  return { system, programs, temporary, keep };
+  return { system, programs, temporary, keep, pmod };
 }
 
-function resolveNearestReal(full) {
+function resolveNearestReal(full, sys) {
+  const { pmod, exists, realpath } = hostSys(sys);
   const missing = [];
   let cur = full;
-  while (cur && !lstatSync(cur, { throwIfNoEntry: false })) {
-    const parent = path.dirname(cur);
+  while (cur && !exists(cur)) {
+    const parent = pmod.dirname(cur);
     if (parent === cur) break;
-    missing.unshift(path.basename(cur));
+    missing.unshift(pmod.basename(cur));
     cur = parent;
   }
   try {
-    return path.join(realpathSync.native(cur), ...missing);
+    return pmod.join(realpath(cur), ...missing);
   } catch {
     return full;
   }
@@ -1725,20 +1750,22 @@ function resolveNearestReal(full) {
  * The exact path that may be deleted or moved, or an error that says why not. It only looks and never changes anything.
  * Refused: drives, system and program folders, and your main personal folders (what is in the personal ones is fine).
  */
-export function changeablePath(value) {
-  const full = localPath(value);
-  if (!lstatSync(full, { throwIfNoEntry: false })) throw new Error(`${full} is not there.`);
-  const exact = full === path.parse(full).root ? full : path.join(realpathSync.native(path.dirname(full)), path.basename(full));
+export function changeablePath(value, sys) {
+  const s = hostSys(sys);
+  const { pmod, exists, realpath } = s;
+  const full = localPath(value, s);
+  if (!exists(full)) throw new Error(`${full} is not there.`);
+  const exact = full === pmod.parse(full).root ? full : pmod.join(realpath(pmod.dirname(full)), pmod.basename(full));
   let real = exact;
   try {
-    real = realpathSync.native(full);
+    real = realpath(full);
   } catch {
     real = exact; // broken symlink: keep exact parent-resolved path so it can still be recycled/moved safely
   }
-  const { system, programs, temporary, keep } = protectedDirs();
+  const { system, programs, temporary, keep } = protectedDirs(s);
   const forbidden = [...system, ...programs];
   for (const p of [exact, real]) {
-    if (p === path.parse(p).root || forbidden.some((f) => inside(p, f) && !(temporary && inside(p, temporary))) || keep.some((f) => inside(f, p))) {
+    if (p === pmod.parse(p).root || forbidden.some((f) => inside(p, f, pmod) && !(temporary && inside(p, temporary, pmod))) || keep.some((f) => inside(f, p, pmod))) {
       throw new Error(`${p} is protected: BolBhai never moves or deletes drives, system and program folders, or your main personal folders.`);
     }
   }
@@ -1746,13 +1773,15 @@ export function changeablePath(value) {
 }
 
 /** Validates a destination path for moving/renaming files so nothing is written into system, program, or protected roots. */
-export function writableTargetPath(value) {
-  const full = localPath(value);
-  const real = resolveNearestReal(full);
-  const { system, programs, temporary, keep } = protectedDirs();
+export function writableTargetPath(value, sys) {
+  const s = hostSys(sys);
+  const { pmod } = s;
+  const full = localPath(value, s);
+  const real = resolveNearestReal(full, s);
+  const { system, programs, temporary, keep } = protectedDirs(s);
   const forbidden = [...system, ...programs];
   for (const p of [full, real]) {
-    if (p === path.parse(p).root || forbidden.some((f) => inside(p, f) && !(temporary && inside(p, temporary))) || keep.some((f) => inside(f, p))) {
+    if (p === pmod.parse(p).root || forbidden.some((f) => inside(p, f, pmod) && !(temporary && inside(p, temporary, pmod))) || keep.some((f) => inside(f, p, pmod))) {
       throw new Error(`${p} is protected: BolBhai never moves files into drives, system or program folders, or overwrites your main personal folders.`);
     }
   }

@@ -183,9 +183,6 @@ test('AI programs: "deny" and "stop" both end the run without the command', asyn
   }
 });
 
-const windows = { skip: process.platform !== 'win32' && 'Windows paths' };
-const posix = { skip: process.platform === 'win32' && 'Mac and Linux paths' };
-
 // Real file actions happen only in a folder this test makes for itself.
 function ownFolder(t) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'bolbhai-files-'));
@@ -194,18 +191,35 @@ function ownFolder(t) {
 }
 
 // changeablePath only looks. Never call a real move or delete on these.
-test('files: Windows, drives and the main personal folders are refused', windows, () => {
-  const win = process.env.SystemRoot;
-  const home = os.homedir();
-  const never = [
-    'C:\\', 'c:/', win, `${win}.`, `${win.toLowerCase()}\\System32`, `${win}\\..\\Windows`, home, path.dirname(home), path.join(home, 'Desktop'),
-    path.join(home, 'AppData'), process.env.ProgramFiles, process.env.ProgramData, 'C:\\*', 'C:\\Windows::$INDEX_ALLOCATION', 'notes.txt',
-    '\\\\server\\share\\file.txt', '\\\\?\\C:\\Windows', '', undefined,
+test('files: Windows, drives and the main personal folders are refused', () => {
+  const winSys = {
+    platform: 'win32',
+    home: 'C:\\Users\\Asha',
+    env: { SystemRoot: 'C:\\Windows', ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)', ProgramData: 'C:\\ProgramData' },
+    exists: () => true,
+    realpath: (p) => path.win32.resolve(p).replace(/[. ]+(?=\\|$)/g, ''),
+  };
+  const neverProtected = [
+    'C:\\', 'c:/', 'C:\\Windows', 'C:\\Windows.', 'c:\\windows\\System32', 'C:\\Windows\\..\\Windows',
+    'C:\\Users\\Asha', 'C:\\Users', 'C:\\Users\\Asha\\Desktop', 'C:\\Users\\Asha\\AppData',
+    'C:\\Program Files', 'C:\\ProgramData',
   ];
-  for (const target of never) assert.throws(() => changeablePath(target), /protected|full path|not there/, String(target));
+  for (const target of neverProtected) assert.throws(() => changeablePath(target, winSys), /protected/, String(target));
+  for (const bad of ['C:\\*', 'C:\\Windows::$INDEX_ALLOCATION', 'notes.txt', '\\\\server\\share\\file.txt', '\\\\?\\C:\\Windows', '', undefined]) {
+    assert.throws(() => changeablePath(bad, winSys), /full path/, String(bad));
+  }
+  assert.equal(changeablePath('C:\\Users\\Asha\\Desktop\\notes.txt', winSys), 'C:\\Users\\Asha\\Desktop\\notes.txt');
+
+  if (process.platform === 'win32') {
+    const win = process.env.SystemRoot || 'C:\\Windows';
+    const home = os.homedir();
+    for (const live of ['C:\\', win, home, path.dirname(home), path.join(home, 'Desktop'), 'notes.txt', '', undefined]) {
+      assert.throws(() => changeablePath(live), /protected|full path|not there/, String(live));
+    }
+  }
 });
 
-test('files: finds by words in any order, lists, counts, and moves without overwriting', windows, async (t) => {
+test('files: finds by words in any order, lists, counts, and moves without overwriting', async (t) => {
   const dir = ownFolder(t);
   mkdirSync(path.join(dir, 'games', 'Old_Game 27 Ultimate'), { recursive: true });
   writeFileSync(path.join(dir, 'games', 'Old_Game 27 Ultimate', 'data.bin'), 'x'.repeat(2000));
@@ -220,13 +234,15 @@ test('files: finds by words in any order, lists, counts, and moves without overw
   const facts = await fileAction({ op: 'facts', path: path.join(dir, 'games') });
   assert.deepEqual([facts.kind, facts.files, facts.size, facts.complete], ['folder', 1, 2000, true]);
 
+  const sysProtected = process.platform === 'win32' ? (process.env.SystemRoot || 'C:\\Windows') : '/etc';
+  const progProtected = process.platform === 'win32' ? (process.env.ProgramFiles || 'C:\\Program Files') : '/usr';
   await assert.rejects(fileAction({ op: 'move', path: path.join(dir, 'notes.txt'), to: path.join(dir, 'other.txt') }), /already/);
-  await assert.rejects(fileAction({ op: 'move', path: path.join(dir, 'notes.txt'), to: path.join(process.env.SystemRoot || 'C:\\Windows', 'evil.txt') }), /protected/);
-  await assert.rejects(fileAction({ op: 'facts', path: path.join(dir, 'notes.txt'), change: true, to: path.join(process.env.ProgramFiles || 'C:\\Program Files', 'evil.txt') }), /protected/);
+  await assert.rejects(fileAction({ op: 'move', path: path.join(dir, 'notes.txt'), to: path.join(sysProtected, 'evil.txt') }), /protected/);
+  await assert.rejects(fileAction({ op: 'facts', path: path.join(dir, 'notes.txt'), change: true, to: path.join(progProtected, 'evil.txt') }), /protected/);
   const moveFacts = await fileAction({ op: 'facts', path: path.join(dir, 'notes.txt'), change: true, to: path.join(dir, 'games', '..', 'renamed.txt') });
   assert.equal(path.basename(moveFacts.to), 'renamed.txt');
   assert.ok(!moveFacts.to.includes('..'));
-  const progChild = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Common Files');
+  const progChild = process.platform === 'win32' ? path.join(progProtected, 'Common Files') : '/usr/bin';
   if (existsSync(progChild)) {
     await assert.rejects(fileAction({ op: 'facts', path: progChild, change: true }), /protected/);
   }
@@ -234,7 +250,7 @@ test('files: finds by words in any order, lists, counts, and moves without overw
   assert.ok(existsSync(path.join(dir, 'renamed.txt')) && !existsSync(path.join(dir, 'notes.txt')));
 });
 
-test('files: delete hands over the exact path, and says so when it is still there', windows, async (t) => {
+test('files: delete hands over the exact path, and says so when it is still there', async (t) => {
   const file = path.join(ownFolder(t), 'old game.iso');
   writeFileSync(file, 'x');
   await assert.rejects(fileAction({ op: 'delete', path: `${file}.missing` }, { recycle: assert.fail }), /not there/);
@@ -431,14 +447,44 @@ test('the AI always gets whole screenshots; only your own control gets parts', a
   assert.deepEqual(next.parts, [{ image: 'data:image/jpeg;base64,BIT', x: 3, y: 7 }, { image: 'data:image/jpeg;base64,BOB', x: 0, y: 90 }]);
 });
 
-test('files on Mac and Linux: the system and your main folders are refused', posix, () => {
-  const home = os.homedir();
-  for (const target of ['/', '/etc', '/usr/bin', '/bin/../etc/passwd', home, path.dirname(home), path.join(home, 'Desktop'), 'notes.txt', '', undefined]) {
-    assert.throws(() => changeablePath(target), /protected|full path|not there/, String(target));
+test('files on Mac and Linux: the system and your main folders are refused', () => {
+  const linuxSys = {
+    platform: 'linux',
+    home: '/home/asha',
+    tmpdir: '/tmp',
+    exists: () => true,
+    realpath: (p) => path.posix.resolve(p),
+  };
+  for (const target of ['/', '/etc', '/usr/bin', '/bin/../etc/passwd', '/home/asha', '/home', '/home/asha/Desktop', '/home/asha/.ssh']) {
+    assert.throws(() => changeablePath(target, linuxSys), /protected/, String(target));
+  }
+  for (const bad of ['notes.txt', '', undefined]) {
+    assert.throws(() => changeablePath(bad, linuxSys), /full path/, String(bad));
+  }
+  assert.equal(changeablePath('/home/asha/Desktop/report.pdf', linuxSys), '/home/asha/Desktop/report.pdf');
+
+  // macOS: /System, /Applications, ~/Library and /private/etc are protected, while /private/tmp scratch files stay changeable.
+  const macSys = {
+    platform: 'darwin',
+    home: '/Users/asha',
+    tmpdir: '/private/tmp',
+    exists: () => true,
+    realpath: (p) => path.posix.resolve(p),
+  };
+  for (const target of ['/', '/System', '/Applications', '/private/etc/hosts', '/Users/asha', '/Users', '/Users/asha/Library']) {
+    assert.throws(() => changeablePath(target, macSys), /protected/, String(target));
+  }
+  assert.equal(changeablePath('/private/tmp/scratch.txt', macSys), '/private/tmp/scratch.txt');
+
+  if (process.platform !== 'win32') {
+    const home = os.homedir();
+    for (const live of ['/', '/etc', '/usr/bin', home, path.dirname(home), path.join(home, 'Desktop'), 'notes.txt', '', undefined]) {
+      assert.throws(() => changeablePath(live), /protected|full path|not there/, String(live));
+    }
   }
 });
 
-test('Linux: installed tools are found without the program "which", which not every system has', posix, async (t) => {
+test('Linux: installed tools are found without the program "which", which not every system has', async (t) => {
   const { PATH, XDG_SESSION_TYPE } = process.env;
   const dir = mkdtempSync(path.join(os.tmpdir(), 'bolbhai-path-'));
   t.after(() => {
@@ -450,8 +496,14 @@ test('Linux: installed tools are found without the program "which", which not ev
   process.env.PATH = dir;
   const start = () => linuxBackend(async () => '1920 1080\n');
   writeFileSync(path.join(dir, 'xdotool'), '', { mode: 0o755 });
-  await assert.rejects(start, /Install two tools first/, 'one of the two is still missing');
+  await assert.rejects(start, /Install two tools first/, 'import and convert/magick are still missing');
   writeFileSync(path.join(dir, 'import'), '', { mode: 0o755 });
+  await assert.rejects(start, /Install two tools first/, 'ImageMagick converter (convert or magick) is still missing');
+  writeFileSync(path.join(dir, 'convert'), '', { mode: 0o755 });
+  assert.deepEqual((await start()).screen, { width: 1920, height: 1080 });
+  // ImageMagick 7 systems ship `magick` instead of `convert`.
+  rmSync(path.join(dir, 'convert'));
+  writeFileSync(path.join(dir, 'magick'), '', { mode: 0o755 });
   assert.deepEqual((await start()).screen, { width: 1920, height: 1080 });
 });
 
@@ -642,7 +694,7 @@ test('patchChanged: a mostly changed place counts, a quiet or barely changed one
   assert.equal(patchChanged(blank(), Buffer.alloc(10), w, h, 50, 30), true, 'a different size compares as changed');
 });
 
-test('Linux: still() compares the place with the last View, like Windows', posix, async (t) => {
+test('Linux: still() compares the place with the last View, like Windows', async (t) => {
   const { PATH, XDG_SESSION_TYPE } = process.env;
   const dir = mkdtempSync(path.join(os.tmpdir(), 'bolbhai-still-'));
   t.after(() => {
@@ -654,6 +706,7 @@ test('Linux: still() compares the place with the last View, like Windows', posix
   process.env.PATH = dir;
   writeFileSync(path.join(dir, 'xdotool'), '', { mode: 0o755 });
   writeFileSync(path.join(dir, 'import'), '', { mode: 0o755 });
+  writeFileSync(path.join(dir, 'convert'), '', { mode: 0o755 });
   const state = { fill: 0 };
   const rgb = () => Buffer.alloc(1280 * 800 * 3, state.fill);
   const backend = await linuxBackend(async (file) => {
