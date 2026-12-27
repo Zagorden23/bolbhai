@@ -35,13 +35,30 @@ const flag = (name) => {
 };
 const HOME = path.join(os.homedir(), 'BolBhai');
 const SAVED = path.join(HOME, 'bridge.json'); // the last connection, for starting it again
-const saved = () => {
+const saved = (file = SAVED) => {
   try {
-    return JSON.parse(readFileSync(SAVED, 'utf8'));
+    return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return {};
   }
 };
+/** Saves `link` only once the server has accepted it, so that running an old command cannot replace a good connection. */
+export function connectionStore(file, link) {
+  let kept = false;
+  return {
+    keep() {
+      if (kept) return;
+      kept = true;
+      writeFileSync(file, JSON.stringify(link));
+    },
+    /** Removes the saved connection if it is this one, and says whether it was. */
+    forget() {
+      if (saved(file).token !== link.token) return false;
+      rmSync(file, { force: true });
+      return true;
+    },
+  };
+}
 const given = { server: flag('server') || process.env.BOLBHAI_SERVER, token: flag('token') || process.env.BOLBHAI_BRIDGE_TOKEN };
 const link = given.server || given.token ? given : saved(); // never a saved token for another server
 const SERVER = String(link.server || '').replace(/\/+$/, '');
@@ -2575,7 +2592,6 @@ async function goOnWithoutWindow() {
   mkdirSync(HOME, { recursive: true });
   const self = fileURLToPath(import.meta.url);
   if (self.toLowerCase() !== SCRIPT.toLowerCase()) copyFileSync(self, SCRIPT);
-  writeFileSync(SAVED, JSON.stringify({ server: SERVER, token: TOKEN }));
   try {
     rmSync(LOG, { force: true });
   } catch {
@@ -2616,10 +2632,11 @@ async function goOnWithoutWindow() {
 
 const CONNECTED = '✓ Connected. Waiting for actions…';
 
+const connection = connectionStore(SAVED, { server: SERVER, token: TOKEN });
+
 /** This connection was removed or replaced in BolBhai: it must not come back at the next sign-in. */
 function forgetConnection() {
-  if (!TRAY || saved().token !== TOKEN) return;
-  rmSync(SAVED, { force: true });
+  if (!TRAY || !connection.forget()) return;
   spawnSync('reg', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'BolBhai', '/f'], { windowsHide: true, stdio: 'ignore' });
 }
 
@@ -2761,6 +2778,7 @@ async function main() {
       }
       if (!res.ok && res.status !== 204) throw new Error(`HTTP ${res.status}`);
       if (!announced) {
+        if (TRAY) connection.keep();
         console.log(CONNECTED);
         announced = true;
       }

@@ -1,12 +1,28 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { inflateSync } from 'node:zlib';
 import { androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, parseControlsTsv, parseInstalledAppsTsv, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
-  changeablePath, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
+  changeablePath, connectionStore, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
+
+test('an old command that the server refuses leaves the good saved connection alone', (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'bb-link-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'bridge.json');
+  const token = () => JSON.parse(readFileSync(file, 'utf8')).token;
+  const good = connectionStore(file, { server: 'https://a.example', token: 'good' });
+  good.keep();
+  assert.equal(connectionStore(file, { server: 'https://a.example', token: 'old' }).forget(), false);
+  assert.equal(token(), 'good');
+  connectionStore(file, { server: 'https://a.example', token: 'newer' }).keep();
+  good.keep(); // it reconnects after a network problem: the newer one stays saved
+  assert.equal(token(), 'newer');
+  assert.equal(connectionStore(file, { server: 'https://a.example', token: 'newer' }).forget(), true);
+  assert.equal(existsSync(file), false);
+});
 
 test('keysToVk maps combos, function keys and punctuation', () => {
   assert.deepEqual(keysToVk('ctrl+l'), [0x11, 0x4c]);
