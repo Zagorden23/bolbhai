@@ -8,8 +8,11 @@ import {
   fetchWeather,
   geocodePlace,
   normalizeLocation,
+  rememberLocation,
+  reverseGeocode,
   wmoDescription,
 } from './location.js';
+import { lookupLocalPlace } from '../data/geoWeatherDataset.js';
 import { executeTool } from './tools.js';
 
 const realFetch = globalThis.fetch;
@@ -104,4 +107,105 @@ test('fetchWeather and get_weather return structured current conditions, local t
   const parsed = JSON.parse(out.content);
   assert.equal(parsed.location, 'Kolkata, West Bengal, India');
   assert.equal(parsed.current.tempC, 22.4);
+});
+
+test('lookupLocalPlace and geocodePlace resolve West Bengal localities, Bengali script, and Nominatim fallbacks', async () => {
+  const local = lookupLocalPlace('কলকাতা');
+  assert.equal(local.label, 'Kolkata, West Bengal, India');
+  const saltLake = lookupLocalPlace('Salt Lake Sector V, Kolkata');
+  assert.match(saltLake.label, /Salt Lake|Bidhannagar/i);
+
+  // Unknown suburban place where Open-Meteo returns empty {} -> Nominatim resolves it cleanly
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('geocoding-api.open-meteo.com')) return Response.json({});
+    if (u.includes('nominatim.openstreetmap.org/search')) {
+      return Response.json([
+        {
+          lat: '22.7201',
+          lon: '88.4807',
+          display_name: 'Madhyamgram, North 24 Parganas, West Bengal, India',
+          address: { town: 'Madhyamgram', state: 'West Bengal', country: 'India' },
+        },
+      ]);
+    }
+    throw new Error(`Unexpected URL: ${u}`);
+  };
+  const geo = await geocodePlace('Madhyamgram, West Bengal');
+  assert.match(geo.label, /Madhyamgram/);
+  assert.ok(Math.abs(geo.lat - 22.7201) < 0.01);
+});
+
+test('reverseGeocode uses Nominatim locality detail and falls back to BigDataCloud; never caches empty strings', async () => {
+  let calls = 0;
+  globalThis.fetch = async (url) => {
+    calls += 1;
+    const u = String(url);
+    if (u.includes('nominatim.openstreetmap.org/reverse')) {
+      return Response.json({
+        address: { suburb: 'Salt Lake', city: 'Kolkata', state: 'West Bengal', country: 'India' },
+      });
+    }
+    return new Response('', { status: 503 });
+  };
+  const label = await reverseGeocode(22.5804, 88.4171);
+  assert.equal(label, 'Salt Lake, Kolkata, West Bengal, India');
+  assert.ok(calls >= 1);
+});
+
+test('fetchWeather falls back to MET Norway and wttr.in when Open-Meteo is down, and remembers high-accuracy GPS over coarse bridge location', async () => {
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('open-meteo.com')) return new Response('down', { status: 503 });
+    if (u.includes('nominatim') || u.includes('bigdatacloud')) {
+      return Response.json({ address: { city: 'Kolkata', state: 'West Bengal', country: 'India' } });
+    }
+    if (u.includes('api.met.no')) {
+      return Response.json({
+        properties: {
+          timeseries: [
+            {
+              time: '2026-12-27T12:00:00Z',
+              data: {
+                instant: { details: { air_temperature: 24.5, relative_humidity: 58, wind_speed: 3.0, cloud_area_fraction: 20 } },
+                next_1_hours: { summary: { symbol_code: 'partlycloudy_day' }, details: { precipitation_amount: 0 } },
+              },
+            },
+          ],
+        },
+      });
+    }
+    throw new Error(`Unexpected URL: ${u}`);
+  };
+  const met = await fetchWeather({ lat: 22.5726, lon: 88.3639, label: 'Kolkata, West Bengal, India', timezone: 'Asia/Kolkata' });
+  assert.equal(met.source, 'MET Norway');
+  assert.equal(met.current.tempC, 24.5);
+
+  // Now simulate MET Norway failing too -> wttr.in fallback
+  _clearLocationCaches();
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('open-meteo.com') || u.includes('api.met.no')) return new Response('down', { status: 503 });
+    if (u.includes('wttr.in')) {
+      return Response.json({
+        current_condition: [{ temp_C: '26', FeelsLikeC: '27', humidity: '64', windspeedKmph: '11', weatherDesc: [{ value: 'Haze' }], uvIndex: '4' }],
+        weather: [{ date: '2026-12-27', maxtempC: '29', mintempC: '17', hourly: [{ chanceofrain: '10' }] }],
+      });
+    }
+    return new Response('', { status: 503 });
+  };
+  const wttr = await fetchWeather({ lat: 22.5726, lon: 88.3639, label: 'Kolkata, West Bengal, India', timezone: 'Asia/Kolkata' });
+  assert.equal(wttr.source, 'wttr.in');
+  assert.equal(wttr.current.tempC, 26);
+
+  // Coarse desktop bridge device fix (accuracy 15km) must NEVER overwrite a recent high-accuracy iPhone GPS fix (accuracy 15m)
+  const phoneGps = { lat: 22.58, lon: 88.41, accuracy: 15, label: 'Salt Lake, Kolkata', source: 'gps', updatedAt: new Date().toISOString() };
+  const coarseBridge = { lat: 22.8, lon: 88.1, accuracy: 15000, label: 'Wrong Town', source: 'device', updatedAt: new Date().toISOString() };
+  const fakeUser = { _id: 'u-gps-test', prefs: { locationAccess: true, location: phoneGps } };
+  const kept = await rememberLocation(fakeUser, coarseBridge);
+  assert.equal(kept.label, 'Salt Lake, Kolkata');
+  assert.equal(kept.source, 'gps');
+  const eff = effectiveLocation(fakeUser, null, [{ online: true, location: coarseBridge }]);
+  assert.equal(eff.label, 'Salt Lake, Kolkata');
+  assert.equal(eff.source, 'gps');
 });

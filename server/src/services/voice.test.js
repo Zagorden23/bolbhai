@@ -105,3 +105,37 @@ test('anything that is not a WAV recording is refused before it reaches Google',
     await assert.rejects(transcribe(bad), { status: 400 });
   }
 });
+
+test('when transcribe drifts into Spanish or Chinese hallucination, it automatically re-transcribes with the audio chat model', async () => {
+  let fellBack = false;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith('/interactions')) return transcript('Gracias por ver');
+    fellBack = true;
+    const body = JSON.parse(init.body);
+    assert.match(body.messages[0].content[0].text, /Bengali/i);
+    return answer('আজকের আবহাওয়া কেমন আছে');
+  };
+  const out = await transcribe(WAV, { preferredLanguages: ['bn', 'en', 'hi'] });
+  assert.equal(fellBack, true);
+  assert.equal(out, 'আজকের আবহাওয়া কেমন আছে');
+});
+
+test('Live Voice exposes identify_song, get_weather, find_ui/installed_apps guidance, and 850ms silence tolerance', async (t) => {
+  newUser(t);
+  let setup;
+  globalThis.fetch = async (_url, init) => {
+    setup = JSON.parse(init.body).bidiGenerateContentSetup;
+    return Response.json({ name: 'auth_tokens/x' });
+  };
+  const user = { _id: 'u1', name: 'Asha', prefs: { memoryEnabled: false } };
+  await createVoicePass({ user, timezone: 'Asia/Kolkata' });
+  const decls = setup.tools[0].functionDeclarations;
+  assert.ok(decls.some((f) => f.name === 'identify_song'), 'identify_song must be registered in Live Voice');
+  assert.ok(decls.some((f) => f.name === 'get_weather'), 'get_weather must be registered in Live Voice');
+  const computerDecl = decls.find((f) => f.name === 'computer');
+  const actionEnum = computerDecl.parameters.properties.steps.items.properties.action.enum;
+  assert.ok(actionEnum.includes('find_ui'));
+  assert.ok(actionEnum.includes('installed_apps'));
+  assert.equal(setup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 850);
+  assert.match(setup.systemInstruction.parts[0].text, /NEVER drift into Spanish, Chinese/i);
+});

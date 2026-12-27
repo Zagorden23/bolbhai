@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -149,10 +149,19 @@ public static class BB {
   static readonly HashSet<int> InteractiveControlTypes = new HashSet<int> {
     UIA.ControlType.Button.Id, UIA.ControlType.Hyperlink.Id, UIA.ControlType.TabItem.Id,
     UIA.ControlType.MenuItem.Id, UIA.ControlType.CheckBox.Id, UIA.ControlType.RadioButton.Id,
-    UIA.ControlType.Edit.Id, UIA.ControlType.ComboBox.Id, UIA.ControlType.Slider.Id, UIA.ControlType.ListItem.Id
+    UIA.ControlType.Edit.Id, UIA.ControlType.ComboBox.Id, UIA.ControlType.Slider.Id,
+    UIA.ControlType.ListItem.Id, UIA.ControlType.DataItem.Id, UIA.ControlType.TreeItem.Id
   };
 
-  // Bounded read-only UIA scan of visible interactive controls in the foreground window (150ms cap, max 40).
+  static string FoldAlphaNum(string s) {
+    if (string.IsNullOrEmpty(s)) return "";
+    var sb = new StringBuilder(s.Length);
+    foreach (char c in s) if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
+    return sb.ToString();
+  }
+
+  // Bounded read-only UIA scan of visible interactive controls in the foreground window (300ms cap, max 80).
+  // Includes DataItem & TreeItem so Windows Control Panel / Settings program lists are captured.
   // Password controls are skipped before reading their Name; ValuePattern/TextPattern are never accessed.
   static string Controls() {
     if (A.Width <= 0 || A.Height <= 0) return "";
@@ -167,7 +176,7 @@ public static class BB {
       queue.Enqueue(Tuple.Create(root, 0));
       var sw = Stopwatch.StartNew();
       int count = 0, visited = 0;
-      while (queue.Count > 0 && count < 40 && visited < 250 && sw.ElapsedMilliseconds < 150) {
+      while (queue.Count > 0 && count < 80 && visited < 1200 && sw.ElapsedMilliseconds < 300) {
         var item = queue.Dequeue();
         var el = item.Item1;
         int depth = item.Item2;
@@ -186,20 +195,146 @@ public static class BB {
                 int nh = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Height * 1000.0 / A.Height)));
                 string role = (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "");
                 string name = (cur.Name ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
-                if (name.Length > 80) name = name.Substring(0, 80);
+                if (name.Length > 100) name = name.Substring(0, 100);
                 sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\n');
                 count++;
               }
             }
           }
-          if (depth < 10) {
-            for (var child = walker.GetFirstChild(el); child != null && visited < 250 && sw.ElapsedMilliseconds < 150; child = walker.GetNextSibling(child)) {
+          if (depth < 14) {
+            for (var child = walker.GetFirstChild(el); child != null && visited < 1200 && sw.ElapsedMilliseconds < 300; child = walker.GetNextSibling(child)) {
               queue.Enqueue(Tuple.Create(child, depth + 1));
             }
           }
         } catch { }
       }
     } catch { }
+    return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
+  }
+
+  static readonly HashSet<string> QUERY_NOISE = new HashSet<string>(new[] { "app", "apps", "application", "program", "software", "windows" });
+
+  static string CleanAppQuery(string query) {
+    string raw = (query ?? "").Trim().ToLowerInvariant();
+    if (raw.Length == 0) return "";
+    var parts = raw.Split(new[] { ' ', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
+    var meaningful = parts.Where(p => !QUERY_NOISE.Contains(p)).ToArray();
+    return meaningful.Length > 0 ? string.Join(" ", meaningful) : raw;
+  }
+
+  // Deep targeted UIA text search in the foreground window (e.g. finding "Grok Bot" inside Control Panel or Settings).
+  // Returns exact matching elements with verified Name, Role, and 0-1000 bounding box so the AI never guesses rows.
+  static string FindUi(string query) {
+    if (A.Width <= 0 || A.Height <= 0) return "";
+    string qLow = CleanAppQuery(query);
+    string qFold = FoldAlphaNum(qLow);
+    if (qFold.Length == 0) return "";
+    string[] qTokens = qLow.Split(new[] { ' ', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
+    var hwnd = GetForegroundWindow();
+    if (hwnd == IntPtr.Zero) return "";
+    var sb = new StringBuilder();
+    try {
+      var root = UIA.AutomationElement.FromHandle(hwnd);
+      if (root == null) return "";
+      var walker = UIA.TreeWalker.ControlViewWalker;
+      var queue = new Queue<Tuple<UIA.AutomationElement, int>>();
+      queue.Enqueue(Tuple.Create(root, 0));
+      var sw = Stopwatch.StartNew();
+      int count = 0, visited = 0;
+      while (queue.Count > 0 && count < 40 && visited < 3500 && sw.ElapsedMilliseconds < 650) {
+        var item = queue.Dequeue();
+        var el = item.Item1;
+        int depth = item.Item2;
+        visited++;
+        try {
+          var cur = el.Current;
+          if (cur.IsPassword) continue;
+          string rawName = (cur.Name ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+          if (rawName.Length > 0 && !cur.IsOffscreen) {
+            string nLow = rawName.ToLowerInvariant();
+            string nFold = FoldAlphaNum(nLow);
+            bool hit = nLow.Contains(qLow) || nFold.Contains(qFold) || (qTokens.Length > 1 && qTokens.All(tok => nLow.Contains(tok)));
+            if (hit) {
+              var r = cur.BoundingRectangle;
+              if (!r.IsEmpty && !double.IsNaN(r.X) && !double.IsInfinity(r.X) && r.Width >= 2 && r.Height >= 2) {
+                double left = r.Left - A.X, top = r.Top - A.Y;
+                if (left + r.Width > 0 && top + r.Height > 0 && left < A.Width && top < A.Height) {
+                  int nx = Math.Max(0, Math.Min(1000, (int)Math.Round(left * 1000.0 / A.Width)));
+                  int ny = Math.Max(0, Math.Min(1000, (int)Math.Round(top * 1000.0 / A.Height)));
+                  int nw = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Width * 1000.0 / A.Width)));
+                  int nh = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Height * 1000.0 / A.Height)));
+                  string role = (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "");
+                  string name = rawName.Length > 120 ? rawName.Substring(0, 120) : rawName;
+                  sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\n');
+                  count++;
+                }
+              }
+            }
+          }
+          if (depth < 16) {
+            for (var child = walker.GetFirstChild(el); child != null && visited < 3500 && sw.ElapsedMilliseconds < 650; child = walker.GetNextSibling(child)) {
+              queue.Enqueue(Tuple.Create(child, depth + 1));
+            }
+          }
+        } catch { }
+      }
+    } catch { }
+    return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
+  }
+
+  // Read-only enumeration of installed Windows programs from Control Panel Registry Uninstall hives + Store/PWA apps.
+  static void ReadUninstallKey(RegistryKey root, string subPath, string source, Dictionary<string, string> seen) {
+    try {
+      using (var key = root.OpenSubKey(subPath)) {
+        if (key == null) return;
+        foreach (var subName in key.GetSubKeyNames()) {
+          try {
+            using (var sub = key.OpenSubKey(subName)) {
+              if (sub == null) continue;
+              string name = Convert.ToString(sub.GetValue("DisplayName") ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+              if (name.Length == 0) continue;
+              object sysComp = sub.GetValue("SystemComponent");
+              if (sysComp != null && Convert.ToInt32(sysComp) == 1) continue;
+              string pub = Convert.ToString(sub.GetValue("Publisher") ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+              string ver = Convert.ToString(sub.GetValue("DisplayVersion") ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+              string k = name.ToLowerInvariant();
+              if (!seen.ContainsKey(k)) seen[k] = name + "\t" + pub + "\t" + ver + "\t" + source;
+            }
+          } catch { }
+        }
+      }
+    } catch { }
+  }
+
+  static string InstalledApps(string filter) {
+    var seen = new Dictionary<string, string>();
+    ReadUninstallKey(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", "ControlPanel", seen);
+    ReadUninstallKey(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", "ControlPanel", seen);
+    ReadUninstallKey(Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", "UserInstall", seen);
+    try {
+      dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+      foreach (dynamic app in shell.NameSpace("shell:AppsFolder").Items()) {
+        string name = Convert.ToString(app.Name ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (name.Length == 0) continue;
+        string k = name.ToLowerInvariant();
+        if (!seen.ContainsKey(k)) seen[k] = name + "\t\t\tAppsFolder";
+      }
+    } catch { }
+    string fLow = CleanAppQuery(filter);
+    string fFold = FoldAlphaNum(fLow);
+    string[] fTokens = fLow.Split(new[] { ' ', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
+    var sb = new StringBuilder();
+    int added = 0;
+    foreach (var kv in seen.OrderBy(p => p.Key)) {
+      if (fFold.Length > 0) {
+        string kFold = FoldAlphaNum(kv.Key);
+        bool match = kv.Key.Contains(fLow) || kFold.Contains(fFold) || (fTokens.Length > 1 && fTokens.All(tok => kv.Key.Contains(tok)));
+        if (!match) continue;
+      }
+      sb.Append(kv.Value).Append('\n');
+      added++;
+      if (added >= 120) break;
+    }
     return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
   }
 
@@ -291,7 +426,7 @@ public static class BB {
   }
 
   static string Shot(int maxW) {
-    using (var b = Grab(maxW)) return b.Width + " " + b.Height + " " + Jpeg(b, 70L);
+    using (var b = Grab(maxW)) return b.Width + " " + b.Height + " " + Jpeg(b, 85L);
   }
 
   // A part of the screen as large as it goes, to read small text.
@@ -330,11 +465,11 @@ public static class BB {
         }
         if (boxes.Sum(r => r.Width * r.Height) < w * h / 2) {
           var res = new StringBuilder(size + " parts");
-          foreach (var r in boxes) using (var part = b.Clone(r, b.PixelFormat)) res.Append(" " + r.X + "," + r.Y + "," + Jpeg(part, 60L));
+          foreach (var r in boxes) using (var part = b.Clone(r, b.PixelFormat)) res.Append(" " + r.X + "," + r.Y + "," + Jpeg(part, 78L));
           return res.ToString();
         }
       }
-      return size + " full " + Jpeg(b, 60L);
+      return size + " full " + Jpeg(b, 78L);
     }
   }
 
@@ -650,6 +785,8 @@ public static class BB {
           case "focus": res = FocusApp(); break;
           case "geo": res = Geo(); break;
           case "controls": res = Controls(); break;
+          case "findui": res = FindUi(p.Length > 1 ? B64(p[1]) : ""); break;
+          case "installed_apps": res = InstalledApps(p.Length > 1 ? B64(p[1]) : ""); break;
           case "say": Say(B64(p[1])); break;
           case "move": Glide(int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3])); res = Pos(); break;
           case "click": Click(int.Parse(p[1]), int.Parse(p[2]), p[3], int.Parse(p[4]), int.Parse(p[5])); res = Pos(); break;
@@ -825,7 +962,7 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
   let doubted = ''; // the place of a click that was held back because the screen had changed there
   const takenBack = new Set(); // ids of commands that BolBhai does not want any more
   const px = (n, size) => Math.max(0, Math.min(size - 1, Math.round((Number(n) / 1000) * size)));
-  const isActing = ({ action }) => action !== 'screenshot' && action !== 'wait' && action !== 'controls' && action !== 'clear_marks';
+  const isActing = ({ action }) => action !== 'screenshot' && action !== 'wait' && action !== 'controls' && action !== 'find_ui' && action !== 'installed_apps' && action !== 'clear_marks';
 
   async function screenshot(cmd) {
     const shot = (cmd.remote || cmd.steps) && backend.view ? await backend.view(cmd.have) : await backend.screenshot();
@@ -941,6 +1078,17 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
       const controls = backend.controls ? await backend.controls() : [];
       const frontmostApp = backend.focusApp ? await backend.focusApp().catch(() => '') : '';
       return { ok: true, controls, ...(frontmostApp ? { frontmostApp } : {}) };
+    }
+    if (!cmd.steps && cmd.action === 'find_ui') {
+      const query = String(cmd.query || cmd.text || cmd.label || '').trim();
+      const matches = backend.findUi ? await backend.findUi(query) : [];
+      const frontmostApp = backend.focusApp ? await backend.focusApp().catch(() => '') : '';
+      return { ok: true, query, matches, ...(frontmostApp ? { frontmostApp } : {}) };
+    }
+    if (!cmd.steps && cmd.action === 'installed_apps') {
+      const query = String(cmd.query || cmd.text || cmd.label || '').trim();
+      const apps = backend.installedApps ? await backend.installedApps(query) : [];
+      return { ok: true, query, apps };
     }
     const steps = cmd.steps || [cmd];
     const pace = PACE[cmd.pace] || PACE.balanced;
@@ -1096,8 +1244,8 @@ export function markLines(marks, { width, height }) {
     .join('\n');
 }
 
-/** Parses base64-decoded UIA TSV rows into reading-order numbered controls (0-1000), skipping password fields. */
-export function parseControlsTsv(raw, max = 40) {
+/** Parses base64-decoded UIA TSV rows into reading-order numbered controls (0-1000) with center (cx, cy), skipping password fields. */
+export function parseControlsTsv(raw, max = 80) {
   const clamp = (v, min = 0) => Math.max(min, Math.min(1000, Math.round(Number(v) || 0)));
   const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, n);
   const items = [];
@@ -1106,7 +1254,7 @@ export function parseControlsTsv(raw, max = 40) {
     const [roleRaw, nameRaw, xRaw, yRaw, wRaw, hRaw] = line.split('\t');
     const role = clean(roleRaw, 32);
     if (!role || /password/i.test(role)) continue;
-    const name = clean(nameRaw, 80);
+    const name = clean(nameRaw, 120);
     const x = clamp(xRaw, 0);
     const y = clamp(yRaw, 0);
     const w = clamp(wRaw, 1);
@@ -1115,6 +1263,47 @@ export function parseControlsTsv(raw, max = 40) {
   }
   items.sort((a, b) => Math.floor(a.y / 18) - Math.floor(b.y / 18) || a.x - b.x);
   return items.slice(0, max).map((c, idx) => ({ n: idx + 1, ...c }));
+}
+
+/** Parses installed-apps TSV rows and strictly matches `query` (e.g. "grok bot app" -> "GrokBot") without false matches. */
+export function parseInstalledAppsTsv(raw, query = '', max = 80) {
+  const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, n);
+  const fold = (s) => clean(s, 140).toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const NOISE = new Set(['app', 'apps', 'application', 'program', 'software', 'windows']);
+  const rawTokens = clean(query, 100).toLowerCase().split(/[\s._-]+/).filter((t) => t.length > 0);
+  const meaningful = rawTokens.filter((t) => !NOISE.has(t));
+  const qTokens = meaningful.length ? meaningful : rawTokens;
+  const qLow = qTokens.join(' ');
+  const qFold = fold(qLow);
+  const seen = new Set();
+  const list = [];
+  for (const line of String(raw || '').split(/\r?\n/)) {
+    if (!line) continue;
+    const [nameRaw, pubRaw, verRaw, srcRaw] = line.split('\t');
+    const name = clean(nameRaw, 120);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const nFold = fold(name);
+    let score = 1;
+    if (qFold) {
+      const exact = key === qLow || nFold === qFold;
+      const contains = key.includes(qLow) || nFold.includes(qFold);
+      const allToks = qTokens.length > 1 && qTokens.every((t) => key.includes(t) || nFold.includes(t));
+      if (!exact && !contains && !allToks) continue;
+      score = exact ? 3 : contains ? 2 : 1.5;
+    }
+    list.push({
+      name,
+      publisher: clean(pubRaw, 80),
+      version: clean(verRaw, 40),
+      source: clean(srcRaw, 24) || 'ControlPanel',
+      _score: score,
+    });
+  }
+  list.sort((a, b) => b._score - a._score || a.name.length - b.name.length || a.name.localeCompare(b.name));
+  return list.slice(0, max).map(({ _score, ...rest }) => rest);
 }
 
 export function windowsBackend(native, screen) {
@@ -1155,6 +1344,14 @@ export function windowsBackend(native, screen) {
       return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon, accuracy: Number.isFinite(acc) ? acc : 0 } : null;
     },
     controls: async () => parseControlsTsv(Buffer.from(await native.call('controls'), 'base64').toString('utf8')),
+    findUi: async (query) =>
+      parseControlsTsv(Buffer.from(await native.call(`findui ${b64(query)}`), 'base64').toString('utf8'), 40).map((c) => ({
+        ...c,
+        cx: Math.min(1000, Math.round(c.x + c.w / 2)),
+        cy: Math.min(1000, Math.round(c.y + c.h / 2)),
+      })),
+    installedApps: async (query = '') =>
+      parseInstalledAppsTsv(Buffer.from(await native.call(`installed_apps ${b64(query)}`), 'base64').toString('utf8'), query),
     cursor: async () => (await native.call('pos')).split(' ').map(Number),
     idle: async () => Number(await native.call('idle')),
     move: (x, y, glide = 0) => native.call(`move ${x} ${y} ${glide}`),

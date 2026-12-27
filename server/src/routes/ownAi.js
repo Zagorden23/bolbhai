@@ -35,7 +35,7 @@ ownAiRouter.patch(
   '/:id',
   asyncHandler(async (req, res) => {
     const id = mongoose.isValidObjectId(req.params.id) ? req.params.id : null;
-    const account = id && (await AiAccount.findOneAndUpdate({ _id: id, userId: req.user._id }, { $set: { auto: req.body?.auto === true } }, { new: true }));
+    const account = id && (await AiAccount.findOneAndUpdate({ _id: id, userId: req.user._id }, { $set: { auto: req.body?.auto === true } }, { returnDocument: 'after' }));
     if (!account) throw new HttpError(404, 'That account is not here any more.');
     res.json({ account: account.toPublic() });
   }),

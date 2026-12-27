@@ -136,7 +136,7 @@ karjakRouter.post(
           effort,
         },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     );
     res.status(201).json({ routine: doc.toPublic() });
   }),
@@ -149,7 +149,7 @@ karjakRouter.post(
     const doc = await Routine.findOneAndUpdate(
       { _id: req.params.id, userId: req.user._id },
       { $inc: { runCount: 1 }, $set: { lastRunAt: new Date() } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!doc) throw new HttpError(404, 'Routine not found.');
     res.json({ routine: doc.toPublic() });

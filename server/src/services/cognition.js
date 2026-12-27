@@ -2,6 +2,7 @@
 // (quantity, years, sites, format, timing, exclusions, language, links, multi-part intents) and
 // resolves follow-ups / corrections / ellipsis against the user's earlier messages and orders.
 // Pure and deterministic: same text + same history always gives the same interpretation.
+import { detectLanguage } from './languageId.js';
 import { understand } from './understand.js';
 
 const NUM_MAP = new Map([
@@ -104,9 +105,7 @@ const LANGUAGE_NAMES = [
   ['mr', 'Marathi', /\b(?:marathi)\b|मराठी|মারাঠি/iu],
 ];
 
-const HI_ROMAN = new Set(['mujhe', 'chahiye', 'chahie', 'karo', 'karna', 'hai', 'hain', 'ka', 'ki', 'ke', 'mein', 'ko', 'aur', 'bhai', 'yaar', 'batao', 'dikhao', 'bhejo', 'dao', 'chalao', 'bajao', 'mat', 'nahi', 'kya', 'kaise', 'kitne', 'aaj', 'kal', 'abhi', 'hamesha', 'yaad', 'rakho', 'samjhao', 'likho', 'banao', 'wala', 'wali', 'mera', 'meri', 'apna', 'apni', 'bina', 'wale']);
-const BN_ROMAN = new Set(['amake', 'amar', 'ekta', 'dui', 'kore', 'koro', 'chai', 'lagbe', 'kemon', 'kothay', 'kobe', 'achhe', 'ache', 'bhalo', 'bolo', 'lekho', 'dekhao', 'khujo', 'diye', 'theke', 'jonno', 'aaro', 'abar', 'hobe', 'kotha', 'bhasha', 'sokal', 'bikel']);
-const TA_ROMAN = new Set(['paatu', 'podu', 'venum', 'iruku', 'kaattu', 'padam', 'enna', 'epdi', 'romba', 'nalla', 'oru', 'pannu', 'vaanga', 'vandhu']);
+// Language detection is delegated to the dedicated multilingual classifier in services/languageId.js.
 
 const STRONG_CLAUSE_RE =
   /\b(?:play|chalao|bajao|remind|schedule|create|make|build|banao|bana\s+do|design|find|search|download|check|open|kholo|write|likho|draft|explain|samjhao|bujhao|translate|summarize|summarise|calculate|compute|solve|save|remember|yaad\s+(?:rakho|rakhna|dila)|book|email|send|type|show\s+me|give\s+me|send\s+me|get\s+me|tell\s+me|list|compare|plan|screenshot)\b|(?:चलाओ|बजाओ|बनाओ|बना\s*दो|खोलो|लिखो|समझाओ|बताओ|भेजो|दिखाओ|खोजो|चालू|डाउनलोड|सुनाओ|याद\s*रखो|याद\s*दिलाओ)|(?:চালাও|বাজাও|বানাও|খোলো|লেখো|বোঝাও|বলো|পাঠাও|দেখাও|খুঁজে|ডাউনলোড|শোনাও|মনে\s*রাখো|মনে\s*করিয়ে)/iu;
@@ -301,29 +300,6 @@ function extractLinks(text) {
     if (url && !found.includes(url)) found.push(url);
   }
   return found;
-}
-
-function detectLanguage(text) {
-  const raw = String(text || '');
-  const dev = (raw.match(/[\u0900-\u097F]/gu) || []).length;
-  const bn = (raw.match(/[\u0980-\u09FF]/gu) || []).length;
-  const latinWords = (raw.toLowerCase().match(/[a-z]{2,}/g) || []).length;
-  if (dev && bn) return 'mixed';
-  if (dev) return latinWords >= 2 ? 'hi-en' : 'hi';
-  if (bn) return latinWords >= 2 ? 'bn-en' : 'bn';
-  const words = new Set(raw.toLowerCase().match(/[a-z]+/g) || []);
-  let hi = 0;
-  let bnw = 0;
-  let ta = 0;
-  for (const w of words) {
-    if (HI_ROMAN.has(w)) hi += 1;
-    if (BN_ROMAN.has(w)) bnw += 1;
-    if (TA_ROMAN.has(w)) ta += 1;
-  }
-  if (bnw >= 1 && bnw >= hi) return 'bn-en';
-  if (hi >= 1 && (hi >= 2 || (hi >= 1 && words.size <= 8))) return 'hi-en';
-  if (ta >= 1) return 'ta-en';
-  return 'en';
 }
 
 function extractOutputLanguage(text) {

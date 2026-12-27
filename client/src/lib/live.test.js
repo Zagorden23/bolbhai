@@ -438,3 +438,11 @@ test('finish nudges once when the user asked to save and no save step ran yet', 
   assert.equal(t.last()[1], 'ok', 'second finish is never blocked forever');
   assert.equal(t.hands.working(), false);
 });
+
+test('languageOf recognizes Banglish distinctly from Hindi and resists Spanish/Chinese ASR drift', () => {
+  assert.equal(languageOf('amar location er weather bolo'), 'the same mix of Bengali and English as the user');
+  assert.equal(languageOf('eta kon gaan bolo to'), 'the same mix of Bengali and English as the user');
+  // When session language is Bengali, sudden Spanish or Chinese ASR hallucination holds Bengali steady
+  assert.equal(languageOf('Gracias por ver', 'Bengali'), 'Bengali');
+  assert.equal(languageOf('谢谢观看', 'Bengali'), 'Bengali');
+});

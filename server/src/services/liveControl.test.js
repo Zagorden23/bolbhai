@@ -184,4 +184,32 @@ test('liveCommands preserves explicit scroll direction/amount, wait ms, and flag
   assert.deepEqual([up.direction, up.amount, wait.ms, term.risky], ['up', 12, 250, true]);
 });
 
+test('liveCommands and liveAct support read-only find_ui and installed_apps inspection steps', async (t) => {
+  const steps = liveCommands([
+    { action: 'installed_apps', target: 'Grok Bot', query: 'Grok Bot' },
+    { action: 'find_ui', target: 'Grok Bot', text: 'Grok Bot' },
+  ]);
+  assert.deepEqual(steps.map((s) => [s.action, s.query, s.risky]), [
+    ['installed_apps', 'Grok Bot', false],
+    ['find_ui', 'Grok Bot', false],
+  ]);
+
+  const { user, device } = connect(t, { live: true, platform: 'win32' }, (msg) => {
+    if (msg.action === 'installed_apps') {
+      return { ok: true, apps: [{ name: 'Grok Bot', version: '1.0', publisher: 'xAI' }] };
+    }
+    if (msg.action === 'find_ui') {
+      return { ok: true, matches: [{ role: 'DataItem', name: 'Grok Bot', cx: 320, cy: 410 }] };
+    }
+    return { ok: true, done: 1, image: JPEG };
+  });
+  const appRes = await liveAct(user, { device, run: 'r-inspect', steps: [{ action: 'installed_apps', target: 'Grok Bot', query: 'Grok Bot' }] }, never);
+  assert.equal(appRes.error, '');
+  assert.equal(appRes.apps[0].name, 'Grok Bot');
+
+  const uiRes = await liveAct(user, { device, run: 'r-inspect', steps: [{ action: 'find_ui', target: 'Grok Bot', query: 'Grok Bot' }] }, never);
+  assert.equal(uiRes.error, '');
+  assert.equal(uiRes.matches[0].name, 'Grok Bot');
+});
+
 after(() => mongoose.disconnect());

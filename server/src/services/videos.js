@@ -5,7 +5,7 @@ import { plainLetters, searchPages } from './search.js';
 /* One song or video on YouTube, ready to play, instead of a page of search results. */
 
 // Not "music" alone: "Arijit Music" and "Royal Music" are fans.
-const OWNER = /official|vevo|\b(t-series|saregama|tips|yrf|svf|zee music|sony ?music|warner|universal music|times music|aditya music|lahari|think music|speed records|eros now|coke studio)\b/i;
+const OWNER = /official|vevo|\b(t-series|saregama|tips|yrf|svf|zee music|sony ?music|warner|universal music|times music|aditya music|lahari|think music|speed records|eros now|coke studio|windows production|eskay movies|surinder films|anupam roy)\b/i;
 // Versions that are not the song itself. One of them counts only when the user asked for it.
 const OTHER_VERSION = /\b(lyrics?|lyrical|karaoke|cover|remix|slowed|reverb|lo-?fi|8d|reaction|instrumental|tutorial|lesson|teaser|trailer|status|shorts?|live|unplugged|mashup|jukebox|nonstop|loop|1 hour|parody|dance|piano|guitar|ringtone)\b/gi;
 const ASKED_WORDS = /\b(please|play|open|start|put on|a|the|me|song|songs|music|video|videos|gaana|gana|gaan|on|in|from|by|of|youtube|yt|app|official|full|hd)\b/gi;
@@ -49,30 +49,97 @@ async function lookUp(id, signal) {
   return { id, link, embed: true, title: cleanString(title, 160), channel: cleanString(channel, 80) };
 }
 
+/** Direct YouTube search HTML fallback when search indexers miss regional songs or hit rate limits. */
+export async function youtubeDirectSearch(query, limit = 8, signal) {
+  try {
+    const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      signal: combineSignal(signal, 7000),
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const out = [];
+    const seen = new Set();
+    const re = /"videoRenderer":\{"videoId":"([\w-]{11})"[\s\S]{0,1800}?"title":\{"runs":\[\{"text":"((?:\\.|[^"\\]){1,180})"/g;
+    for (const m of html.matchAll(re)) {
+      const id = m[1];
+      if (seen.has(id)) continue;
+      seen.add(id);
+      let title = m[2];
+      try {
+        title = JSON.parse(`"${m[2]}"`);
+      } catch {
+        /* keep raw */
+      }
+      const chunk = html.slice(m.index, m.index + 2400);
+      const viewsMatch = /"viewCountText":\{"simpleText":"([^"]{1,60})"\}/.exec(chunk);
+      const ownerMatch = /"ownerText":\{"runs":\[\{"text":"((?:\\.|[^"\\]){1,100})"/i.exec(chunk);
+      let channel = ownerMatch?.[1] || '';
+      if (channel) {
+        try {
+          channel = JSON.parse(`"${channel}"`);
+        } catch {
+          /* keep raw */
+        }
+      }
+      out.push({ id, title: cleanString(title, 160), channel: cleanString(channel, 80), views: viewsIn(viewsMatch?.[1] || '') });
+      if (out.length >= limit) break;
+    }
+    if (!out.length) {
+      for (const m of html.matchAll(/"videoId":"([\w-]{11})"/g)) {
+        const id = m[1];
+        if (seen.has(id)) continue;
+        seen.add(id);
+        out.push({ id, title: '', channel: '', views: 0 });
+        if (out.length >= limit) break;
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Finds and ranks verified YouTube videos for `query` (returns up to `limit` items). */
+export async function findBestVideos(query, { signal, limit = 4 } = {}) {
+  const found = new Map();
+  const pages = await searchPages({ query, also: `${query} official video`, site: 'youtube.com', limit: 16, signal }).catch(() => []);
+  for (const page of pages) {
+    const id = videoId(page.url);
+    if (id && !found.has(id)) found.set(id, { title: cleanString(page.title.replace(/\s*-\s*YouTube$/i, ''), 160), channel: '', views: viewsIn(page.snippet || '') });
+  }
+  if (found.size < 3) {
+    const direct = await youtubeDirectSearch(query, 8, signal);
+    for (const item of direct) {
+      if (item.id && !found.has(item.id)) found.set(item.id, { title: item.title, channel: item.channel, views: item.views });
+    }
+  }
+  const looked = await Promise.all(
+    [...found].slice(0, 14).map(async ([id, { title, channel, views }]) => {
+      const video = await lookUp(id, signal).catch(() => ({ id, link: `https://www.youtube.com/watch?v=${id}`, embed: true }));
+      return video && { title, channel, views, ...video };
+    }),
+  );
+  signal?.throwIfAborted();
+  return rankVideos(looked.filter(Boolean), query).slice(0, limit);
+}
+
 export async function implPlayVideo(args, ctx) {
   const query = cleanString(args.query, 200);
   if (!query) throw new Error('Say which song or video to play.');
   const { signal } = ctx;
-  const found = new Map();
-  for (const page of await searchPages({ query, also: `${query} official video`, site: 'youtube.com', limit: 16, signal })) {
-    const id = videoId(page.url);
-    if (id && !found.has(id)) found.set(id, { title: cleanString(page.title.replace(/\s*-\s*YouTube$/i, ''), 160), views: viewsIn(page.snippet || '') });
-  }
-  const looked = await Promise.all(
-    [...found].slice(0, 14).map(async ([id, { title, views }]) => {
-      const video = await lookUp(id, signal).catch(() => ({ id, link: `https://www.youtube.com/watch?v=${id}`, embed: true }));
-      return video && { title, channel: '', views, ...video };
-    }),
-  );
-  signal?.throwIfAborted();
-  const videos = rankVideos(looked.filter(Boolean), query).slice(0, 4);
+  const videos = await findBestVideos(query, { signal, limit: 4 });
   if (!videos.length) throw new Error('No video for this was found on YouTube. Try once more with the name of the singer or film.');
   const [best, ...others] = videos;
   return {
     content: {
       video: { title: best.title, channel: best.channel, link: best.link },
       others: others.map(({ title, channel, link }) => ({ title, channel, link })),
-      note: "The user now sees this video with a play button, and a button that opens it in the YouTube app of a phone. Say in one short sentence that it is ready and to tap it: a website may not start an app or sound without a tap. If they want it on their own connected computer, open the link there with the `desktop` tool (action open).",
+      note: "The user now sees this video with a play button, and a button that opens it in the YouTube app of a phone. Say in one short sentence that it is ready and to tap it: a website may not start an app or sound without a tap. If they want it opened on their connected Windows/Mac/Linux computer (or YouTube app there), open the exact `video.link` with the `desktop` (or `computer`) tool using action `open`.",
     },
     display: { count: videos.length, videos: videos.map(({ views, ...v }) => v) },
   };

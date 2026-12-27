@@ -41,7 +41,7 @@ export async function saveTraffic(now = new Date()) {
   const bytes = unsaved;
   unsaved = 0;
   try {
-    const doc = await Traffic.findByIdAndUpdate(current, { $inc: { bytes } }, { upsert: true, new: true }).lean();
+    const doc = await Traffic.findByIdAndUpdate(current, { $inc: { bytes } }, { upsert: true, returnDocument: 'after' }).lean();
     saved = doc.bytes;
     month = current;
   } catch (err) {

@@ -5,6 +5,7 @@ import { Message } from '../models/Message.js';
 import { HttpError } from '../utils/validate.js';
 import { computerMode, deviceList, deviceNotes, listDevices } from './computers.js';
 import { describeHabits, habitsOf } from './habits.js';
+import { isSuspiciousAsrDrift } from './languageId.js';
 import { describeLocationContext, effectiveLocation } from './location.js';
 import { ownGoogleKey } from './ownAi.js';
 import { streamChat } from './providers.js';
@@ -23,7 +24,7 @@ const LIVE_MODELS = [
 const PLACE = { type: 'NUMBER', description: 'From 0 to 1000.' };
 
 /** The finders of the chat, for the voice. What they find appears on the user's screen (KarjakCapsule). */
-export const VOICE_FINDERS = ['find_papers', 'find_file', 'play_video', 'get_weather'];
+export const VOICE_FINDERS = ['find_papers', 'find_file', 'play_video', 'identify_song', 'get_weather'];
 
 /** A tool's parameters the way the voice service writes them: STRING instead of string. */
 const spoken = ({ type, items, properties, ...rest }) => ({
@@ -48,8 +49,8 @@ const TOOLS = [
           items: {
             type: 'OBJECT',
             properties: {
-              action: { type: 'STRING', enum: ['click', 'double_click', 'right_click', 'move', 'drag', 'type', 'key', 'scroll', 'open', 'wait', 'monitor'] },
-              target: { type: 'STRING', description: 'In a few English words, what you point at or what the step does, such as "search box", "Send button" or "send the message".' },
+              action: { type: 'STRING', enum: ['click', 'double_click', 'right_click', 'move', 'drag', 'type', 'key', 'scroll', 'open', 'wait', 'monitor', 'find_ui', 'installed_apps'] },
+              target: { type: 'STRING', description: 'In a few English words, what you point at or what the step does, such as "search box", "Send button", or for find_ui / installed_apps the exact app or UI name to verify.' },
               x: { type: 'NUMBER', description: '0-1000 from the left edge of the newest picture. For click, move, drag, scroll and type (which then clicks there first).' },
               y: { type: 'NUMBER', description: '0-1000 from the top edge.' },
               to_x: { type: 'NUMBER', description: 'drag: where to let go.' },
@@ -178,6 +179,7 @@ function screenRules(user, devices) {
     '## Screens',
     '- You see a screen of the user live, and you can use it with the computer tool, like a person at the mouse and keyboard. The newest picture shows how it looks now. Without a picture you see nothing: never describe a screen that you have not seen.',
     '- When the user asks for something there, do it yourself, step by step, until it is really done: check the newest picture after every call. Speak one short sentence when you begin and one when it is done, and nothing in between. Saying that you do something does not do it: only the computer tool does. When the newest picture shows that everything is done, call finish, and never say so before that.',
+    '- NEVER guess small text or list rows (especially in Windows Control Panel, Programs and Features, or Settings → Installed apps). Before clicking or uninstalling ANY app by name, FIRST call computer with action `installed_apps` (text = app name) to verify the exact installed app name, and use `find_ui` (text = verified app name) to get its exact verified 0-1000 coordinates (or `look_closer` to zoom in). If the requested app is NOT found, tell the user clearly — NEVER click or uninstall a different app!',
     '- When they ask where something is, what it is or how to do it, always call show_on_screen first, with a mark on the very place, and then explain it in one or two sentences. Words alone, such as "at the top left", are not enough. Leave the clicking to them.',
     '- Use open for apps and websites. When a page cannot be reached, find its right address with web_search and open that one, before you say that it does not work. Click into a field before you type, or give the place with the text. Look whether the field already has text in it: the new text is added to it, unless you set replace.',
     '- For something in one of the user\'s accounts, such as mail, tickets or orders, open that website: often they are signed in already. When it asks for a sign-in, a code or a "not a robot" check, ask them in one sentence to do that part there, call wait_for, and go on by yourself as soon as the newest picture shows that they are in. Never type passwords, one-time codes or card numbers yourself, and never say that you cannot log in.',
@@ -201,6 +203,7 @@ function instructions({ user, now, timezone, location, devices, memories, habits
     '- Answer at once, like a friend on the phone: one or two short spoken sentences. Go longer only when asked.',
     '- This is speech: no lists, no Markdown, no links read aloud.',
     '- Speak the language of the user\'s last sentence, whatever names, accent or country are in it. To "Delete the contact Ravi Das" you say "Deleting Ravi Das now", never "Ravi Das ko delete kar rahi hoon", because the sentence was English. Only a Hindi sentence gets Hindi, only a Bengali one gets Bengali, and only a mix gets the same mix.',
+    '- Multilingual Bengali / Hindi / English accuracy: you hear the user\'s raw voice directly. Many users speak Bengali (বাংলা / Banglish), Hindi (हिन्दी / Hinglish), and English. NEVER drift into Spanish, Chinese, Japanese, Korean, Arabic, or Russian — if a short speech fragment sounds unclear or its transcript looks garbled in another language, trust the raw audio you heard or ask them to repeat briefly in Bengali/English rather than guessing random words.',
     '',
     '## How you read people',
     '- Listen to how it is said, not only to what is said: pace, loudness, pitch, pauses, sighs, laughter. When words and voice disagree, trust the voice and check gently.',
@@ -211,8 +214,9 @@ function instructions({ user, now, timezone, location, devices, memories, habits
     '',
     '## What you can do',
     '- The user talks to you so that they do not have to do it themselves. Get it for them and never tell them to open a browser or to search for it. When they say that something is wrong, put it right at once, in another way than before.',
-    '- find_papers for research papers, find_file for a PDF, a presentation, a book or any other document, play_video for a song or video. Say a short "one moment" and call it at once, on any device. The user then sees the result on the screen, with links and buttons. Say in one or two sentences what you found, and never read out links or a whole list. A song or video starts with one tap on its button, on a phone in the YouTube app: say that it is ready. When they want it on a connected computer, open its link there with the computer tool, action open.',
-    '- get_weather for current local time, live weather, and multi-day forecasts. Call it directly with no arguments for the user\'s current location (or with `place` for another city) and speak the current temperature, condition, and forecast concisely.',
+    '- identify_song when the user sings, hums, or quotes ANY lyric line and asks for the song name (or asks to play/open that song on YouTube). NEVER guess a song title from memory! Say a short "let me check that song" and call identify_song immediately with the exact words you heard. Once verified, name the exact song & artist, and if they want it opened on their connected Windows/Mac computer or YouTube app, open the returned `youtubeUrl` with the computer tool (action open). If confidence is low, share the top verified candidates and ask for one more line instead of guessing randomly.',
+    '- find_papers for research papers, find_file for a PDF, a presentation, a book or any other document, play_video for a named song or video. Say a short "one moment" and call it at once, on any device. The user then sees the result on the screen, with links and buttons. Say in one or two sentences what you found, and never read out links or a whole list. A song or video starts with one tap on its button, on a phone in the YouTube app: say that it is ready. When they want it on a connected computer, open its link there with the computer tool, action open.',
+    '- get_weather for current local time, live weather, AQI, and multi-day forecasts. Call it directly with no arguments for the user\'s live GPS location (or pass `place` when they name or correct a location). NEVER guess a location name or web-scrape weather — always report the exact verified location and weather numbers returned by get_weather.',
     '- web_search for anything recent or uncertain, and for the address of a website. Say a short "let me check" first. Never invent facts, and trust recent results more than your memory.',
     '- start_task for work that is not done with the mouse, such as a document, a page or long research. Then say that you started it in Karjak Live. Never claim that something is done unless a picture, a tool or a report said so.',
     '- stop_task when the user wants running work to stop. Never say that you stop something without calling it.',
@@ -277,8 +281,8 @@ export async function createVoicePass({ user, timezone, location = null, attempt
         outputAudioTranscription: {},
         // Pictures fill the memory fast, and the free limit counts all of it again and again.
         contextWindowCompression: { triggerTokens: '32000', slidingWindow: { targetTokens: '12000' } },
-        // Shorter pauses cut people off in the middle of a sentence.
-        realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 500 } },
+        // Shorter pauses cut Bengali/Hindi speakers and sung lyrics off mid-phrase and cause ASR drift.
+        realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 850 } },
       },
     }),
   }).catch(() => null);
@@ -289,8 +293,12 @@ export async function createVoicePass({ user, timezone, location = null, attempt
 
 const WAV_BASE64 = /^UklGR[A-Za-z0-9+/]+={0,2}$/;
 
-// Words a speech model would otherwise mishear.
-const VOCABULARY = ['BolBhai', 'Karjak', 'Autopilot'];
+// Words a speech model would otherwise mishear (product names, Bengali/Hindi cues, common apps & artists).
+const VOCABULARY = [
+  'BolBhai', 'Karjak', 'Autopilot', 'YouTube', 'Spotify', 'Control Panel', 'Grok Bot', 'GrokBot',
+  'Kolkata', 'Barasat', 'Howrah', 'Siliguri', 'Salt Lake', 'Durgapur', 'Kalyani', 'Bengali', 'Bangla',
+  'abohawa', 'mausam', 'gaana', 'gaan', 'Arijit Singh', 'Anupam Roy', 'Rabindra Sangeet', 'Shreya Ghoshal',
+];
 
 /**
  * Gemini Transcribe 1: Google's dedicated speech-to-text model (free tier, 93 languages, mixes Hindi and English in
@@ -320,19 +328,22 @@ async function viaTranscribeModel(audio) {
 }
 
 /** Writes down what is said in a short WAV recording (base64). The recording itself is not stored. */
-export async function transcribe(audio) {
+export async function transcribe(audio, { languages = ['en', 'bn', 'hi'] } = {}) {
   if (typeof audio !== 'string' || !WAV_BASE64.test(audio)) throw new HttpError(400, 'That is not a voice recording.');
   if (GEMINI_API_KEY) {
-    // The dedicated model has its own free limit; when it is used up or unavailable, a chat model does the same job.
+    // The dedicated model has its own free limit; when it is used up, unavailable, or hallucinates
+    // an unexpected language (e.g. Spanish/Chinese on Bengali speech), the audio-capable chat model takes over.
     try {
-      return await viaTranscribeModel(audio);
+      const fast = await viaTranscribeModel(audio);
+      if (!fast || !isSuspiciousAsrDrift(fast, languages)) return fast;
     } catch {
       /* fall through to the chat model */
     }
   }
   const text = [
-    'Write down exactly what the person in this recording says, in the language and script they would write it in themselves, with normal punctuation.',
-    'Do not answer it, translate it or add anything. If nobody speaks, reply with exactly [nothing].',
+    'Transcribe exactly what the speaker says in this audio recording, preserving their exact words, language, and natural script (especially Bengali বাংলা, Hindi हिन्दी, English, or mixed Banglish/Hinglish, including sung song lyrics).',
+    'NEVER mishear Bengali or Hindi as Spanish, Chinese, Japanese, Korean, Arabic, or Russian.',
+    'Do not answer it, translate it, or add commentary. If nobody speaks or there is only background noise, reply with exactly [nothing].',
   ].join(' ');
   let said = '';
   try {

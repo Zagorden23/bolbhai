@@ -46,7 +46,7 @@ import { api, followRun, newRunId, streamChat } from '../lib/api.js';
 import { laterOrder } from '../lib/instantCommands.js';
 import { screenSharing } from '../lib/deviceControl.js';
 import { blindfold, setBlindfold, shareLive } from '../lib/liveScreen.js';
-import { cachedLocation, syncBrowserLocation } from '../lib/location.js';
+import { cachedLocation, requestBrowserLocation, syncBrowserLocation } from '../lib/location.js';
 import { useComputer } from '../lib/useComputer.js';
 import { EFFORTS, isPcModel, modelName } from '../lib/models.js';
 import { cn, formatDuration, localTimezone, speakText, timeAgo } from '../lib/utils.js';
@@ -836,6 +836,12 @@ export default function KarjakStudio() {
             }
           },
       };
+      const wantsLiveGeo = /\b(weather|forecast|temperature|rain|humidity|aqi|mausam|barish|abohawa|brishti|my location|where am i|near me|nearby|local time)\b|मौसम|बारिश|আবহাওয়া|বৃষ্টি|আমার লোকেশন/i.test(trimmed);
+      let liveLocation = null;
+      if (!resume && user?.prefs?.locationAccess !== false) {
+        const fresh = await requestBrowserLocation({ prompt: wantsLiveGeo, forceRefresh: wantsLiveGeo, timeoutMs: wantsLiveGeo ? 4500 : 1200 }).catch(() => null);
+        liveLocation = (fresh && !fresh.error ? fresh : null) || cachedLocation() || user?.prefs?.location || null;
+      }
       await (resume
         ? followRun(runId, watch)
         : streamChat(
@@ -848,9 +854,7 @@ export default function KarjakStudio() {
               effort: activeEffort,
               guardMode,
               timezone: localTimezone(),
-              ...(user?.prefs?.locationAccess !== false && (cachedLocation() || user?.prefs?.location)
-                ? { location: cachedLocation() || user.prefs.location }
-                : {}),
+              ...(liveLocation ? { location: liveLocation } : {}),
               inlineFrame,
               screenContext,
             },

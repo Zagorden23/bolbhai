@@ -41,3 +41,23 @@ test('explicit structural cues can correct a confidently wrong neural guess', ()
     assert.equal(understand(text)?.kind, kind, text);
   }
 });
+
+test('UnderstandNet v3 + rules accurately route weather, song identification, and Control Panel app uninstall across English, Bengali, and Hindi', () => {
+  for (const [text, kind] of [
+    ['what is the weather in my location right now', 'weather'],
+    ['আজকের আবহাওয়া কেমন আছে কলকাতায়', 'weather'],
+    ['amar location er weather data bolo', 'weather'],
+    ['aaj ka mausam kaisa hai', 'weather'],
+    ['which song is this: kajal ki siyahi se likhi hai', 'song_id'],
+    ['eta kon gaan bolo to: amake amar moto thakte dao', 'song_id'],
+    ['এই লাইনটা কোন গানের বলো', 'song_id'],
+    ['tell me the original song name from these lyrics and open it in youtube', 'song_id'],
+    ['open control panel find grok bot app and uninstall it', 'screen'],
+    ['control panel kholo ar grok bot app ta uninstall koro', 'screen'],
+  ]) {
+    assert.equal(understand(text)?.kind, kind, text);
+  }
+  assert.match(hintFor('what is the weather in my location right now', every), /get_weather/);
+  assert.match(hintFor('which song is this: kajal ki siyahi se likhi', every), /identify_song/);
+  assert.match(hintFor('open control panel and uninstall grok bot', every), /installed_apps|find_ui|desktop/);
+});

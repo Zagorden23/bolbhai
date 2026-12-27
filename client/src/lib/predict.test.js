@@ -33,3 +33,17 @@ test('a chosen word replaces only the unfinished one', () => {
   assert.equal(complete('latest Cri', 'cricket'), 'latest Cricket ');
   assert.equal(complete('cricket ', 'score'), 'cricket score ');
 });
+
+test('predicts Bengali, Banglish, and English via trigram context and 1-edit typo fallback', () => {
+  const cold = train([]);
+  assert.ok(predict(cold, 'আজকের ').includes('আবহাওয়া'));
+  assert.ok(predict(cold, 'ajker ').includes('abohawa'));
+  assert.ok(predict(cold, 'open control ').includes('panel'));
+  // 1-edit typo recovery on >= 4 chars
+  assert.ok(predict(cold, 'wether').includes('weather'));
+  assert.ok(predict(cold, 'abohwa').includes('abohawa'));
+  // Trigram outranks unigram when 2-word context matches
+  const tri = train(['open youtube app', 'open youtube app', 'open control panel']);
+  assert.equal(predict(tri, 'open youtube ')[0], 'app');
+  assert.equal(predict(tri, 'open control ')[0], 'panel');
+});

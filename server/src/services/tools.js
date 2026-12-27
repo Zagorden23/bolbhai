@@ -16,6 +16,7 @@ import { implFiles } from './pcFiles.js';
 import { deniedShellReason, desktopKeysOf, desktopTextOf, requestApproval } from './safetyGate.js';
 import { sendDesktopCommand } from './desktopBridge.js';
 import { implWebSearch, readElsewhere } from './search.js';
+import { implIdentifySong } from './songs.js';
 import { NO_PICTURES, picturesAllowed } from './traffic.js';
 import { implPlayVideo } from './videos.js';
 import { implFindFile } from './webFiles.js';
@@ -115,6 +116,19 @@ export const TOOL_SPECS = {
       type: 'object',
       properties: { query: { type: 'string', description: 'Name of the song or video, with singer, film or channel if known, e.g. "Kesariya Arijit Singh".' } },
       required: ['query'],
+    },
+  },
+  identify_song: {
+    description:
+      'Identify the exact original song name, singer, album/film, and verified YouTube link from a sung, hummed, or quoted lyric line (in English, Bengali, Hindi, Punjabi, Tamil, Telugu, or any language). ALWAYS call this instead of guessing a song title from memory whenever the user gives a line or lyrics of a song.',
+    parameters: {
+      type: 'object',
+      properties: {
+        lyrics: { type: 'string', description: 'The exact line or words the user sang or quoted from the song.' },
+        artist_hint: { type: 'string', description: 'Optional singer, band, or film hint if the user mentioned one.' },
+        language: { type: 'string', description: 'Optional language hint: en, hi, bn, pa, ta, te.' },
+      },
+      required: ['lyrics'],
     },
   },
   get_weather: {
@@ -311,14 +325,15 @@ export const TOOL_SPECS = {
   },
   desktop: {
     description:
-      'Operate the screen of the user\'s own real computer or of their private cloud computer (the system prompt says which are there): screenshot, click, double_click, right_click, move, scroll, type text, press a key combo, open an app or URL, or wait. Every action returns a fresh screenshot so you can verify the result. Coordinates are normalized 0-1000 relative to the latest screenshot (x from the left edge, y from the top). Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting or anything irreversible.',
+      'Operate or inspect the screen of the user\'s own real computer or of their private cloud computer (the system prompt says which are there): screenshot, controls (list visible UI elements), find_ui (search the active window by exact text/name and get exact 0-1000 coordinates, e.g. finding an app row in Control Panel or Settings), installed_apps (read-only list/search of installed Windows programs from Control Panel & Store so you NEVER guess an app name before uninstalling), click, double_click, right_click, move, drag, scroll, type text, press a key combo, open an app or URL, or wait. Every acting step returns a fresh screenshot. Coordinates are normalized 0-1000. Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting, or uninstalling.',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['screenshot', 'controls', 'clear_marks', 'click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'open', 'monitor', 'wait'],
+          enum: ['screenshot', 'controls', 'find_ui', 'installed_apps', 'clear_marks', 'click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'open', 'monitor', 'wait'],
         },
+        query: { type: 'string', description: 'For action=find_ui or action=installed_apps: exact or partial UI element or app name to locate (e.g. "grok bot", "Uninstall").' },
         computer: { type: 'string', enum: ['own', 'cloud'], description: 'own = one of the user\'s real computers or phones, cloud = their cloud computer. Left out: the one the user selected.' },
         device: { type: 'string', description: 'With computer "own": the name of the connected computer or phone to use. Left out: the selected one.' },
         x: { type: 'number', description: 'Normalized X (0-1000) for click/move/drag/scroll.' },
@@ -408,7 +423,7 @@ export const TOOL_SPECS = {
   },
 };
 
-const EVERYWHERE = ['web_search', 'find_papers', 'find_file', 'play_video', 'get_weather', 'ask_sign_in'];
+const EVERYWHERE = ['web_search', 'find_papers', 'find_file', 'play_video', 'identify_song', 'get_weather', 'ask_sign_in'];
 const MODE_TOOLS = {
   chat: [...EVERYWHERE, 'read_url', 'run_javascript', 'save_memory', 'search_memories'],
   agent: Object.keys(TOOL_SPECS),
@@ -971,7 +986,7 @@ async function implKarjakCursorAction(args, ctx) {
 }
 
 const DESKTOP_POINT_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll'];
-const DESKTOP_ACTIONS = ['screenshot', 'controls', 'clear_marks', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'monitor', 'wait'];
+const DESKTOP_ACTIONS = ['screenshot', 'controls', 'find_ui', 'installed_apps', 'clear_marks', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'monitor', 'wait'];
 
 /** Which computer an action is for: the one the AI was asked about, or the one the user selected. */
 export function pickComputer(user, wanted, device) {
@@ -1029,6 +1044,10 @@ export function desktopCommand(args = {}) {
       throw new Error('open accepts an http(s) URL or a plain app name (no paths or arguments).');
     }
   }
+  if (action === 'find_ui' || action === 'installed_apps') {
+    cmd.query = cleanString(args.query || args.text || args.target_label || '', 120);
+    if (action === 'find_ui' && !cmd.query) throw new Error('query is required for action=find_ui (e.g. an app name or button text).');
+  }
   if (action === 'wait') cmd.ms = clampInt(args.ms, 200, 10000, 1000);
   return cmd;
 }
@@ -1080,7 +1099,9 @@ async function implDesktop(args, ctx) {
       screenshot: image ? `${width}x${height}, attached below` : 'not returned',
       cursor: result.cursor || null,
       ...(result.frontmostApp ? { frontmostApp: cleanString(result.frontmostApp, 80) } : {}),
-      ...(Array.isArray(result.controls) ? { controls: result.controls.slice(0, 40) } : {}),
+      ...(Array.isArray(result.controls) ? { controls: result.controls.slice(0, 80) } : {}),
+      ...(Array.isArray(result.matches) ? { query: result.query || cmd.query || '', matches: result.matches.slice(0, 40) } : {}),
+      ...(Array.isArray(result.apps) ? { query: result.query || cmd.query || '', apps: result.apps.slice(0, 80) } : {}),
       // Said again here because small models forget the same rule in their instructions.
       note: ctx.onPhone
         ? 'The user sees this screen on their PHONE, so that phone cannot scan a QR code shown on it. For a QR sign-in, tell them: press "Take control" above the screen and choose the other way in, such as "Log in with phone number".'
@@ -1207,7 +1228,7 @@ async function implSaveRoutine(args, ctx) {
         mode,
       },
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   );
   return { content: { ok: true, routine: doc.toPublic() }, display: { routine: doc.toPublic() } };
 }
@@ -1232,8 +1253,8 @@ async function implGetWeather(args, ctx) {
   const place = cleanString(args.place || '', 100);
   let target = null;
   if (place) {
-    target = await geocodePlace(place, { signal: ctx.signal });
-    if (!target) throw new Error(`Could not find a place named "${place}". Check the spelling or include the country.`);
+    target = await geocodePlace(place, { signal: ctx.signal, timezone: ctx.timezone });
+    if (!target) throw new Error(`Could not find a place named "${place}". Check the spelling or include the state/country.`);
   } else {
     const devices = ctx.user ? await listDevices(ctx.user).catch(() => []) : [];
     const loc = effectiveLocation(ctx.user, ctx.location, devices);
@@ -1264,6 +1285,7 @@ const IMPLEMENTATIONS = {
   find_papers: implFindPapers,
   find_file: implFindFile,
   play_video: implPlayVideo,
+  identify_song: implIdentifySong,
   get_weather: implGetWeather,
   run_javascript: implRunJavascript,
   create_artifact: implCreateArtifact,
@@ -1346,6 +1368,7 @@ export const TOOL_LABELS = {
   find_papers: 'Research papers',
   find_file: 'Files',
   play_video: 'Video',
+  identify_song: 'Identify song',
   get_weather: 'Weather & time',
   run_javascript: 'Code sandbox',
   create_artifact: 'Create artifact',

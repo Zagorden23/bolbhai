@@ -139,6 +139,11 @@ function WeatherCard({ weather }) {
             <CloudRain size={12} aria-hidden="true" /> {cur.precipitationMm} mm
           </span>
         ) : null}
+        {weather.airQuality?.usAqi != null ? (
+          <span>
+            AQI {weather.airQuality.usAqi} ({weather.airQuality.category})
+          </span>
+        ) : null}
         {weather.timezone ? (
           <span className="weather-tz">
             <CloudSun size={12} aria-hidden="true" /> {weather.timezone}
@@ -169,7 +174,20 @@ export default function Found({ display, live = false, pages = false, short = fa
   const [copied, setCopied] = useState(false);
   const [all, setAll] = useState(false);
   if (display.weather) return <WeatherCard weather={display.weather} />;
-  if (display.videos?.length) return <Video videos={display.videos} live={live} />;
+  if (display.videos?.length) {
+    return (
+      <>
+        {display.song?.title ? (
+          <div className="found-about" style={{ marginBottom: 6 }}>
+            <strong>{display.song.title}</strong>
+            {display.song.artist ? ` — ${display.song.artist}` : ''}
+            {display.song.album ? ` (${display.song.album}${display.song.year ? `, ${display.song.year}` : ''})` : ''}
+          </div>
+        ) : null}
+        <Video videos={display.videos} live={live} />
+      </>
+    );
+  }
   const items = [display.papers, display.files, pages && display.sources?.slice(0, 4).map((s) => ({ ...s, link: s.url }))].find(Array.isArray);
   if (!items?.length) return null;
   const first = short ? 3 : 10;

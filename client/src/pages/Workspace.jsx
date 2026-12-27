@@ -46,7 +46,7 @@ import KarjakOverlay from '../components/KarjakOverlay.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api, followRun, newRunId, streamChat } from '../lib/api.js';
 import { screenSharing } from '../lib/deviceControl.js';
-import { cachedLocation } from '../lib/location.js';
+import { cachedLocation, requestBrowserLocation } from '../lib/location.js';
 import { modelName } from '../lib/models.js';
 import { startDictation } from '../lib/voice.js';
 import VoiceWaveform from '../components/VoiceWaveform.jsx';
@@ -1061,6 +1061,12 @@ export default function Workspace() {
         if (runSeq.current === token) handleEvent(ev);
       },
     };
+    const wantsLiveGeo = /\b(weather|forecast|temperature|rain|humidity|aqi|mausam|barish|abohawa|brishti|my location|where am i|near me|nearby|local time)\b|मौसम|बारिश|আবহাওয়া|বৃষ্টি|আমার লোকেশন/i.test(text);
+    let liveLocation = null;
+    if (!resume && user?.prefs?.locationAccess !== false) {
+      const fresh = await requestBrowserLocation({ prompt: wantsLiveGeo, forceRefresh: wantsLiveGeo, timeoutMs: wantsLiveGeo ? 4500 : 1200 }).catch(() => null);
+      liveLocation = (fresh && !fresh.error ? fresh : null) || cachedLocation() || user?.prefs?.location || null;
+    }
     try {
       try {
         await (resume
@@ -1075,9 +1081,7 @@ export default function Workspace() {
                 effort,
                 attachments: ready.map((a) => a.id),
                 timezone: localTimezone(),
-                ...(user?.prefs?.locationAccess !== false && (cachedLocation() || user?.prefs?.location)
-                  ? { location: cachedLocation() || user.prefs.location }
-                  : {}),
+                ...(liveLocation ? { location: liveLocation } : {}),
               },
               watch,
             ));

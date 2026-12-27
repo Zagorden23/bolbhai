@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { inflateSync } from 'node:zlib';
-import { androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, parseControlsTsv, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
+import { androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, parseControlsTsv, parseInstalledAppsTsv, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
   changeablePath, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
 
 test('keysToVk maps combos, function keys and punctuation', () => {
@@ -769,4 +769,61 @@ test('Windows runner supports controls, clear_marks, and frontmostApp propagatio
   const clr = await run({ action: 'clear_marks', runId: 'r1' });
   assert.deepEqual(clr, { ok: true });
   assert.ok(calls.includes('clear'));
+});
+
+test('parseInstalledAppsTsv parses registry entries cleanly and Windows runner supports find_ui and installed_apps without misidentifying apps', async () => {
+  const appsRaw = [
+    'Grok Bot\txAI\t1.4.2\tHKCU',
+    'Google Chrome\tGoogle LLC\t131.0\tHKLM',
+  ].join('\n');
+  const parsedApps = parseInstalledAppsTsv(appsRaw);
+  assert.equal(parsedApps.length, 2);
+  assert.deepEqual(parsedApps[0], {
+    name: 'Grok Bot',
+    publisher: 'xAI',
+    version: '1.4.2',
+    source: 'HKCU',
+  });
+  assert.deepEqual(parseInstalledAppsTsv(appsRaw, 'grokbot').map((a) => a.name), ['Grok Bot']);
+  assert.deepEqual(parseInstalledAppsTsv(appsRaw, 'grok bot app').map((a) => a.name), ['Grok Bot']);
+  assert.deepEqual(parseInstalledAppsTsv(appsRaw, 'SomeMissingProgram'), []);
+
+  const findTsv = Buffer.from('DataItem\tGrok Bot\t200\t420\t360\t24\n', 'utf8').toString('base64');
+  const appTsv = Buffer.from('Grok Bot\txAI\t1.4.2\tHKCU\n', 'utf8').toString('base64');
+  const native = {
+    async call(line) {
+      if (line === 'pos') return '100 100';
+      if (line === 'focus') return 'explorer';
+      if (line.startsWith('findui ')) {
+        const q = Buffer.from(line.slice(7), 'base64').toString('utf8');
+        return q.toLowerCase().includes('grok') ? findTsv : '';
+      }
+      if (line.startsWith('installed_apps')) {
+        const q = line.length > 15 ? Buffer.from(line.slice(15), 'base64').toString('utf8') : '';
+        return q.toLowerCase().includes('grok') ? appTsv : '';
+      }
+      return '100 100';
+    },
+  };
+  const run = createRunner(windowsBackend(native, { width: 1000, height: 1000 }), () => {}, 0);
+
+  const found = await run({ action: 'find_ui', query: 'Grok Bot', runId: 'r1' });
+  assert.equal(found.ok, true);
+  assert.equal(found.matches.length, 1);
+  assert.equal(found.matches[0].role, 'DataItem');
+  assert.equal(found.matches[0].name, 'Grok Bot');
+  assert.deepEqual([found.matches[0].cx, found.matches[0].cy], [380, 432]);
+
+  const missingUi = await run({ action: 'find_ui', query: 'NonExistentApp', runId: 'r1' });
+  assert.equal(missingUi.ok, true);
+  assert.deepEqual(missingUi.matches, []);
+
+  const apps = await run({ action: 'installed_apps', query: 'grok bot', runId: 'r1' });
+  assert.equal(apps.ok, true);
+  assert.equal(apps.apps.length, 1);
+  assert.equal(apps.apps[0].name, 'Grok Bot');
+
+  const noApps = await run({ action: 'installed_apps', query: 'SomeMissingProgram', runId: 'r1' });
+  assert.equal(noApps.ok, true);
+  assert.deepEqual(noApps.apps, []);
 });

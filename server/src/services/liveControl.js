@@ -33,6 +33,7 @@ export function liveCommands(steps, { frontmostApp = '' } = {}) {
       ...step,
       target_label: label,
       target: text || label, // open
+      query: step?.query || text || label, // find_ui / installed_apps
       text: step?.action === 'type' ? text.replace(/[\r\n]+$/, '') : text, // Enter can send something, so it is a step of its own
       direction: step?.direction === 'up' || step?.direction === 'down' ? step.direction : /up/i.test(text) ? 'up' : 'down',
       amount: Number(step?.amount) || number || undefined,
@@ -72,7 +73,7 @@ export function foreseeable(commands) {
   return end < 0 ? commands : commands.slice(0, end);
 }
 
-const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', drag: 'Drag', key: 'Press', open: 'Open', type: 'Type' };
+const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', drag: 'Drag', key: 'Press', open: 'Open', type: 'Type', find_ui: 'Find on screen', installed_apps: 'Check installed apps' };
 
 /** A step in words, for the question to the user. */
 export const describeStep = ({ action, label, keys, target }) => `${DOES[action] || action} ${action === 'key' ? `${keys}${label ? ` (${label})` : ''}` : label || target || ''}`.trim();
@@ -128,6 +129,10 @@ async function carryOut(user, target, commands, { pace, have, run, fresh, signal
     }),
   );
   if (target.cloud) return cloudCommand(user, { steps }, { signal, picture: false }); // the browser has its live picture
+  if (steps.length === 1 && (steps[0].action === 'find_ui' || steps[0].action === 'installed_apps' || steps[0].action === 'controls')) {
+    const res = await sendDesktopCommand(target.id, { ...steps[0], runId: run }, { signal, timeoutMs: 25_000 });
+    return { ...res, done: res?.ok ? 1 : 0, error: res?.ok ? '' : res?.error || 'Could not inspect this device.' };
+  }
   if (target.info.live) return sendDesktopCommand(target.id, { steps, pace, have, runId: run, fresh }, { signal, timeoutMs: 90_000 });
   // Bridges before 2.2 take one step at a time, and each gives a picture.
   let result = {};
@@ -236,6 +241,8 @@ export async function liveAct(user, body, gone) {
     failed: error && commands?.[done] ? describeStep(commands[done]) : '',
     left: held || error ? '' : left,
     held,
+    ...(Array.isArray(result.matches) ? { matches: result.matches.slice(0, 40) } : {}),
+    ...(Array.isArray(result.apps) ? { apps: result.apps.slice(0, 80) } : {}),
     ...seen,
   };
 }

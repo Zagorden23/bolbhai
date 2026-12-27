@@ -174,7 +174,7 @@ async function useCode(who, purpose, code) {
   const user = await User.findOneAndUpdate(
     { ...who, [`${slot}.digest`]: { $gt: '' }, [`${slot}.expiresAt`]: { $gt: new Date() }, [`${slot}.attempts`]: { $lt: MAX_TRIES } },
     { $inc: { [`${slot}.attempts`]: 1 } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!user) throw new HttpError(400, 'That code has expired or was entered wrong too often. Request a new one.');
   if (!safeEqual(otpDigest(user.email, purpose, digits), user[slot].digest)) {

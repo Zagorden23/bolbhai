@@ -12,7 +12,8 @@ const here = (name) => new URL(name, import.meta.url);
 
 export const MASSIVE = {
   play: ['play_music', 'play_podcasts', 'play_radio', 'play_audiobook'],
-  web: ['weather_query', 'news_query', 'qa_currency', 'qa_stock', 'transport_traffic', 'recommendation_locations', 'recommendation_events', 'recommendation_movies'],
+  weather: ['weather_query'],
+  web: ['news_query', 'qa_currency', 'qa_stock', 'transport_traffic', 'recommendation_locations', 'recommendation_events', 'recommendation_movies'],
   remind: ['calendar_set', 'alarm_set'],
   account: ['email_query', 'email_sendemail', 'social_post', 'social_query', 'takeaway_order', 'transport_ticket', 'transport_taxi'],
   talk: ['general_joke', 'general_greet', 'qa_definition', 'cooking_recipe'],
@@ -135,17 +136,18 @@ export function createNet({ seed = 7, version = 3 } = {}) {
   return net;
 }
 
-/** Upgrades a v1/v2 network object to v3, preserving old logits (v1 24-dim expands to 48-dim). */
+/** Upgrades a v1/v2 network object to v3, preserving old logits (v1 24-dim expands to 48-dim; handles new classes cleanly). */
 export function upgradeToV3(source, { seed = 7 } = {}) {
   const random = rng(seed);
   const n = KINDS.length;
   const srcDim = source.size || SIZE;
   const dim = srcDim === SIZE ? SIZE : Math.max(srcDim, SIZE);
-  const heW2 = Math.sqrt(2 / dim) * 0.22;
+  const oldN = source.bias?.length || n;
+  const keepN = Math.min(oldN, n);
   const out = cloneNet(source);
   out.version = 3;
   out.size = dim;
-  if (srcDim !== dim || !out.w1 || !out.b1 || out.w1.length !== dim * dim || out.out.length !== dim * n) {
+  if (srcDim !== dim || !out.w1 || !out.b1 || out.w1.length !== dim * dim) {
     // Expand embedding/logit width (legacy v1 24 -> v3 48) keeping the old linear head exactly.
     const keep = Math.min(srcDim, dim);
     const about = new Float32Array(BUCKETS * dim);
@@ -154,21 +156,39 @@ export function upgradeToV3(source, { seed = 7 } = {}) {
     }
     const outWeights = new Float32Array(dim * n);
     for (let j = 0; j < keep; j += 1) {
-      for (let c = 0; c < n; c += 1) outWeights[j * n + c] = source.out[j * n + c];
+      for (let c = 0; c < keepN; c += 1) outWeights[j * n + c] = source.out[j * oldN + c];
     }
+    const bias = new Float32Array(n);
+    for (let c = 0; c < keepN; c += 1) bias[c] = source.bias[c];
     out.about = about;
     out.w1 = new Float32Array(dim * dim);
     out.b1 = new Float32Array(dim);
     out.out = outWeights;
-    out.bias = source.bias.slice(0, n);
+    out.bias = bias;
+  } else if (oldN !== n || out.out.length !== dim * n) {
+    // Same embedding/hidden width, expanded class count: preserve existing classes, zero-init new ones.
+    const outWeights = new Float32Array(dim * n);
+    for (let j = 0; j < dim; j += 1) {
+      for (let c = 0; c < keepN; c += 1) outWeights[j * n + c] = source.out[j * oldN + c];
+    }
+    const bias = new Float32Array(n);
+    for (let c = 0; c < keepN; c += 1) bias[c] = source.bias[c];
+    out.out = outWeights;
+    out.bias = bias;
   }
   if (!out.w2 || out.w2.length !== dim * dim) out.w2 = new Float32Array(dim * dim); // zero => identity at start
   if (!out.b2 || out.b2.length !== dim) out.b2 = new Float32Array(dim);
   if (!out.proto || out.proto.length !== n * dim) {
-    // Zero prototypes keep the legacy network's logits and posterior exactly unchanged until trained.
-    out.proto = new Float32Array(n * dim);
+    const proto = new Float32Array(n * dim);
+    if (source.proto && oldN !== n && srcDim === dim) {
+      for (let c = 0; c < keepN; c += 1) {
+        for (let k = 0; k < dim; k += 1) proto[c * dim + k] = source.proto[c * dim + k];
+      }
+    }
+    out.proto = proto;
   }
   if (!out.temperature) out.temperature = 1;
+  void random;
   return out;
 }
 

@@ -1,5 +1,6 @@
 import { newRunId } from './api.js';
 import { matchInstant } from './instantCommands.js';
+import { spokenLanguageOf } from './languageId.js';
 
 // The hands of a live talk: when the voice gets to see a picture, what it does on the screen, and what needs the user's
 // own yes. No page and no timers here: the microphone drives it with tick(), because browsers slow the timers of a
@@ -38,14 +39,10 @@ export const saidRedirect = (text) => {
   return words.length >= 3 && words.length <= 14 && words.some((w) => REDIRECT.has(w) || w === 'no' || w === 'not') && !saidStop(text);
 };
 
-// The voice slips into Hindi when an English sentence has Indian names in it, so it is told which language it was.
-const MIXED = /\b(hai|hain|hoon|ka|ki|ke|ko|kar|karo|kardo|karna|kya|kyun|nahi|nahin|mein|mera|meri|mujhe|aur|yeh|woh|raha|rahi|gaya|dikhao|batao|kholo|chahiye|theek|accha|abhi)\b/i;
-const ENGLISH = /\b(the|and|are|my|what|how|where|who|this|that|with|please|for|open|click|show|add|delete|write|send)\b/i;
-export function languageOf(text) {
-  if (/[\u0980-\u09ff]/.test(text)) return 'Bengali';
-  if (/[\u0900-\u097f]/.test(text)) return 'Hindi';
-  if (MIXED.test(text)) return 'the same mix of Hindi and English as the user';
-  return ENGLISH.test(text) ? 'English' : "the language of the user's last sentence";
+// Recognizes Bengali (বাংলা), Banglish, Hindi (हिन्दी), Hinglish, and English accurately without letting
+// Banglish slip into Hindi or letting a sudden Spanish/Chinese ASR glitch flip the call's language.
+export function languageOf(text, fallbackLang = '') {
+  return spokenLanguageOf(text, fallbackLang);
 }
 
 const ASKS_TO_SAVE =
@@ -59,7 +56,7 @@ export function requiresSave(text) {
   const s = String(text || '').trim();
   return Boolean(s && ASKS_TO_SAVE.test(s) && !LEAVES_UNSAVED.test(s));
 }
-const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', move: 'Point at', drag: 'Drag', type: 'Type into', key: 'Press', scroll: 'Scroll', open: 'Open', wait: 'Wait', monitor: 'Look at monitor' };
+const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', move: 'Point at', drag: 'Drag', type: 'Type into', key: 'Press', scroll: 'Scroll', open: 'Open', wait: 'Wait', monitor: 'Look at monitor', find_ui: 'Find UI element', installed_apps: 'List installed apps' };
 const describe = ({ action, target, text }) => `${DOES[action] || action || ''} ${(['key', 'open', 'monitor'].includes(action) && text) || target || text || ''}`.trim();
 const RUNNING = { status: 'Running. The next picture shows the result.' };
 
@@ -90,11 +87,15 @@ export function liveHands({ screen, say, on }) {
   let nudged = false;
   let lastInstant = null; // the last scroll the user asked for in plain words: { direction, amount, at }
   let redirectArmed = false; // the sentence now coming began while steps were running, so a change of mind takes them back
+  let sessionLang = ''; // remembered language of this call to resist 1-word ASR drift into Spanish/Chinese
   const dryRunOn = () => (typeof on.dryRun === 'function' ? on.dryRun() : Boolean(on.dryRun)); // the user only wants to see the plan
 
   const working = () => active || Boolean(busy || news || held || watching);
   const tell = (text, more) => {
-    news = { text: `[${text} Speak ${languageOf(wordsOf(latest).length > 2 ? latest : order.said)}.]`, at: now, ...more };
+    const sample = wordsOf(latest).length > 2 ? latest : order.said;
+    const lang = languageOf(sample, sessionLang);
+    if (lang && lang !== "the language of the user's last sentence") sessionLang = lang;
+    news = { text: `[${text} Speak ${lang}.]`, at: now, ...more };
   };
   // The voice forgets old pictures and steps, and after a broken line it knows nothing of them.
   const wish = () => {
@@ -111,7 +112,7 @@ export function liveHands({ screen, say, on }) {
     on.work(null);
   };
 
-  const report = ({ did, error, failed, left, held: question, stopped, rejected, dryRun, wouldDo }, cloud) => {
+  const report = ({ did, error, failed, left, held: question, stopped, rejected, dryRun, wouldDo, matches, apps }, cloud) => {
     if (did) order.did += `${order.did && '; '}${did}`;
     if (stopped) rest();
     else if (dryRun) tell(`Nothing was done, because this is a dry run. You would have done: ${wouldDo || 'the steps'}. Tell the user in one short sentence what would have happened, and ask whether to do it for real.`);
@@ -120,7 +121,17 @@ export function liveHands({ screen, say, on }) {
       tell(`This is the screen now. The next step has not happened, because it needs the yes of the user: ${question.title}. Ask them in one short question whether to do it, and wait for their answer.`);
     } else if (rejected) tell('The user said no, so it was not done. Ask in one short sentence what they want instead.');
     else if (error) tell(`${failed ? `"${failed}" did not work, and nothing after it was done` : 'It did not work'}: ${error} This is the screen now.${wish()} Try another way, or tell the user.`);
-    else {
+    else if (Array.isArray(apps)) {
+      const summary = apps.length
+        ? apps.slice(0, 15).map((a) => `${a.name}${a.version ? ` (${a.version})` : ''}`).join(', ')
+        : 'NONE FOUND';
+      tell(`Verified installed apps on this PC: ${summary}. NEVER uninstall or click a different app if the requested app is not in this verified list.${wish()}`);
+    } else if (Array.isArray(matches)) {
+      const summary = matches.length
+        ? matches.slice(0, 12).map((m) => `[${m.role}] "${m.name}" at (x=${m.cx ?? m.x}, y=${m.cy ?? m.y})`).join('; ')
+        : 'NONE VISIBLE ON SCREEN';
+      tell(`Verified UI matches in the active window: ${summary}. Use ONLY these exact verified coordinates, or scroll / use the window search box if none matched.${wish()}`);
+    } else {
       const more = { steps: true, delay: cloud ? 600 : 0 }; // the video is a little behind
       if (left) tell(`Only the first of your steps are done, and this is the screen now.${wish()} Not done yet, because the screen could change before it: ${left}. If it fits this picture, do all of it now, with the places in this picture. Look at each field first: when there is text in it already, type with replace.`, { ...more, left });
       else tell(`Your steps are done, and this is the screen now. Check in it that they did what you wanted.${wish()} Go on, or if it is all done, call finish and say so in one short sentence.`, more);
@@ -188,7 +199,7 @@ export function liveHands({ screen, say, on }) {
     const place = list.find((s) => s?.x != null && s?.y != null);
     return carry({ device, steps: list.map(describe), at: place }, target.cloud, async () => {
       if (withdrawn) await screen.act({ run, token: withdrawn, approved: false }).catch(() => {});
-      if (!target.seen && list.some((s) => !['open', 'wait', 'monitor'].includes(s?.action))) {
+      if (!target.seen && list.some((s) => !['open', 'wait', 'monitor', 'installed_apps'].includes(s?.action))) {
         await screen.open(run);
         return { look: `This is the screen of "${device}". Give your steps for this picture.` };
       }

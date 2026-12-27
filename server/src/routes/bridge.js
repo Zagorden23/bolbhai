@@ -228,8 +228,10 @@ bridgeRouter.get('/poll', requireBridge, (req, res) => {
         .then((u) => {
           if (!u || u.prefs?.locationAccess === false) return;
           const prev = u.prefs?.location;
-          const freshBrowserGps = prev?.source === 'gps' && prev.updatedAt && Date.now() - Date.parse(prev.updatedAt) < 15 * 60_000;
-          if (!freshBrowserGps) return rememberLocation(u, loc, tz);
+          const prevAgeMs = prev?.updatedAt ? Date.now() - Date.parse(prev.updatedAt) : Infinity;
+          const hasRecentGps = prev?.source === 'gps' && prevAgeMs < 6 * 60 * 60_000;
+          const bridgeCoarse = loc.accuracy == null || loc.accuracy > 5000;
+          if (!hasRecentGps && !bridgeCoarse) return rememberLocation(u, loc, tz);
         })
         .catch(() => {});
     }

@@ -157,7 +157,7 @@ export async function triggerManualRun(schedule) {
   const claimed = await Schedule.findOneAndUpdate(
     { _id: schedule._id, $or: [{ lockedAt: null }, { lockedAt: { $lt: new Date(now.getTime() - STALE_LOCK_MS) } }] },
     { $set: { lockedAt: now, lastStatus: 'queued' } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!claimed) {
     const err = new Error('This automation is already running.');
@@ -231,7 +231,7 @@ export async function tickScheduler() {
             ...(isOnce ? { enabled: false, nextRunAt: null } : { nextRunAt: next }),
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!claimed) continue;
       runningIds.add(String(claimed._id));

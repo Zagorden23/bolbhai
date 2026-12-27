@@ -59,6 +59,7 @@ function rememberFound(userId, block) {
 
 /** A result in the few words that the voice needs. The user sees all of it. */
 function forTheVoice(name, { content, display, isError }) {
+  if (name === 'identify_song') return content;
   const items = display?.papers || display?.files || display?.videos;
   if (isError || !items) return content;
   let note = '';

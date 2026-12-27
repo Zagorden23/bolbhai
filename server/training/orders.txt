@@ -12,15 +12,19 @@
 @subjecthi = भौतिकी | रसायन | जीव विज्ञान | गणित | इतिहास | भूगोल | अर्थशास्त्र | हिंदी | कंप्यूटर
 @subjectbn = পদার্থবিদ্যা | রসায়ন | জীববিজ্ঞান | অঙ্ক | ইতিহাস | ভূগোল | বাংলা | কম্পিউটার
 @book = ncert book | hc verma | rd sharma | lakhmir singh | wings of fire | the alchemist | bhagavad gita | clean code | sample paper | question bank | syllabus | lab manual | admit card form | leave form | application form
-@song = tum hi ho | channa mereya | shape of you | believer | perfect | raataan lambiyan | apna bana le | chaiyya chaiyya | senorita | blinding lights | kal ho naa ho | lag ja gale | pal pal dil ke paas | faded | maan meri jaan | heeriye | o re piya | bojhena se bojhena | amake amar moto thakte dao | tomake chai | ekla cholo re | mon majhi re
-@singer = arijit singh | shreya ghoshal | atif aslam | taylor swift | ed sheeran | sonu nigam | kk | jubin nautiyal | anupam roy | lata mangeshkar | badshah | diljit | honey singh | rupam islam | nachiketa
-@film = jawan | 3 idiots | avatar | spider man | dangal | rrr | pathaan | inception | pather panchali | kgf | bahubali | interstellar
-@app = notepad | chrome | vs code | word | excel | powerpoint | paint | file explorer | calculator | spotify | vlc | task manager | control panel | edge | photoshop | whatsapp desktop | steam | telegram | zoom
-@pc = my laptop | my pc | the computer | my desktop | this pc | my computer | my screen
+@song = tum hi ho | channa mereya | shape of you | believer | perfect | raataan lambiyan | apna bana le | chaiyya chaiyya | senorita | blinding lights | kal ho naa ho | lag ja gale | pal pal dil ke paas | faded | maan meri jaan | heeriye | o re piya | bojhena se bojhena | amake amar moto thakte dao | tomake chai | ekla cholo re | mon majhi re | kesariya | chaleya | satranga | pehle bhi main | husn | jo tum mere ho | kun faya kun | agar tum saath ho | pasoori | excuses | brown munde | die with a smile | birds of a feather | espresso | cruel summer | bohemian rhapsody | hotel california | counting stars | night changes | let her go | sunflower | numb | in the end | dynamite | tumi robe nirobe | coffee houser sei addata | boba tunnel | ekhon onek raat | hasnuhana | aro ekbar | ei poth jodi na shesh hoy | tumi jake bhalobasho | ami je tomar | ki kore toke bolbo
+@singer = arijit singh | shreya ghoshal | atif aslam | taylor swift | ed sheeran | sonu nigam | kk | jubin nautiyal | anupam roy | lata mangeshkar | badshah | diljit | honey singh | rupam islam | nachiketa | the weeknd | bruno mars | lady gaga | billie eilish | sabrina carpenter | anuv jain | a r rahman | pritam | kishore kumar | manna dey | hemanta mukherjee | rabindranath tagore | fossils | linkin park | imagine dragons | queen | adele | ap dhillon | ali sethi
+@lyric = rabba ne tujhko banane mein kar di hai husn ki | hum tere bin ab reh nahi sakte tere bina kya wajood mera | accha chalta hoon duaon mein yaad rakhna | tu mera koi na hoke bhi kuch laage | har ghadi badal rahi hai roop zindagi | dil ka dariya beh hi gaya ishq ibadat ban hi gaya | lag ja gale ki phir ye haseen raat ho na ho | pal pal dil ke paas tum rehti ho | amake amar moto thakte dao ami nijeke nijer moto guchiye niyechi | tumi robe nirobe hridoye momo | jodi tor dak shune keu na ashe tobe ekla cholo re | coffee houser sei addata aaj aar nei | ei poth jodi na shesh hoy tobe kemon hoto | prithibita naki choto hote hote satellite ar cable er haate | tumi onyo karo songe bendho ghor | mon majhi re bol na kothay | caught in a landslide no escape from reality | if the world was ending id wanna be next to you | i said ooh im blinded by the lights | the club isnt the best place to find a lover | you were the shadow to my light did you feel us | lately ive been losing sleep dreaming about the things | only know you love her when you let her go | it starts with one thing i dont know why | welcome to the hotel california such a lovely place | আমাকে আমার মতো থাকতে দাও | তুমি রবে নীরবে হৃদয়ে মম | কফি হাউসের সেই আড্ডাটা আজ আর নেই | এই পথ যদি না শেষ হয় | যদি তোর ডাক শুনে কেউ না আসে | বোঝেনা সে বোঝেনা | रब्बा ने तुझको बनाने में | अच्छा चलता हूँ दुआओं में याद रखना | हम तेरे बिन अब रह नहीं सकते
+@film = jawan | 3 idiots | avatar | spider man | dangal | rrr | pathaan | inception | pather panchali | kgf | bahubali | interstellar | autograph | brahmastra | aashiqui 2 | animal | kabir singh | tamasha | rockstar | praktan
+@app = notepad | chrome | vs code | word | excel | powerpoint | paint | file explorer | calculator | spotify | vlc | task manager | control panel | edge | photoshop | whatsapp desktop | steam | telegram | zoom | youtube | youtube app | grok bot | grokbot | discord | obs studio | bluestacks | brave | firefox | audacity | winrar | 7-zip | settings | device manager | programs and features
+@uninstallapp = grok bot | grokbot | bluestacks | vlc | zoom | discord | spotify | steam | teams | skype | winrar | audacity | opera | brave | mcafee | avast | telegram desktop | whatsapp desktop | epic games | valorant | obs studio
+@pc = my laptop | my pc | the computer | my desktop | this pc | my computer | my screen | my windows pc | this device
 @acc = gmail | instagram | facebook | whatsapp | linkedin | amazon | flipkart | irctc | twitter | netflix | zomato | swiggy | myntra | google classroom | outlook | paytm | digilocker | makemytrip | redbus | github | naukri | meesho | telegram | snapchat | college portal | bank account | google drive | google calendar | quora | reddit | ola | uber | bookmyshow
 @friend = mom | rahul | papa | my boss | priya | my friend | the class group | my sister | sohini | amit | my teacher | dada | maa
-@fact = petrol price | gold rate | dollar rate | weather | cricket score | nifty | train status | bitcoin price | exam date | result date | election result | news | match schedule | rain forecast
-@city = delhi | mumbai | kolkata | patna | bangalore | siliguri | pune | chennai | durgapur | london
+@fact = petrol price | gold rate | dollar rate | cricket score | nifty | train status | bitcoin price | exam date | result date | election result | news | match schedule | silver rate | sensex
+@city = delhi | mumbai | kolkata | patna | bangalore | siliguri | pune | chennai | durgapur | london | barasat | howrah | salt lake | new town | kalyani | behala | dum dum | barrackpore | krishnanagar | asansol | kharagpur | haldia | digha | darjeeling | malda | dhaka | hyderabad | jaipur | ahmedabad | bhubaneswar | guwahati | tokyo | new york | dubai | singapore | paris
+@citybn = কলকাতা | বারাসাত | হাওড়া | শিলিগুড়ি | সল্টলেক | নিউ টাউন | কল্যাণী | দুর্গাপুর | আসানসোল | খড়্গপুর | দার্জিলিং | বর্ধমান | কৃষ্ণনগর | মালদা | ঢাকা | দিল্লি | মুম্বাই | বেঙ্গালুরু | চেন্নাই | লন্ডন
+@cityhi = दिल्ली | मुंबई | कोलकाता | बेंगलुरु | चेन्नई | पुणे | पटना | जयपुर | लखनऊ | हैदराबाद | बारासात | सिलीगुड़ी | दुर्गापुर | लंदन | दुबई
 @product = samsung s26 | ps5 | macbook air | royal enfield | nike shoes | gaming laptop | airpods | hero splendor | redmi note 15
 @thing = todo list | tic tac toe game | quiz app | landing page | resume website | bmi calculator | weather app | timer | stopwatch | chess game | flappy bird game | invoice | poster | flowchart | mind map | attendance tracker | budget sheet | form | login page | menu for my cafe | certificate | timetable | portfolio | gallery page | typing speed test | expense tracker | drawing app | periodic table | wedding card | blog page
 @concept = gravity | inflation | black holes | democracy | recursion | osmosis | gst | an api | machine learning | the french revolution | the water cycle | an atom | ohm's law | the stock market | electric current | evolution | pointers in c | normalization in dbms | the solar system | entropy
@@ -110,24 +114,21 @@ who {is the current|is the new|won the} {prime minister of japan|chief minister 
 {give me|send|whats} the {official |}{link|website|address|url} {of|for|to} {@book|passport seva|aadhaar update|voter id|ration card|scholarship form|jee main|digilocker|upsc}
 {best|cheapest|top 5} {phones under 15000|hotels in @city|colleges in @city|laptops for students|places to visit in @city|coaching centre near @city}
 when is {diwali|holi|durga puja|the next eclipse|the ssc exam|cuet} {this year|in 2027|}
-{is|has} {it raining in @city|the result out|the train late|the bank open today|jio down}
-@city {ka|me} {weather|mausam|temperature|taapmaan} {kya hai|kaisa hai|batao|aaj ka}
+{is|has} {the result out|the train late|the bank open today|jio down}
 aaj {ka|ki} {news|khabar|match|petrol price|gold rate|taaza khabar} {batao|kya hai|dikhao|sunao}
 @product {ka|ki} {price|kimat|daam|review} {kya hai|kitna hai|batao}
-{kal|aaj} {ka match kaun jeeta|kaunsa match hai|barish hogi kya|chutti hai kya}
+{kal|aaj} {ka match kaun jeeta|kaunsa match hai|chutti hai kya}
 {ssc|cuet|jee|neet|upsc|railway} ka {form|result|admit card|exam} kab {aayega|hai|niklega|hoga}
 @book ki {official website|asli website|link} {batao|do|kya hai}
-{आज का|आज की|कल का} {मौसम|समाचार|मैच|पेट्रोल का दाम|सोने का भाव|ताज़ा खबर} {बताओ|क्या है|कैसा है}
+{आज का|आज की|कल का} {समाचार|मैच|पेट्रोल का दाम|सोने का भाव|ताज़ा खबर} {बताओ|क्या है|कैसा है}
 {भारत का प्रधानमंत्री|दिल्ली का मुख्यमंत्री|राष्ट्रपति} कौन है
 {आधार|वोटर आईडी|पैन कार्ड|राशन कार्ड} की {वेबसाइट|सरकारी साइट} {का लिंक|बताओ|दो}
 {परीक्षा|रिजल्ट|फॉर्म} कब {आएगा|होगी|निकलेगा}
-@city te {ajke |}{weather|abohawa|brishti|gorom} {kemon|hobe ki|koto}
-ajker {khobor|news|khela|petrol er dam|abohawa} {ki|bolo|dao|dekhao|koto}
+ajker {khobor|news|khela|petrol er dam} {ki|bolo|dao|dekhao|koto}
 @product er {dam|price|daam} {koto|bolo|koto ekhon}
 {ssc|madhyamik|jee|neet|uchcho madhyamik} er {result|form|date|routine} {kobe|kobe berobe|kobe debe}
 @book er {official website|link|site} {ta dao|dao|ki}
-আজকের {খবর|আবহাওয়া|খেলার ফল|পেট্রোলের দাম|ডলারের দাম} {কী|বলো|দাও|কেমন}
-{কলকাতায়|দিল্লিতে|শিলিগুড়িতে} {আজ বৃষ্টি হবে কি|তাপমাত্রা কত|আবহাওয়া কেমন}
+আজকের {খবর|খেলার ফল|পেট্রোলের দাম|ডলারের দাম} {কী|বলো|দাও|কেমন}
 {মাধ্যমিকের|নিটের|চাকরির পরীক্ষার} {রেজাল্ট|ফর্ম|তারিখ} কবে {বেরোবে|দেবে}
 {আধার|পাসপোর্ট|প্যান কার্ড} এর {সরকারি ওয়েবসাইট|লিংক} {দাও|কী}
 {@city|sealdah|new delhi|mumbai} {theke|se|to} {@city|puri|goa|digha} {train|bus|flight} {er time|timings|schedule|ka time} {ki|kya hai|batao|bolo}
@@ -136,6 +137,45 @@ ajker {khobor|news|khela|petrol er dam|abohawa} {ki|bolo|dao|dekhao|koto}
 {what time|when} {does|is} the {train|bus|flight} {from @city to @city|between @city and @city} {leave|depart|arrive|run}
 {howrah|sealdah|kolkata} {theke|thake|to} {puri|goa|patna|jaipur} {train|bus} {er somoy|er time|schedule|timing} {koto|batao|bolo|ki}
 {amar} {school|college|office} {theke} {@city} {jabar} {train|bus} {er time|timing} {lagbe|batao|koto}
+
+[weather]
+{what is|what's|tell me|check|give me|fetch} the {current |live |accurate |today's |}{weather|weather data|temperature|forecast|humidity|air quality|aqi|rain forecast} {of my location|at my location|in my current location|here|right now|today}
+{what is|what's|tell me|check|show me} the {weather|temperature|5 day forecast|7 day forecast|rain chance|aqi|humidity|wind speed} in @city{ today| tomorrow| right now| this week|}
+{will it|is it going to|is it} {rain|storm|be hot|be cold|be cloudy} {here|in @city|at my location} {today|tonight|tomorrow|this evening|}
+{how hot|how cold|how humid|what is the temperature} {is it |}{in @city|outside|here|at my location}{ right now| today|}
+{weather|forecast|temperature|aqi} {in |for |of |}@city{, west bengal|, india|}
+{check|tell me} {my location's|my current} {weather|temperature|local time and weather}
+{what time is sunrise|when is sunset|what is the uv index} in @city{ today|}
+@city {ka|me|mein} {weather|mausam|temperature|taapmaan|aqi} {kya hai|kaisa hai|batao|aaj ka}
+{mere location|meri jagah|yahan|abhi} {ka|ki} {weather|mausam|temperature|barish} {batao|kya hai|kaisa hai}
+{aaj|kal|abhi} @city {me|mein} {barish|baarish|rain|garmi|thand} {hogi kya|ho rahi hai kya|kitni hai}
+{आज का|आज की|कल का|अभी का} {मौसम|तापमान|बारिश का अनुमान} {बताओ|क्या है|कैसा है} {@cityhi में|मेरे लोकेशन का|}
+@cityhi {में|का} {आज |अभी |}{मौसम कैसा है|तापमान कितना है|बारिश होगी क्या|हवा की गुणवत्ता क्या है}
+@city {te|er} {ajke |ekhon |}{weather|abohawa|brishti|gorom|thanda|temperature} {kemon|hobe ki|koto|bolo|ache}
+{amar location|amar ekhane|ekhankar|ajker} {weather|abohawa|temperature|tapmatra} {kemon|koto|bolo|bolte parbe|dekhaw}
+{aaj|ajke|kalke} {ki |}@city {te|e} {brishti|jhor|gorom|sheet} {hobe|hobe ki|koto|porbe}
+{আজকের|এখনকার|আমার লোকেশনের|আমার এখানে} {আবহাওয়া|ওয়েদার|তাপমাত্রা|বৃষ্টি|আর্দ্রতা} {কেমন|কত|বলো|জানাও|দেখাও}
+@citybn {এর|তে|এ} {আজকের |এখন |}{আবহাওয়া কেমন|বৃষ্টি হবে কি|তাপমাত্রা কত|আবহাওয়ার পূর্বাভাস বলো|গরম কত}
+{আজ কি|কাল কি} @citybn {তে|এ} বৃষ্টি হবে
+
+[song_id]
+{which|what} song {is this|has the lyrics|has this line|goes like this}: @lyric
+{identify|find|tell me} the {original |exact |}{song|song name|track name} {from this line|from these lyrics|for these lyrics}: @lyric
+{i am singing|listen to} {this line|these lyrics}, {tell me the original song name|which song is it|find this song and open it in youtube}: @lyric
+{what is the original song name of|whose song is|name of the song with lyrics} @lyric{ and open it in youtube| and play it on youtube windows app|}
+@lyric — {which song is this|what song is that|tell me the song name|original song name please|find it and open on youtube}
+{find the song that goes|what song goes} "@lyric"{ and open it in youtube app|}
+{ye|yeh} {kaunsa|konsa} {gaana|gana|song} {hai|h}: @lyric
+{is gaane ka|iss gaane ka} {asli |original |}{naam batao|naam kya hai|song name batao}: @lyric
+@lyric {ye kis gaane ki line hai|kaunsa gaana hai batao|ye gaana dhund ke youtube pe chalao}
+{यह|ये} कौन सा गाना है: @lyric
+{इस गाने का असली नाम बताओ|यह लाइन किस गाने की है}: @lyric
+{eta|eita} {kon gaan|kon gaan er line|kon cinema r gaan}: @lyric
+{ei gaan tar|ei gaan er} {asli |original |}{naam ki|naam bolo|naam ta bolo}: @lyric
+@lyric — {eta kon gaan bolo|ei gaan tar naam ki|gaan ta khuje youtube e chalao|youtube windows app e khulo}
+{এটা কোন গান|কোন গানের লাইন এটা|এই গানটার আসল নাম কী}: @lyric
+@lyric {কোন গান এটা বলো|এই গানটার নাম কী|গানটা খুঁজে ইউটিউবে চালাও}
+{singing a line from a song|i only remember one line of a song}: @lyric, {tell me the song name|open it on youtube}
 
 [screen]
 {open|launch|start|close|run} @app {on|in} @pc
@@ -148,6 +188,15 @@ ajker {khobor|news|khela|petrol er dam|abohawa} {ki|bolo|dao|dekhao|koto}
 {shut down|restart|lock|sleep} @pc
 {change|set} the {wallpaper|screen resolution|time zone|default browser} {on|of} @pc
 {install|uninstall|update} @app on @pc
+open control panel{, | and }{find|locate|search for} @uninstallapp and uninstall it{ fully| completely| from this device|}
+{uninstall|remove} @uninstallapp {from @pc|using control panel|from programs and features|from windows settings}
+{check|list|see} {which|what} apps are installed on @pc{ and find @uninstallapp|}
+{open|go to} {programs and features|windows settings installed apps|control panel} and {remove|uninstall|delete} @uninstallapp
+{control panel|settings} {kholo|khule|mein jao} {aur|ar} @uninstallapp {ko |ta |}{dhundo aur uninstall karo|khuje uninstall koro|uninstall kore dao|remove koro}
+@uninstallapp {app |program |}{ko |ta |}{pc se|laptop se|device theke|amar pc theke} {poora |puro |}{uninstall karo|uninstall kore dao|hatao|soriye dao}
+{কন্ট্রোল প্যানেল|সেটিংস} খুলে @uninstallapp {অ্যাপটা |}{খুঁজে আনইনস্টল করো|আনইনস্টল করে দাও|মুছে দাও}
+{कंट्रोल पैनल|सेटिंग्स} खोलो और @uninstallapp {ऐप को |}{ढूंढकर अनइंस्टॉल करो|अनइंस्टॉल कर दो|हटाओ}
+{open|launch} {the |}youtube {windows |desktop |}app on @pc and play @song
 in @app {make a new file|bold the first line|insert a table|draw a circle|open a new tab|go to settings}
 {mere|apne} {laptop|pc|computer} {me|pe|par} @app {kholo|chalu karo|band karo|open karo|khol do}
 @app {kholo|khol do|band kar do|open karo|chalu kar}

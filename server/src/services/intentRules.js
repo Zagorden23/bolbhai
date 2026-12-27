@@ -5,7 +5,7 @@
 // overruling a confident neural posterior on a single ambiguous keyword.
 
 // Mirrors KINDS in understand.js (kept local so this module has zero imports and no cycle).
-let KINDS_LIST = ['papers', 'file', 'play', 'web', 'screen', 'myfiles', 'account', 'build', 'talk', 'calc', 'remind', 'remember', 'other'];
+let KINDS_LIST = ['papers', 'file', 'play', 'web', 'screen', 'myfiles', 'account', 'build', 'talk', 'calc', 'remind', 'remember', 'other', 'weather', 'song_id'];
 
 const CUES = [
   // ---------- papers ----------
@@ -36,10 +36,21 @@ const CUES = [
   ['play', 'hi-music', 3.4, /(?:गाना|गाने|गीत|संगीत|म्यूजिक|फिल्म|मूवी|वीडियो|ट्रेलर)/u],
   ['play', 'hi-play-verb', 2.8, /(?:चलाओ|चला\s*दो|बजाओ|सुनाओ|दिखाओ|लगाओ)/u],
 
+  // ---------- song_id ----------
+  ['song_id', 'song-id-explicit', 7.2, /\b(?:which\s+song\s+is\s+(?:this|that)|what\s+song\s+is\s+(?:this|that)|identify\s+(?:this|the)\s+song|find\s+(?:the\s+)?(?:original\s+)?song\s+(?:name|from\s+lyrics)|original\s+song(?:'s)?\s+name|name\s+of\s+(?:the|this)\s+song|song\s+from\s+(?:these\s+)?lyrics|what\s+is\s+the\s+(?:original\s+)?song\s+name|guess\s+(?:this|the)\s+song|whose\s+song\s+is\s+this|which\s+song\s+has\s+(?:the\s+)?(?:line|lyrics))\b/iu],
+  ['song_id', 'song-id-hi', 7.2, /\b(?:ye\s+kaunsa\s+gaana|kaunsa\s+gaana\s+hai|kis\s+gaane\s+ki\s+line|is\s+gaane\s+ka\s+(?:asli\s+|original\s+)?naam|gaane\s+ka\s+naam\s+batao|ye\s+line\s+kis\s+gaane)\b|(?:कौन\s*सा\s*गाना|गाने\s*का\s*(?:असली\s*)?नाम|किस\s*गाने\s*की\s*लाइन)/iu],
+  ['song_id', 'song-id-bn', 7.2, /\b(?:eta\s+kon\s+gaan|kon\s+gaan\s+eta|ei\s+gaan(?:\s*ta|ta|er)?\s+(?:asli\s+|original\s+)?naam|gaan\s*tar\s+naam\s+ki|ei\s+line\s*ta\s+kon\s+gaan|gaan\s+ta\s+chinte|kon\s+gaan\s+er\s+line)\b|(?:কোন\s*গান\s*এটা|এটা\s*কোন\s*গান|গানটার\s*(?:আসল\s*)?নাম\s*কী|এই\s*লাইনটা\s*কোন\s*গানের|গানটা\s*খুঁজে\s*বের\s*করো)/iu],
+  ['song_id', 'song-id-lyrics', 4.4, /\b(?:lyrics?\s+(?:goes?|says?|are)|sung\s+line|random\s+line\s+of\s+a\s+song|hummed\s+song)\b/iu],
+
+  // ---------- weather ----------
+  ['weather', 'weather-explicit', 6.8, /(?<!\b(?:make|build|create|design|develop|code|translate|write)\s+(?:me\s+)?(?:a\s+|an\s+)?)\b(?:weather(?:\s+(?:data|report|forecast|update|today|now|tomorrow|in|of|at|for))?|weather\s+forecast|temperature|taapmaan|mausam|abohawa|aqi|air\s+quality|humidity|uv\s+index|rain\s+forecast|will\s+it\s+rain|is\s+it\s+raining|barish\s+hogi|baarish\s+hogi|brishti\s+hobe)\b(?!\s+(?:app|website|dashboard|widget|page|game|tool|api|code|script))/iu],
+  ['weather', 'weather-hi', 6.8, /(?:आज\s*का\s*मौसम|मौसम\s*(?:कैसा|क्या|बताओ|रिपोर्ट)|बारिश\s*होगी|तापमान\s*कितना|हवा\s*की\s*गुणवत्ता)/u],
+  ['weather', 'weather-bn', 6.8, /(?:আবহাওয়া|আজকের\s*আবহাওয়া|বৃষ্টি\s*হবে\s*কি|তাপমাত্রা\s*কত|এখন\s*গরম\s*কত|ওয়েদার\s*(?:কেমন|বলো|ডেটা|কী))/u],
+
   // ---------- web ----------
   // "google" is a search verb only when it is not naming one of Google's services/product brands
   // ("google sheet to excel", "google pay", "google classroom", "google play").
-  ['web', 'web-entity', 3.0, /\b(?:google(?!\s+(?:sheet|sheets|doc|docs|document|documents|drive|classroom|forms?|slides?|maps|translate|meet|gmail|calendar|photos|keep|chrome|apps?\s+script|pay|play|workspace|home|assistant|one|fi|voice|lens|store|ads?)\b)|search|look\s+up|browse|internet|wikipedia|news|headlines?|weather|forecast|temperature|mausam|abohawa|brishti|mazhai|barish|baarish|rain|sensex|nifty|bitcoin|crypto|stock\s+market|share\s+market|exchange\s+rate|gold\s+rate|silver\s+rate|price|prices|vilai|rate|dam|score|scores|match\s+result|election|results?|links?|websites?|official\s+site)\b/iu],
+  ['web', 'web-entity', 3.0, /\b(?:google(?!\s+(?:sheet|sheets|doc|docs|document|documents|drive|classroom|forms?|slides?|maps|translate|meet|gmail|calendar|photos|keep|chrome|apps?\s+script|pay|play|workspace|home|assistant|one|fi|voice|lens|store|ads?)\b)|search|look\s+up|browse|internet|wikipedia|news|headlines?|sensex|nifty|bitcoin|crypto|stock\s+market|share\s+market|exchange\s+rate|gold\s+rate|silver\s+rate|price|prices|vilai|rate|dam|score|scores|match\s+result|election|results?|links?|websites?|official\s+site)\b/iu],
   // "search google scholar and youtube for physics videos" is a web search, even when the query
   // mentions videos; a play command in the same sentence still belongs to play.
   ['web', 'web-search-verb', 3.0, /\b(?:search|google(?!\s+(?:sheet|sheets|doc|docs|document|documents|drive|classroom|forms?|slides?|maps|translate|meet|gmail|calendar|photos|keep|chrome|apps?\s+script|pay|play|workspace|home|assistant|one|fi|voice|lens|store|ads?)\b)|browse|look\s+up)\b(?![\s\S]*\b(?:play|chalao|bajao|sunao|shonao|gaana|song)\b)/iu],
@@ -49,12 +60,13 @@ const CUES = [
   ['web', 'web-date', 3.4, /\b(?:exam|result|admit\s+card|application|form|merit\s+list|notification|date)\b.*\b(?:date|kobe|kab|when|aayega|ayega|niklega|berobe|debe)\b|\b(?:date|kobe|kab|when)\b.*\b(?:exam|result|admit\s+card|merit\s+list|ghoshona|form)\b/iu],
   ['web', 'transport-time', 3.8, /\b(?:train|bus|flight|metro)\b.*\b(?:time|timing|timings|schedule|fare)\b|\b(?:time|timing|schedule|fare)\b.*\b(?:train|bus|flight|metro)\b/iu],
   ['web', 'web-year', 1.4, /\b20[2-3]\d\b/u],
-  ['web', 'hi-web', 2.8, /(?:खबर|समाचार|मौसम|बारिश|तापमान|कीमत|दाम|रेट|शेयर|सेंसेक्स|निफ्टी|परिणाम|तारीख|कब|कितना|आज|अभी|ताज़ा|घोषणा|वेबसाइट|लिंक|साइट)/u],
-  ['web', 'bn-web', 2.8, /(?:খবর|সংবাদ|আবহাওয়া|বৃষ্টি|তাপমাত্রা|দাম|রেট|শেয়ার|সেনসেক্স|নিফটি|ফলাফল|তারিখ|কবে|কত|আজ|এখন|সর্বশেষ|ঘোষণা|ওয়েবসাইট|লিংক)/u],
+  ['web', 'hi-web', 2.8, /(?:खबर|समाचार|कीमत|दाम|रेट|शेयर|सेंसेक्स|निफ्टी|परिणाम|तारीख|कब|कितना|आज|अभी|ताज़ा|घोषणा|वेबसाइट|लिंक|साइट)/u],
+  ['web', 'bn-web', 2.8, /(?:খবর|সংবাদ|দাম|রেট|শেয়ার|সেনসেক্স|নিফটি|ফলাফল|তারিখ|কবে|কত|আজ|এখন|সর্বশেষ|ঘোষণা|ওয়েবসাইট|লিংক)/u],
 
   // ---------- screen ----------
-  ['screen', 'screen-cue', 3.6, /\b(?:screenshot|screen\s?shot|notepad|type\s+(?:hello|this|the|in|into|here)|click\s+on|double\s?click|press\s+(?:enter|tab|ctrl|alt|win)|keyboard|mouse|desktop\s+screen|use\s+desktop|start\s+menu|close\s+all\s+(?:the\s+)?open\s+windows)\b/iu],
-  ['screen', 'open-app', 3.4, /\b(?:open|launch|start|kholo|khol|chalu)\s+(?:the\s+)?(?:notepad|chrome|browser|spotify|youtube|vlc|excel|word|powerpoint|paint|calculator|settings|terminal|cmd|explorer|vs\s*code|file\s+explorer|edge|whatsapp|telegram)\b|\b(?:notepad|chrome|browser|spotify|youtube|vlc|excel|word|powerpoint|paint|calculator|settings|terminal|cmd|vs\s*code|file\s+explorer|edge|whatsapp|telegram)\b.{0,20}\b(?:kholo|khol|khule|khol\s+ke|chalu|open\s+karo|band\s+karo|band\s+kar)\b/iu],
+  ['screen', 'screen-cue', 3.6, /\b(?:screenshot|screen\s?shot|notepad|control\s+panel|programs\s+and\s+features|installed\s+apps?|task\s+manager|device\s+manager|type\s+(?:hello|this|the|in|into|here)|click\s+on|double\s?click|press\s+(?:enter|tab|ctrl|alt|win)|keyboard|mouse|desktop\s+screen|use\s+desktop|start\s+menu|close\s+all\s+(?:the\s+)?open\s+windows)\b/iu],
+  ['screen', 'uninstall-app', 6.4, /\b(?:uninstall|remove\s+(?:the\s+)?(?:app|program|software)|delete\s+(?:the\s+)?(?:app|program|software))\b|(?:আনইনস্টল|অ্যাপ(?:টা)?\s*সরাও|অ্যাপ(?:টা)?\s*মুছে\s*দাও|अनइंस्टॉल|ऐप\s*हटाओ)/iu],
+  ['screen', 'open-app', 3.4, /\b(?:open|launch|start|kholo|khol|chalu)\s+(?:the\s+)?(?:notepad|chrome|browser|spotify|youtube|vlc|excel|word|powerpoint|paint|calculator|settings|control\s+panel|task\s+manager|terminal|cmd|explorer|vs\s*code|file\s+explorer|edge|whatsapp|telegram)\b|\b(?:notepad|chrome|browser|spotify|youtube|vlc|excel|word|powerpoint|paint|calculator|settings|control\s+panel|task\s+manager|terminal|cmd|vs\s*code|file\s+explorer|edge|whatsapp|telegram)\b.{0,20}\b(?:kholo|khol|khule|khol\s+ke|chalu|open\s+karo|band\s+karo|band\s+kar)\b/iu],
   ['screen', 'system-control', 3.4, /\b(?:volume|brightness|sound|wave|awaz|wifi|bluetooth|dark\s+mode|night\s+light|airplane\s+mode)\b.{0,24}\b(?:badhao|badao|komao|kam|kar\s+do|karo|on|off|band|barao|raise|lower|increase|decrease|mute|turn|switch)\b|\b(?:increase|decrease|mute|raise|lower|turn\s+(?:on|off)|switch\s+(?:on|off)|set)\b.{0,24}\b(?:volume|brightness|wifi|bluetooth|dark\s+mode|night\s+light)\b/iu],
   ['screen', 'shutdown', 3.2, /\b(?:shut\s*down|restart|lock|sleep|log\s*off)\b.{0,18}\b(?:pc|laptop|computer|system)\b|\b(?:pc|laptop|computer|system)\b.{0,18}\b(?:band\s+kar|restart|lock|shutdown|bondho)\b/iu],
   ['screen', 'hi-screen', 3.6, /(?:स्क्रीनशॉट|नोटपैड|क्लिक\s*करो|टाइप\s*करो|कीबोर्ड|माउस)|(?:कंप्यूटर|लैपटॉप|पीसी).{0,24}(?:खोलो|बंद\s+करो|चालू\s+करो|रीस्टार्ट|लॉक|आवाज़|ब्राइटनेस)/u],
@@ -93,7 +105,7 @@ const CUES = [
   ['talk', 'talk-explain-hi', 2.4, /\b(?:matlab|samjhao|samjhaao|samjha|batao|bolo|bolna|likho|lekho|likhna|bujhao|bujhaao)\b/iu],
   ['talk', 'talk-question', 1.6, /\b(?:what\s+is|what\s+are|who\s+is|who\s+was|when\s+did|where\s+is|why\s+(?:is|does|do)|how\s+(?:does|do|to|can\s+i))\b/iu],
   // A translation / line-rewrite order outranks weather or "today" words inside the example sentence.
-  ['talk', 'translate-request', 5.0, /\b(?:translate|translation|anuvad)\b|अनुवाद|অনুবাদ/iu],
+  ['talk', 'translate-request', 6.5, /\b(?:translate|translation|anuvad)\b|अनुवाद|অনুবাদ/iu],
   ['talk', 'talk-rewrite-hi', 5.0, /\b(?:is\s+line\s+ko|is\s+line|isko|ise)\b[\s\S]{0,48}\b(?:likho|likh\s+do|likhna|likh\s+de)\b/iu],
   // Stable general-knowledge questions need an answer from the model, not a live web lookup.
   ['talk', 'talk-stable-knowledge', 7.0, /\b(?:what|who|when|where|why|how)\b[\s\S]{0,70}\b(?:capital\s+of|currency\s+of|president\s+of|prime\s+minister\s+of|population\s+of|area\s+of|tallest|longest|largest|smallest|deepest|highest|fastest|oldest|youngest|inventor\s+of|author\s+of|founder\s+of|meaning\s+of|definition\s+of|difference\s+between|photosynthesis|mitosis|gravity|speed\s+of\s+light|boiling\s+point|melting\s+point|world\s+war|independence\s+day|who\s+wrote|who\s+invented|who\s+discovered|how\s+does\s+[\p{L}\s-]{2,40}\s+work)\b/iu],
@@ -172,6 +184,11 @@ export function rulePosterior(text) {
     names.has('translate-request') ||
     names.has('talk-rewrite-hi') ||
     names.has('file-convert') ||
+    names.has('song-id-explicit') ||
+    names.has('song-id-hi') ||
+    names.has('song-id-bn') ||
+    names.has('uninstall-app') ||
+    ((names.has('weather-explicit') || names.has('weather-hi') || names.has('weather-bn')) && !names.has('build-request') && !names.has('translate-request') && !names.has('remind-en') && !names.has('remind-hi') && !names.has('remind-bn')) ||
     (names.has('build-request') && names.has('build-verb'));
   const vals = cachedKinds.map((k) => raw[k] || 0);
   let maxRaw = -Infinity;

@@ -132,6 +132,23 @@ export function speechSpotter() {
   };
 }
 
+/** Trims long leading/trailing room silence from PCM 40ms frames so ASR doesn't hallucinate phrases on silence. */
+export function trimSilence(pieces, padFrames = 6) {
+  if (!Array.isArray(pieces) || !pieces.length) return [];
+  const levels = pieces.map((p) => loudness(p));
+  const peak = Math.max(...levels, 0);
+  if (peak < 0.0025) return [];
+  if (pieces.length <= padFrames * 2 + 2) return pieces;
+  const threshold = Math.max(0.0035, peak * 0.08);
+  const first = levels.findIndex((lv) => lv >= threshold);
+  if (first < 0) return [];
+  let last = levels.length - 1;
+  while (last > first && levels[last] < threshold) last -= 1;
+  const from = Math.max(0, first - padFrames);
+  const to = Math.min(pieces.length, last + padFrames + 1);
+  return pieces.slice(from, to);
+}
+
 /**
  * Records what the user says and has the server write it down, in any language. It stops by itself after a pause.
  * The browser's own speech service is not used: in Chrome it often hears nothing and does not say so.
@@ -169,7 +186,12 @@ export function startDictation(on) {
     }
     on.writing();
     try {
-      const { text } = await api.post('/voice/transcribe', { audio: toBase64(wavOf(pieces)) });
+      const trimmed = trimSilence(pieces);
+      if (!trimmed.length) {
+        end();
+        return;
+      }
+      const { text } = await api.post('/voice/transcribe', { audio: toBase64(wavOf(trimmed)) });
       if (ended) return;
       if (text) on.text(text);
       end(text ? '' : 'I did not hear any words. Please try again a little closer to the microphone.');
@@ -356,7 +378,9 @@ export function startTalk(on) {
     } else {
       looking += 1;
       on.state('thinking', stream);
-      const loc = cachedLocation() || (await requestBrowserLocation({ prompt: false, timeoutMs: 1200 }));
+      const wantsGeo = name === 'get_weather';
+      const freshLoc = await requestBrowserLocation({ prompt: wantsGeo, forceRefresh: wantsGeo, timeoutMs: wantsGeo ? 4000 : 1800 }).catch(() => null);
+      const loc = (freshLoc && !freshLoc.error ? freshLoc : null) || cachedLocation();
       const { display, ...told } = await api
         .post('/voice/tool', { name, args, timezone: localTimezone(), ...(loc ? { location: loc } : {}) })
         .catch((err) => ({ error: err.message }));
@@ -431,7 +455,8 @@ export function startTalk(on) {
 
   const connect = async (attempt) => {
     await saving; // a new line has to know what was said on the last one
-    const loc = cachedLocation() || (await requestBrowserLocation({ prompt: false, timeoutMs: 1500 }));
+    const freshLoc = await requestBrowserLocation({ prompt: false, timeoutMs: 2500 }).catch(() => null);
+    const loc = (freshLoc && !freshLoc.error ? freshLoc : null) || cachedLocation();
     const pass = await api.post('/voice/session', { attempt, conversationId, timezone: localTimezone(), ...(loc ? { location: loc } : {}) });
     if (ended) return;
     model = pass.model;

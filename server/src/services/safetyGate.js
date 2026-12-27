@@ -98,7 +98,7 @@ export const looksLikeSecretText = (text) => typeof text === 'string' && SECRET_
 // Strict word boundaries so "Display"/"Replay" never match "pay" and "Order history" never matches "order now".
 const RISKY =
   /\b(send|submit|publish|pay|buy|purchase|check ?out|delete|erase|uninstall|remove|discard|transfer|unsubscribe|deactivate|factory reset|place (the |your |my |an )?order|order now|empty (the )?(trash|bin|recycle bin)|wire transfer|authorize|revoke|format|wipe|destroy|deploy|push)\b|^(the )?(post|order|confirm|tweet|share)( now| button| it)?$|भेज(?:ो|ना|ें)?|डिलीट|हटा(?:ओ|एं)|भुगतान|खरीद(?:ें|ो)|পাঠা(?:ও|ন)|মুছ(?:ে|ুন)|পেমেন্ট|কিনুন/i;
-const LOOKS_ONLY = ['screenshot', 'controls', 'clear_marks', 'type', 'move', 'hover', 'scroll', 'wait', 'monitor'];
+const LOOKS_ONLY = ['screenshot', 'controls', 'find_ui', 'installed_apps', 'clear_marks', 'type', 'move', 'hover', 'scroll', 'wait', 'monitor'];
 const CHAT_COMPOSER_RE = /^(?:send\s+(?:a\s+)?message\s+to|message)\s+(.+)$/i;
 const RISKY_RECIPIENT_RE = /\b(?:everyone|all|channel|here|money|funds|payment|transfer)\b/i;
 
@@ -142,11 +142,11 @@ export function needsApproval(toolName, args, guardMode, ctx = {}) {
   // Unwaivable secret floor: never type credentials/card numbers or interact with password/OTP fields without asking.
   if (toolName === 'karjak_cursor_action' || toolName === 'desktop') {
     if (args?.action === 'type' && looksLikeSecretText(typedText)) return true;
-    if (args?.action !== 'screenshot' && args?.action !== 'controls' && isSensitiveLabel(target)) return true;
+    if (!['screenshot', 'controls', 'find_ui', 'installed_apps'].includes(args?.action) && isSensitiveLabel(target)) return true;
   }
   if (!guardMode) return false;
   if (SENSITIVE_TOOLS.has(toolName)) return true;
-  if ((toolName === 'karjak_cursor_action' || toolName === 'desktop') && !['screenshot', 'controls', 'clear_marks'].includes(args?.action)) {
+  if ((toolName === 'karjak_cursor_action' || toolName === 'desktop') && !['screenshot', 'controls', 'find_ui', 'installed_apps', 'clear_marks'].includes(args?.action)) {
     const openTarget = args?.action === 'open' ? String(args?.target || args?.text || '').trim() : '';
     if (
       args?.risk_level === 'sensitive' ||

@@ -133,7 +133,7 @@ export async function deviceByToken(token) {
   const moved = await Device.findOneAndUpdate(
     { tokenHash },
     { $setOnInsert: { userId: user._id, name: 'My computer' } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   ).lean();
   await setPrefs(user._id, { computerMode: 'physical', deviceId: String(moved._id) });
   await User.updateOne({ _id: user._id }, { $unset: { bridgeTokenHash: 1 } });

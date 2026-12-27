@@ -11,7 +11,7 @@ import { rulePosterior } from './intentRules.js';
 // A pure multilingual rule layer (intentRules.js) blends calibrated priors with the neural posterior.
 // Backward compatible: unpack() reads v1 (24-dim linear), v2 (one residual block) and v3 nets.
 
-export const KINDS = ['papers', 'file', 'play', 'web', 'screen', 'myfiles', 'account', 'build', 'talk', 'calc', 'remind', 'remember', 'other'];
+export const KINDS = ['papers', 'file', 'play', 'web', 'screen', 'myfiles', 'account', 'build', 'talk', 'calc', 'remind', 'remember', 'other', 'weather', 'song_id'];
 export const BUCKETS = 1 << 14;
 export const SIZE = 48;
 const MAGIC2 = 0x324e4242; // 'BBN2' little-endian
@@ -29,7 +29,9 @@ const META_LOGIN_RE =
 const META_COMPOSE_RE =
   /\b(?:write|draft|compose|explain|describe|define|translate|summarize|rewrite|poem|essay|letter|application\s+to|leave\s+application|story|speech|joke|wish|likho|lekho|samjhao|bojhao|golpo|kobita|kahani|shayari|kavita)\b|(?:लिखो|समझाओ|निबंध|कविता|कहानी|লেখো|বোঝাও|গল্প|কবিতা|রচনা)/iu;
 const META_NEG_RE = /\b(?:not|no|never|without|don'?t|doesn'?t|didn'?t|wrong|nahi|mat|na|bhul|galat)\b|(?:नहीं|मत|गलत|না|নয়|ভুল)/iu;
-const META_WEATHER_RE = /\b(?:weather|forecast|temperature|rain|humidity|mausam|taapmaan|barish|abohawa|brishti|gorom)\b|(?:मौसम|बारिश|तापमान|আবহাওয়া|বৃষ্টি|তাপমাত্রা)/iu;
+const META_WEATHER_RE = /\b(?:weather|forecast|temperature|rain|humidity|aqi|mausam|taapmaan|barish|baarish|abohawa|brishti|gorom|thanda)\b|(?:मौसम|बारिश|तापमान|आर्द्रता|আবহাওয়া|বৃষ্টি|তাপমাত্রা|গরম|ঠান্ডা)/iu;
+const META_SONG_ID_RE = /\b(?:which\s+song|what\s+song|identify\s+(?:this\s+|the\s+)?song|original\s+song|song\s+name|lyrics?\s+(?:of|from)|kon\s+gaan|gaan(?:ta|er)?\s+naam|kaunsa\s+gaana|gaane\s+ka\s+naam|singing\s+(?:a\s+)?line)\b|(?:কোন\s*গান|গানটার\s*নাম|कौन\s*सा\s*गाना|गाने\s*का\s*नाम)/iu;
+const META_UNINSTALL_RE = /\b(?:control\s+panel|programs\s+and\s+features|installed\s+apps?|uninstall|remove\s+(?:the\s+)?app|task\s+manager|device\s+manager)\b|(?:কন্ট্রোল\s*প্যানেল|আনইনস্টল|कंट्रोल\s*पैनल|अनइंस्टॉल)/iu;
 const META_URL_RE = /https?:\/\/\S+/i;
 
 const sigmoid = (z) => (z >= 0 ? 1 / (1 + Math.exp(-z)) : Math.exp(z) / (1 + Math.exp(z)));
@@ -86,6 +88,8 @@ export function pieces(text) {
   if (META_COMPOSE_RE.test(lower)) add('m:compose');
   if (META_NEG_RE.test(lower)) add('m:neg');
   if (META_WEATHER_RE.test(lower)) add('m:weather');
+  if (META_SONG_ID_RE.test(lower)) add('m:song_id');
+  if (META_UNINSTALL_RE.test(lower)) add('m:uninstall');
   if (META_URL_RE.test(raw)) add('m:url');
   if (/[\u0900-\u097F]/.test(raw)) add('m:hi');
   if (/[\u0980-\u09FF]/.test(raw)) add('m:bn');
@@ -654,7 +658,7 @@ export function understand(text, orders = []) {
 /** Whether BolBhai can surely do this order without any account of the user. */
 export function needsNoAccount(text) {
   const guess = understand(text);
-  return guess?.sure >= 0.6 && ['build', 'talk', 'calc', 'remind', 'remember'].includes(guess.kind);
+  return guess?.sure >= 0.6 && ['build', 'talk', 'calc', 'remind', 'remember', 'weather'].includes(guess.kind);
 }
 
 // For each kind the tools that fit, best first, and what the AI is told. Without any of them there is nothing to tell.
@@ -662,6 +666,8 @@ const HINTS = {
   papers: [['find_papers', 'wants research papers: call `find_papers`']],
   file: [['find_file', 'wants a document from the web: call `find_file`']],
   play: [['play_video', 'wants to hear or watch something: call `play_video`']],
+  song_id: [['identify_song', 'wants to identify a song from lyrics or a sung line: call `identify_song` first (never guess from memory), then offer/open the verified YouTube link']],
+  weather: [['get_weather', 'wants current weather, forecast, rain, temperature, AQI or local time: call `get_weather` directly (never web-scrape weather or guess location)']],
   web: [['web_search', 'needs something from the live web: call `web_search`']],
   screen: [['desktop', 'wants something done on their computer: use `desktop`, beginning with "open" or "screenshot"']],
   myfiles: [['files', 'is about files on their own computer: use `files`, beginning with "find" or "list", not the screen']],

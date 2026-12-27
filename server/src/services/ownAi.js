@@ -149,7 +149,7 @@ export async function addAccount(userId, body = {}) {
   return AiAccount.findOneAndUpdate(
     { userId, baseUrl },
     { $set: { company: company.id, name, key: seal(key), models, modelsAt: new Date(), auto: body.auto === true } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   );
 }
 

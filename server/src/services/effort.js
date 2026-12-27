@@ -22,7 +22,7 @@ const kindOf = (text) => {
 };
 
 /** An order to find or fetch something. The lightest models forget half of its conditions. */
-export const wantsFetching = (text) => ['papers', 'file', 'play'].includes(kindOf(text));
+export const wantsFetching = (text) => ['papers', 'file', 'play', 'weather', 'song_id'].includes(kindOf(text));
 // The same goes for work on the user's computer or in their accounts, also when it is put as a question.
 const wantsWork = (text) => ['screen', 'myfiles', 'account', 'build'].includes(kindOf(text));
 
