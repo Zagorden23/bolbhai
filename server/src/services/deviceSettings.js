@@ -57,7 +57,7 @@ export function settingCommand(args = {}) {
   }
   if (setting === 'page') {
     const value = said.replace(/ (settings|page)$/, '').replace(/[\s-]+/g, '_');
-    if (!/^[a-z_]{2,40}$/.test(value)) throw new Error('Name a settings page, such as sound, display, wifi or bluetooth.');
+    if (!/^[a-z_]{2,40}$/.test(value)) throw new Error('Name a plain settings page, such as sound, display, wifi or bluetooth.');
     return { setting, value };
   }
   if (setting === 'media') {
@@ -141,4 +141,12 @@ export function cannotSet(name, info) {
   if (info?.platform === 'chromeos') return `"${name}" is only a Chrome browser for BolBhai, which cannot change the volume or other settings of the device. Tell the user so.`;
   if (info?.settings?.length) return '';
   return `"${name}" still runs an older BolBhai program that cannot do that, so nothing was done. It has to be updated once: in Karjak Live, My Computer, disconnect it, press Connect again and run the new command there. Tell the user exactly that.`;
+}
+
+/** Why these steps are not for this device, or ''. A slider that it sets by itself is one of them: a drag often misses it. */
+export function notForDevice(name, info, commands) {
+  const blocked = commands.some(({ action }) => action === 'setting') && cannotSet(name, info);
+  if (blocked) return blocked;
+  const slider = commands.map(ownSlider).find((setting) => info?.settings?.includes(setting));
+  return slider ? `Nothing was done. The mouse often misses the ${slider} slider, and this device sets it exactly by itself: call device_control with setting "${slider}" and a value from 0 to 100, or with change.` : '';
 }

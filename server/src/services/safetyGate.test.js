@@ -128,6 +128,10 @@ test('needsApproval allows reversible device settings freely and gates lock / ra
     { setting: 'lock', value: 'on' },
     { setting: 'wifi', value: 'off' },
     { setting: 'bluetooth', value: 'off' },
+    { setting: 'lock_screen' },
+    { setting: 'Wi-Fi', value: 'disable' },
+    { target: 'wifi', text: 'turn off' },
+    { setting: 'bluetooth', value: 'toggle' },
   ]) {
     assert.equal(needsApproval('device_control', args, true), true, JSON.stringify(args));
     assert.equal(needsApproval('desktop', { action: 'setting', ...args }, true), true, JSON.stringify(args));

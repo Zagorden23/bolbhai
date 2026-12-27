@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import dns from 'node:dns/promises';
 import { EventEmitter } from 'node:events';
 import tls from 'node:tls';
-import { describeHits, describeMeasuredSettings, executeTool, settingCommand, TOOL_SPECS } from './tools.js';
+import { executeTool, TOOL_SPECS } from './tools.js';
 import { Schedule } from '../models/Schedule.js';
 import { assertPublicUrl, isPrivateIp } from '../utils/web.js';
 import { computeNextRun } from '../utils/scheduleUtils.js';
@@ -208,20 +208,4 @@ test('unattended Autopilot blocks ask_sign_in and karjak_cursor_action directly'
   const cursor = await executeTool('karjak_cursor_action', { action: 'click', x: 500, y: 500 }, { mode: 'act', unattended: true, user: { _id: 'u1' } });
   assert.equal(cursor.isError, true);
   assert.match(cursor.content, /unattended/i);
-});
-
-test('settingCommand normalizes aliases/bounds and describeMeasuredSettings/describeHits surface unverified state', () => {
-  assert.deepEqual(settingCommand({ setting: 'sound', value: 'full' }), { setting: 'volume', value: 100 });
-  assert.deepEqual(settingCommand({ setting: 'volume', change: '+15%' }), { setting: 'volume', change: 15 });
-  assert.deepEqual(settingCommand({ setting: 'unmute' }), { setting: 'mute', value: 'off' });
-  assert.deepEqual(settingCommand({ setting: 'dark_mode', value: 'toggle' }), { setting: 'dark_mode', value: 'toggle' });
-  assert.deepEqual(settingCommand({ setting: 'media', value: 'skip' }), { setting: 'media', value: 'next' });
-  assert.throws(() => settingCommand({ setting: 'volume', value: 150 }), /0 to 100/);
-  assert.throws(() => settingCommand({ setting: 'battery', value: 50 }), /only be read/);
-  assert.throws(() => settingCommand({ setting: 'page', value: 'evil;cmd' }), /plain settings page/);
-
-  assert.match(describeMeasuredSettings([{ setting: 'volume', before: 20, now: 100, wanted: 100, reached: true }]), /20% -> 100% \(verified\)/);
-  assert.match(describeMeasuredSettings([{ setting: 'volume', before: 20, now: 20, wanted: 100, reached: false }]), /NOT REACHED/);
-  assert.match(describeHits([{ step: 1, role: 'Slider', name: 'Volume', before: '45%', now: '45%' }]), /UNCHANGED at 45%/);
-  assert.match(describeHits([{ step: 1, role: 'CheckBox', name: 'Wi-Fi', before: 'off', now: 'on' }]), /off -> on/);
 });

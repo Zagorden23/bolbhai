@@ -5,6 +5,8 @@ import { AuditEvent } from '../models/AuditEvent.js';
 import { Device } from '../models/Device.js';
 import { bridgeStatus, deliverDesktopResult, forgetBridge, pollForCommand, stopRuns } from './desktopBridge.js';
 import { describeStep, foreseeable, liveAct, liveCommands } from './liveControl.js';
+import { createRun } from './runs.js';
+import { executeTool } from './tools.js';
 
 const id = () => new mongoose.Types.ObjectId();
 const JPEG = 'data:image/jpeg;base64,AAAA';
@@ -239,8 +241,67 @@ test('liveCommands and liveAct support direct verified device settings and propa
   assert.match(setRes.settingsSummary, /30% -> 100% \(verified\)/);
 
   const hitRes = await liveAct(user, { device, run: 'r-hit', steps: [{ action: 'drag', target: 'Slider', x: 10, y: 10, to_x: 90, to_y: 10 }] }, never);
-  assert.equal(hitRes.hits[0].name, 'Volume');
-  assert.match(hitRes.hitSummary, /UNCHANGED at 30%/);
+  assert.match(hitRes.hitSummary, /the slider "Volume", state UNCHANGED at 30%/);
+  assert.equal(hitRes.unmoved, true, 'so that nobody can say it worked');
+});
+
+const FULL = { action: 'setting', setting: 'volume', value: 'full' };
+const DRAG = { action: 'drag', target: 'volume slider', x: 450, y: 900, to_x: 990, to_y: 900 };
+/** A device that sets its volume to what it is told, or stays at 45%. */
+const speaker = (moves = true) => ({ value }) => ({ ok: true, settings: [{ setting: 'volume', before: 45, now: moves ? value : 45, wanted: value, reached: moves }] });
+
+test('a setting is measured on the device itself, also while a task runs and with the cloud computer on show', async (t) => {
+  const { user, got, device } = connect(t, { live: true, platform: 'win32', settings: ['volume'] }, speaker());
+  user.prefs.deviceId = device;
+  const task = createRun({ userId: user._id, runId: 'task', mode: 'act' });
+  t.after(() => task.end());
+  for (const on of [device, 'cloud', '']) {
+    const answer = await liveAct(user, { device: on, run: 'r1', steps: [FULL] }, never);
+    assert.deepEqual([answer.error, answer.settingsSummary], ['', 'volume: 45% -> 100% (verified)'], `on "${on}"`);
+  }
+  assert.deepEqual([got.length, got[0].action, got[0].setting, got[0].value], [3, 'setting', 'volume', 100]);
+  assert.match((await liveAct(user, { device, run: 'r1', steps: [{ action: 'wait' }] }, never)).error, /A task is running/, 'steps on the screen still wait for it');
+});
+
+test('the slider of a device that sets its volume itself is never dragged', async (t) => {
+  const { user, got, device } = connect(t, { live: true, platform: 'win32', settings: ['volume'] }, () => ({ ok: true, done: 1 }));
+  user.prefs.deviceId = device;
+  assert.match((await liveAct(user, { device, run: 'r1', steps: [{ action: 'click', target: 'speaker icon', x: 900, y: 990 }, DRAG] }, never)).error, /Nothing was done.*device_control.*volume/s);
+  const chat = await executeTool('desktop', { ...DRAG, target_label: DRAG.target }, { mode: 'act', user, runId: 'r2' });
+  assert.deepEqual([chat.isError, /device_control/.test(chat.content), got.length], [true, true, 0]);
+  await liveAct(user, { device, run: 'r1', steps: [{ ...DRAG, target: 'volume slider of the YouTube video' }] }, never);
+  assert.equal(got.length, 1, 'the one of a website is a slider like any other');
+});
+
+test('a device that cannot set anything says why, and nothing is tried on it', async (t) => {
+  const old = connect(t, { live: true, platform: 'win32' }, () => ({ ok: true, done: 1 }));
+  old.user.prefs.deviceId = old.device;
+  assert.match((await liveAct(old.user, { device: old.device, run: 'r1', steps: [FULL] }, never)).error, /"Laptop" still runs an older BolBhai program.*updated once/s);
+  const chat = await executeTool('device_control', { setting: 'volume', value: 100 }, { mode: 'act', user: old.user, runId: 'r2' });
+  assert.deepEqual([chat.isError, /older BolBhai program/.test(chat.content), old.got.length], [true, true, 0]);
+  const chrome = connect(t, { live: true, platform: 'chromeos' }, () => ({ ok: true }));
+  assert.match((await liveAct(chrome.user, { device: chrome.device, run: 'r1', steps: [FULL] }, never)).error, /only a Chrome browser/);
+});
+
+test('in a chat, the AI reads what the device measured, and a setting that was not reached is a failure', async (t) => {
+  const works = connect(t, { live: true, platform: 'win32', settings: ['volume'] }, speaker());
+  works.user.prefs.deviceId = works.device;
+  const set = async ({ user }, args) => executeTool('device_control', args, { mode: 'act', user, runId: 'r1' });
+  const done = await set(works, { setting: 'sound', value: 'full' });
+  assert.deepEqual([JSON.parse(done.content), done.isError, done.display.deviceControl.summary], [{ measured: 'volume: 45% -> 100% (verified)' }, false, 'volume: 45% -> 100% (verified)']);
+  const stuck = connect(t, { live: true, platform: 'win32', settings: ['volume'] }, speaker(false));
+  stuck.user.prefs.deviceId = stuck.device;
+  const failed = await set(stuck, { setting: 'volume', value: 100 });
+  assert.equal(failed.isError, true);
+  assert.match(JSON.parse(failed.content).measured, /NOT REACHED, wanted 100%, but it is still 45%/);
+});
+
+test('in a chat, the place of a control is the point to click on, not its corner', async (t) => {
+  const found = { controls: [{ role: 'Slider', name: 'Sound', state: '45%', x: 100, y: 200, w: 300, h: 20 }], matches: [{ role: 'Button', name: 'Save', x: 10, y: 20, w: 40, h: 10, cx: 30, cy: 25 }] };
+  const { user, device } = connect(t, { live: true, platform: 'win32' }, () => ({ ok: true, ...found }));
+  user.prefs.deviceId = device;
+  const seen = JSON.parse((await executeTool('desktop', { action: 'controls' }, { mode: 'act', user, runId: 'r1' })).content);
+  assert.deepEqual([seen.controls, seen.matches], [[{ role: 'Slider', name: 'Sound', state: '45%', x: 250, y: 210 }], [{ role: 'Button', name: 'Save', x: 30, y: 25 }]]);
 });
 
 after(() => mongoose.disconnect());

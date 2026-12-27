@@ -119,7 +119,7 @@ export function liveHands({ screen, say, on }) {
     on.work(null);
   };
 
-  const report = ({ did, error, failed, left, held: question, stopped, rejected, dryRun, wouldDo, matches, apps, controls, settings, settingsSummary, hits, hitSummary }, cloud) => {
+  const report = ({ did, error, failed, left, held: question, stopped, rejected, dryRun, wouldDo, matches, apps, controls, settings, settingsSummary, hits, hitSummary, unmoved }, cloud) => {
     if (did) order.did += `${order.did && '; '}${did}`;
     if (stopped) rest();
     else if (dryRun) tell(`Nothing was done, because this is a dry run. You would have done: ${wouldDo || 'the steps'}. Tell the user in one short sentence what would have happened, and ask whether to do it for real.`);
@@ -148,7 +148,7 @@ export function liveHands({ screen, say, on }) {
         ? matches.slice(0, 12).map((m) => `[${m.role}] "${m.name}" at (x=${m.cx ?? m.x}, y=${m.cy ?? m.y})`).join('; ')
         : 'NONE VISIBLE ON SCREEN';
       tell(`Verified UI matches in the active window: ${summary}. Use ONLY these exact verified coordinates, or scroll / use the window search box if none matched.${wish()}`);
-    } else if (Array.isArray(controls) && !left && !hits?.length) {
+    } else if (Array.isArray(controls) && !left && !hitSummary && !hits?.length) {
       const summary = controls.length
         ? controls.slice(0, 16).map((c) => `[${c.role}] "${c.name}"${c.state ? ` (${c.state})` : ''} at (x=${Math.round(c.x + c.w / 2)}, y=${Math.round(c.y + c.h / 2)})`).join('; ')
         : 'NONE';
@@ -156,7 +156,7 @@ export function liveHands({ screen, say, on }) {
     } else {
       const more = { steps: true, delay: cloud ? 600 : 0 }; // the video is a little behind
       const hitNote = hitSummary ? ` Grounding check: ${hitSummary}.` : '';
-      const stuckHit = Array.isArray(hits) && hits.some((h) => h.before !== undefined && h.now !== undefined && h.before === h.now);
+      const stuckHit = Boolean(unmoved) || (Array.isArray(hits) && hits.some((h) => h.before !== undefined && h.now !== undefined && h.before === h.now));
       if (stuckHit) order.idle += 1;
       const stuckWarn = stuckHit ? ' WARNING: that control did NOT change — do NOT claim it worked and do NOT click randomly; use device_control for OS settings or try a different verified control.' : '';
       if (left) tell(`Only the first of your steps are done, and this is the screen now.${hitNote}${stuckWarn}${wish()} Not done yet, because the screen could change before it: ${left}. If it fits this picture, do all of it now, with the places in this picture. Look at each field first: when there is text in it already, type with replace.`, { ...more, left });

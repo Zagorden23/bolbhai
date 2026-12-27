@@ -42,7 +42,7 @@ test('what an AI writes for a setting becomes one exact order', () => {
   assert.throws(() => settingCommand({ setting: 'wifi', change: 10 }), /only volume and brightness/i);
   assert.throws(() => settingCommand({ setting: 'battery', value: 50 }), /only be read/);
   assert.throws(() => settingCommand({ setting: 'media' }), /play_pause/);
-  for (const value of [undefined, 'evil;cmd', '../x']) assert.throws(() => settingCommand({ setting: 'page', value }), /settings page/, String(value));
+  for (const value of [undefined, 'evil;cmd', '../x']) assert.throws(() => settingCommand({ setting: 'page', value }), /plain settings page/, String(value));
   assert.throws(() => settingCommand({ setting: 'wifi', value: '50' }), /on or off/);
 });
 

@@ -8,13 +8,14 @@ import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
 import { cloudCommand } from './cloudComputer.js';
 import { computerMode, deviceId, listDevices } from './computers.js';
+import { describeHits, describeMeasuredSettings, notForDevice, SETTINGS, settingCommand, unmoved } from './deviceSettings.js';
 import { effectiveLocation, fetchWeather, geocodePlace } from './location.js';
 import { isDocument, MAX_DOCUMENT, readDocument } from './docText.js';
 import { readHtml } from './pageText.js';
 import { implFindPapers } from './papers.js';
 import { implFiles } from './pcFiles.js';
 import { deniedShellReason, desktopKeysOf, desktopTextOf, requestApproval } from './safetyGate.js';
-import { sendDesktopCommand } from './desktopBridge.js';
+import { bridgeStatus, sendDesktopCommand } from './desktopBridge.js';
 import { implWebSearch, readElsewhere } from './search.js';
 import { implIdentifySong } from './songs.js';
 import { NO_PICTURES, picturesAllowed } from './traffic.js';
@@ -325,17 +326,14 @@ export const TOOL_SPECS = {
   },
   desktop: {
     description:
-      'Operate or inspect the screen of the user\'s own real computer or of their private cloud computer (the system prompt says which are there): screenshot, controls (list visible UI elements and their current state such as slider % or switch on/off), find_ui (search the active window by exact text/name and get exact 0-1000 coordinates, e.g. finding an app row in Control Panel or Settings), installed_apps (read-only list/search of installed Windows programs from Control Panel & Store so you NEVER guess an app name before uninstalling), setting (read or change a native OS setting directly — prefer the `device_control` tool for volume, mute, brightness, dark mode, Wi-Fi, Bluetooth, battery, media, Settings pages, or lock), click, double_click, right_click, move, drag, scroll, type text, press a key combo, open an app or URL, or wait. Every acting step returns a fresh screenshot and UIA `hits` showing what the click/drag actually landed on and whether its state changed. Coordinates are normalized 0-1000. Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting, or uninstalling.',
+      'Operate or inspect the screen of the user\'s own real computer or of their private cloud computer (the system prompt says which are there): screenshot, controls (list the visible UI elements with the point to click and their state, such as a slider at 45% or a switch that is off), find_ui (search the active window by exact text/name and get the exact 0-1000 point to click, e.g. finding an app row in Control Panel or Settings), installed_apps (read-only list/search of installed Windows programs from Control Panel & Store so you NEVER guess an app name before uninstalling), click, double_click, right_click, move, drag, scroll, type text, press a key combo, open an app or URL, or wait. Every acting step returns a fresh screenshot and, where the program tells it, `hits`: what the step really landed on and its state before and after. Coordinates are normalized 0-1000. For volume, brightness and other settings of the device use `device_control`. Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting, or uninstalling.',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['screenshot', 'controls', 'find_ui', 'installed_apps', 'setting', 'clear_marks', 'click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'open', 'monitor', 'wait'],
+          enum: ['screenshot', 'controls', 'find_ui', 'installed_apps', 'clear_marks', 'click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'open', 'monitor', 'wait'],
         },
-        setting: { type: 'string', enum: ['volume', 'mute', 'brightness', 'dark_mode', 'wifi', 'bluetooth', 'battery', 'media', 'page', 'lock'], description: 'For action=setting: the native OS setting to read or change.' },
-        value: { type: ['number', 'string'], description: 'For action=setting: 0-100 for volume/brightness, "on"/"off"/"toggle" for mute/dark_mode/wifi/bluetooth, "play_pause"/"next"/"previous" for media, a Settings page name for page, or "on" for lock. Omit to read only.' },
-        change: { type: 'number', description: 'For action=setting (volume or brightness): relative step in percentage points, e.g. +15 or -20.' },
         query: { type: 'string', description: 'For action=find_ui or action=installed_apps: exact or partial UI element or app name to locate (e.g. "grok bot", "Uninstall").' },
         computer: { type: 'string', enum: ['own', 'cloud'], description: 'own = one of the user\'s real computers or phones, cloud = their cloud computer. Left out: the one the user selected.' },
         device: { type: 'string', description: 'With computer "own": the name of the connected computer or phone to use. Left out: the selected one.' },
@@ -388,24 +386,14 @@ export const TOOL_SPECS = {
   },
   device_control: {
     description:
-      'Directly read or change native OS settings on the user\'s connected computer or Android phone WITHOUT touching the mouse or screen, and immediately verify the real before → after OS state. ALWAYS use this (NEVER drag sliders or click taskbar icons!) for volume/sound, mute/unmute, screen brightness, dark mode, Wi-Fi, Bluetooth, battery level, media playback (play/pause, next, previous), opening a system Settings page, or locking the device. Omit `value` and `change` to read the current state.',
+      'Read or change a setting of the user\'s own computer or phone itself, exactly and without its screen or mouse: volume, mute, brightness, dark mode, Wi-Fi, Bluetooth, battery (only read), the player (pause, next song), a page of its Settings app, the screen lock. The device measures the result: `measured` says how it was before and how it is now. Leave out value and change to only read it.',
     parameters: {
       type: 'object',
       properties: {
-        setting: {
-          type: 'string',
-          enum: ['volume', 'mute', 'brightness', 'dark_mode', 'wifi', 'bluetooth', 'battery', 'media', 'page', 'lock'],
-          description: 'Which device setting to read or change.',
-        },
-        value: {
-          type: ['number', 'string'],
-          description: 'Target value: 0-100 for volume/brightness (e.g. 100 for full/max, 0 for zero), "on"/"off"/"toggle" for mute/dark_mode/wifi/bluetooth, "play_pause"/"next"/"previous" for media, a Settings page slug (wifi, bluetooth, sound, display, battery, apps, update, etc.) for page, or "on" for lock. Leave out to read only.',
-        },
-        change: {
-          type: 'number',
-          description: 'Relative change for volume or brightness in percentage points (e.g. 15 to raise, -15 to lower).',
-        },
-        device: { type: 'string', description: 'Optional name of the connected device if not the selected one.' },
+        setting: { type: 'string', enum: SETTINGS },
+        value: { type: 'string', description: 'volume, brightness: 0-100 ("full" is 100). mute, dark_mode, wifi, bluetooth: on, off or toggle. media: play_pause, next or previous. page: its name, such as sound, display or bluetooth. lock: on.' },
+        change: { type: 'number', description: 'volume, brightness: up or down by so many points instead, such as 15 or -15.' },
+        device: { type: 'string', description: 'The name of the computer or phone. Left out: the selected one.' },
       },
       required: ['setting'],
     },
@@ -1014,110 +1002,6 @@ async function implKarjakCursorAction(args, ctx) {
 
 const DESKTOP_POINT_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll'];
 const DESKTOP_ACTIONS = ['screenshot', 'controls', 'find_ui', 'installed_apps', 'setting', 'clear_marks', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'monitor', 'wait'];
-export const DEVICE_SETTINGS = ['volume', 'mute', 'brightness', 'dark_mode', 'wifi', 'bluetooth', 'battery', 'media', 'page', 'lock'];
-const SETTING_ALIASES = {
-  sound: 'volume', audio: 'volume', speaker: 'volume', speakers: 'volume', loudness: 'volume',
-  silent: 'mute', silence: 'mute', unmute: 'mute',
-  screen_brightness: 'brightness', display_brightness: 'brightness',
-  dark: 'dark_mode', darkmode: 'dark_mode', theme: 'dark_mode', light_mode: 'dark_mode',
-  'wi-fi': 'wifi', wireless: 'wifi', bt: 'bluetooth',
-  power: 'battery', charge: 'battery',
-  music: 'media', playback: 'media', track: 'media',
-  settings: 'page', settings_page: 'page',
-  lock_screen: 'lock',
-};
-
-/** Normalizes and validates one native device-setting command at the server boundary. */
-export function settingCommand(args = {}) {
-  const rawName = cleanString(args.setting || args.name || '', 32).toLowerCase().replace(/\s+/g, '_');
-  const setting = DEVICE_SETTINGS.includes(rawName) ? rawName : SETTING_ALIASES[rawName] || '';
-  if (!setting) throw new Error(`Unknown device setting "${rawName || ''}". Choose one of: ${DEVICE_SETTINGS.join(', ')}.`);
-  const cmd = { setting };
-
-  if (args.change !== undefined && args.change !== null && args.change !== '') {
-    if (setting !== 'volume' && setting !== 'brightness') {
-      throw new Error(`Relative change is only supported for volume and brightness, not "${setting}".`);
-    }
-    const delta = Math.round(Number(String(args.change).replace(/%/g, '').trim()));
-    if (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 100) {
-      throw new Error('change must be a non-zero number between -100 and 100.');
-    }
-    cmd.change = delta;
-    return cmd;
-  }
-
-  let rawVal = args.value;
-  if (rawName === 'unmute' && rawVal === undefined) rawVal = 'off';
-  if (rawName === 'light_mode' && rawVal === undefined) rawVal = 'off';
-  if (rawVal === undefined || rawVal === null || rawVal === '') {
-    if (setting === 'lock') cmd.value = 'on';
-    else if (setting === 'media') throw new Error('For media, pass value: "play_pause", "next", or "previous".');
-    else if (setting === 'page') throw new Error('For page, pass value such as "wifi", "bluetooth", "sound", "display", "battery", or "apps".');
-    return cmd;
-  }
-
-  if (setting === 'volume' || setting === 'brightness') {
-    const s = String(rawVal).trim().toLowerCase();
-    let n;
-    if (/^(?:max|full|fully|highest|all\s+the\s+way|maximum)$/.test(s)) n = 100;
-    else if (/^(?:min|minimum|zero|lowest|off)$/.test(s)) n = 0;
-    else if (/^(?:half|mid|medium)$/.test(s)) n = 50;
-    else n = Math.round(Number(s.replace(/%/g, '').trim()));
-    if (!Number.isFinite(n) || n < 0 || n > 100) throw new Error(`${setting} value must be a number from 0 to 100.`);
-    cmd.value = n;
-  } else if (['mute', 'dark_mode', 'wifi', 'bluetooth'].includes(setting)) {
-    const s = String(rawVal).trim().toLowerCase();
-    if (['on', 'true', 'yes', 'enable', 'enabled', '1', 'mute', 'dark'].includes(s)) cmd.value = 'on';
-    else if (['off', 'false', 'no', 'disable', 'disabled', '0', 'unmute', 'light'].includes(s)) cmd.value = 'off';
-    else if (s === 'toggle') cmd.value = 'toggle';
-    else throw new Error(`${setting} value must be "on", "off", or "toggle".`);
-  } else if (setting === 'media') {
-    const s = String(rawVal).trim().toLowerCase().replace(/[\s-]+/g, '_');
-    const map = { play: 'play_pause', pause: 'play_pause', resume: 'play_pause', play_pause: 'play_pause', toggle: 'play_pause', next: 'next', skip: 'next', forward: 'next', prev: 'previous', previous: 'previous', back: 'previous' };
-    if (!map[s]) throw new Error('media value must be "play_pause", "next", or "previous".');
-    cmd.value = map[s];
-  } else if (setting === 'page') {
-    const s = cleanString(rawVal, 32).toLowerCase().replace(/[\s-]+/g, '_');
-    if (!/^[a-z_]{2,32}$/.test(s)) throw new Error('page must be a plain settings page name like "wifi", "sound", "display", or "bluetooth".');
-    cmd.value = s;
-  } else if (setting === 'lock') {
-    cmd.value = 'on';
-  } else if (setting === 'battery') {
-    throw new Error('battery can only be read (leave value empty).');
-  }
-  return cmd;
-}
-
-/** Formats verified device setting measurements into a concise, unambiguous factual summary. */
-export function describeMeasuredSettings(list) {
-  if (!Array.isArray(list) || !list.length) return '';
-  return list
-    .map((s) => {
-      const unit = s.setting === 'volume' || s.setting === 'brightness' ? '%' : '';
-      if (s.before === undefined && s.now !== undefined) return `${s.setting} is ${s.now}${unit}`;
-      if (s.now === undefined && s.wanted !== undefined) return `${s.setting}: sent ${s.wanted}`;
-      const status = s.reached === false ? `NOT REACHED (wanted ${s.wanted}${unit}, stayed at ${s.now}${unit})` : 'verified';
-      return `${s.setting}: ${s.before}${unit} -> ${s.now}${unit} (${status})${s.note ? ` — ${s.note}` : ''}`;
-    })
-    .join('; ');
-}
-
-/** Formats UIA hit records so the model knows what a click/drag actually hit and whether it moved. */
-export function describeHits(hits) {
-  if (!Array.isArray(hits) || !hits.length) return '';
-  return hits
-    .map((h) => {
-      const target = `${h.role || 'Control'}${h.name ? ` "${h.name}"` : ''}`;
-      if (h.before !== undefined && h.now !== undefined) {
-        return h.before === h.now
-          ? `step ${h.step} landed on ${target}, state UNCHANGED at ${h.now}`
-          : `step ${h.step} landed on ${target}, changed ${h.before} -> ${h.now}`;
-      }
-      if (h.now !== undefined) return `step ${h.step} landed on ${target} (${h.now})`;
-      return `step ${h.step} landed on ${target}`;
-    })
-    .join('; ');
-}
 
 /** Which computer an action is for: the one the AI was asked about, or the one the user selected. */
 export function pickComputer(user, wanted, device) {
@@ -1179,9 +1063,7 @@ export function desktopCommand(args = {}) {
     cmd.query = cleanString(args.query || args.text || args.target_label || '', 120);
     if (action === 'find_ui' && !cmd.query) throw new Error('query is required for action=find_ui (e.g. an app name or button text).');
   }
-  if (action === 'setting') {
-    Object.assign(cmd, settingCommand(args));
-  }
+  if (action === 'setting') Object.assign(cmd, settingCommand(args));
   if (action === 'wait') cmd.ms = clampInt(args.ms, 200, 10000, 1000);
   return cmd;
 }
@@ -1203,6 +1085,10 @@ export function screenAnswer(result, have) {
   return { image: tag === have ? '' : image, parts: [], tag, ...size };
 }
 
+/** Controls for the AI: it clicks in the middle of one, not at its corner. */
+const clickable = (list, most) =>
+  list.slice(0, most).map(({ x, y, w = 0, h = 0, cx = x + w / 2, cy = y + h / 2, ...control }) => ({ ...control, x: Math.round(cx), y: Math.round(cy) }));
+
 async function implDesktop(args, ctx) {
   if (ctx.unattended) throw new Error('Desktop control is off in unattended Autopilot runs: nobody is there to watch or stop it.');
   if (!picturesAllowed()) throw new Error(NO_PICTURES);
@@ -1214,10 +1100,17 @@ async function implDesktop(args, ctx) {
 
   const cloud = pickComputer(ctx.user, args.computer, args.device) === 'cloud';
   const device = cloud ? '' : await deviceId(ctx.user, args.device);
+  const { online, info } = cloud ? {} : bridgeStatus(device);
+  const blocked = online && notForDevice(args.device || 'The computer', info, [cmd]);
+  if (blocked) throw new Error(blocked);
   const result = cloud
     ? await cloudCommand(ctx.user, cmd, { signal: ctx.signal, onStatus: (message) => ctx.emit?.({ type: 'status', message }) })
     : await sendDesktopCommand(device, cmd, { signal: ctx.signal });
   if (!result?.ok) throw new Error(cleanString(result?.error || 'The desktop action failed.', 300));
+  if (action === 'setting') {
+    const measured = describeMeasuredSettings(result.settings);
+    return { content: { measured }, display: { deviceControl: { summary: measured } }, isError: result.settings?.some(({ reached }) => reached === false) };
+  }
   const image = typeof result.image === 'string' && SCREEN_IMAGE.test(result.image) ? result.image : null;
   const width = clampInt(result.width, 1, 10000, 0);
   const height = clampInt(result.height, 1, 10000, 0);
@@ -1226,20 +1119,12 @@ async function implDesktop(args, ctx) {
   // The browser already has the cloud computer's live picture, so only the action is sent for that one.
   if (image) ctx.screenShown = true;
   if (image) ctx.emit?.({ type: 'desktop_frame', cloud, device, image: cloud ? '' : image, action, x: cmd.x, y: cmd.y, label, width, height });
-  const settings = Array.isArray(result.settings) ? result.settings.slice(0, 10) : null;
-  const hits = Array.isArray(result.hits) ? result.hits.slice(0, 10) : null;
-  const unreached = settings?.find((s) => s.reached === false);
-  const unchangedHit = hits?.find((h) => h.before !== undefined && h.now !== undefined && h.before === h.now);
-  const notes = [];
-  if (unreached) {
-    notes.push(`VERIFICATION FAILED: ${describeMeasuredSettings(settings)}. Do NOT claim this succeeded and do NOT blindly click random screen pixels; tell the user honestly what happened.`);
-  }
-  if (unchangedHit) {
-    notes.push(`GROUNDING CHECK: ${describeHits(hits)}. That control did NOT change — do NOT claim it worked. Use \`device_control\` for OS settings (volume/brightness/mute/Wi-Fi/Bluetooth/dark mode) or inspect \`controls\` before trying a different action.`);
-  }
-  if (ctx.onPhone) {
-    notes.push('The user sees this screen on their PHONE, so that phone cannot scan a QR code shown on it. For a QR sign-in, tell them: press "Take control" above the screen and choose the other way in, such as "Log in with phone number".');
-  }
+  // Said again here because small models forget the same rule in their instructions.
+  const notes = [
+    unmoved(result.hits) && 'That control stands as it did before, so this did not work. Try another way or say so, and never claim that it worked.',
+    ctx.onPhone &&
+      'The user sees this screen on their PHONE, so that phone cannot scan a QR code shown on it. For a QR sign-in, tell them: press "Take control" above the screen and choose the other way in, such as "Log in with phone number".',
+  ].filter(Boolean);
   return {
     content: {
       ok: true,
@@ -1247,48 +1132,18 @@ async function implDesktop(args, ctx) {
       screenshot: image ? `${width}x${height}, attached below` : 'not returned',
       cursor: result.cursor || null,
       ...(result.frontmostApp ? { frontmostApp: cleanString(result.frontmostApp, 80) } : {}),
-      ...(Array.isArray(result.controls) ? { controls: result.controls.slice(0, 80) } : {}),
-      ...(Array.isArray(result.matches) ? { query: result.query || cmd.query || '', matches: result.matches.slice(0, 40) } : {}),
+      ...(Array.isArray(result.controls) ? { controls: clickable(result.controls, 80) } : {}),
+      ...(Array.isArray(result.matches) ? { query: result.query || cmd.query || '', matches: clickable(result.matches, 40) } : {}),
       ...(Array.isArray(result.apps) ? { query: result.query || cmd.query || '', apps: result.apps.slice(0, 80) } : {}),
-      ...(settings ? { settings, verified: !unreached, summary: describeMeasuredSettings(settings) } : {}),
-      ...(hits ? { hits, hitSummary: describeHits(hits) } : {}),
-      ...(notes.length ? { note: notes.join(' ') } : {}),
+      hits: describeHits(result.hits) || undefined,
+      note: notes.join(' ') || undefined,
     },
-    display: { desktop: { action, label, x: cmd.x, y: cmd.y, ...(settings ? { settings } : {}) } },
+    display: { desktop: { action, label, x: cmd.x, y: cmd.y } },
     image,
   };
 }
 
-async function implDeviceControl(args, ctx) {
-  const checked = settingCommand(args);
-  const targetLabel =
-    cleanString(args.target_label || '', 120) ||
-    `${checked.setting}${checked.value !== undefined ? ` -> ${checked.value}` : checked.change !== undefined ? ` ${checked.change > 0 ? '+' : ''}${checked.change}%` : ' (read)'}`;
-  const res = await implDesktop(
-    {
-      action: 'setting',
-      setting: checked.setting,
-      value: checked.value,
-      change: checked.change,
-      device: args.device,
-      computer: 'own',
-      target_label: targetLabel,
-    },
-    ctx,
-  );
-  const measured = res.content?.settings || [];
-  return {
-    content: {
-      ok: true,
-      setting: checked.setting,
-      measured,
-      verified: res.content?.verified !== false,
-      summary: res.content?.summary || describeMeasuredSettings(measured) || targetLabel,
-      ...(res.content?.note ? { note: res.content.note } : {}),
-    },
-    display: { deviceControl: { setting: checked.setting, summary: res.content?.summary || targetLabel, verified: res.content?.verified !== false, measured } },
-  };
-}
+const implDeviceControl = (args, ctx) => implDesktop({ ...args, action: 'setting', computer: 'own' }, ctx);
 
 const SIGN_IN_MS = 10 * 60_000; // a run with nobody watching ends after the same time (runs.js)
 const USER_STEPS = {

@@ -4,10 +4,12 @@ import { HttpError, cleanString } from '../utils/validate.js';
 import { workingUrl } from '../utils/web.js';
 import { recordAudit } from './agent.js';
 import { cloudCommand } from './cloudComputer.js';
+import { activeDevice } from './computers.js';
 import { bridgeStatus, sendDesktopCommand, trackRun } from './desktopBridge.js';
+import { describeHits, describeMeasuredSettings, notForDevice, settingOrder, unmoved } from './deviceSettings.js';
 import { activeRuns } from './runs.js';
 import { isRisky, looksLikeSecretText, isSensitiveLabel, requestApproval, resolveApproval } from './safetyGate.js';
-import { desktopCommand, describeHits, describeMeasuredSettings, pickComputer, screenAnswer, screenMarks } from './tools.js';
+import { desktopCommand, pickComputer, screenAnswer, screenMarks } from './tools.js';
 import { NO_PICTURES, picturesAllowed } from './traffic.js';
 
 // The hands of a live talk. The AI hears the user and sees the screen in the user's browser (client/src/lib/liveScreen.js),
@@ -34,9 +36,6 @@ export function liveCommands(steps, { frontmostApp = '' } = {}) {
       target_label: label,
       target: text || label, // open
       query: step?.query || text || label, // find_ui / installed_apps
-      setting: step?.setting,
-      value: step?.value !== undefined ? step.value : step?.action === 'setting' && text ? text : undefined,
-      change: step?.change,
       text: step?.action === 'type' ? text.replace(/[\r\n]+$/, '') : text, // Enter can send something, so it is a step of its own
       direction: step?.direction === 'up' || step?.direction === 'down' ? step.direction : /up/i.test(text) ? 'up' : 'down',
       amount: Number(step?.amount) || number || undefined,
@@ -76,21 +75,11 @@ export function foreseeable(commands) {
   return end < 0 ? commands : commands.slice(0, end);
 }
 
-const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', drag: 'Drag', key: 'Press', open: 'Open', type: 'Type', find_ui: 'Find on screen', installed_apps: 'Check installed apps', controls: 'Read screen controls', setting: 'Device setting' };
+const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', drag: 'Drag', key: 'Press', open: 'Open', type: 'Type', find_ui: 'Find on screen', installed_apps: 'Check installed apps', controls: 'Read screen controls' };
 
 /** A step in words, for the question to the user. */
-export const describeStep = ({ action, label, keys, target, setting, value, change }) => {
-  if (action === 'setting' && setting) {
-    const unit = setting === 'volume' || setting === 'brightness' ? '%' : '';
-    if (setting === 'lock') return 'Lock device';
-    if (setting === 'page') return `Open ${value} settings`;
-    if (setting === 'media') return `Media: ${String(value || '').replace('_', '/')}`;
-    if (change) return `${change > 0 ? 'Raise' : 'Lower'} ${setting.replace('_', ' ')} by ${Math.abs(change)}%`;
-    if (value !== undefined) return `Set ${setting.replace('_', ' ')} to ${value}${unit}`;
-    return `Check ${setting.replace('_', ' ')}`;
-  }
-  return `${DOES[action] || action} ${action === 'key' ? `${keys}${label ? ` (${label})` : ''}` : label || target || ''}`.trim();
-};
+export const describeStep = ({ action, label, keys, target, ...step }) =>
+  action === 'setting' ? settingOrder(step) : `${DOES[action] || action} ${action === 'key' ? `${keys}${label ? ` (${label})` : ''}` : label || target || ''}`.trim();
 
 /** Steps in words, for the AI. The click into a field is left out when its text follows. */
 const inWords = (commands, longest = Infinity) =>
@@ -143,7 +132,7 @@ async function carryOut(user, target, commands, { pace, have, run, fresh, signal
     }),
   );
   if (target.cloud) return cloudCommand(user, { steps }, { signal, picture: false }); // the browser has its live picture
-  if (steps.length === 1 && (steps[0].action === 'find_ui' || steps[0].action === 'installed_apps' || steps[0].action === 'controls' || steps[0].action === 'setting')) {
+  if (steps.length === 1 && ['find_ui', 'installed_apps', 'controls', 'setting'].includes(steps[0].action)) {
     const res = await sendDesktopCommand(target.id, { ...steps[0], runId: run, fresh }, { signal, timeoutMs: 25_000 });
     return { ...res, done: res?.ok ? 1 : 0, error: res?.ok ? '' : res?.error || 'Could not complete that device command.' };
   }
@@ -208,16 +197,21 @@ export async function liveAct(user, body, gone) {
   if (signal.aborted) return { stopped: true };
   const startedAt = Date.now();
   let target;
+  let all;
   let result = { done: 0, error: '' };
   let held = null;
   try {
     if (!commands) {
-      const all = liveCommands(body.steps, { frontmostApp });
+      all = liveCommands(body.steps, { frontmostApp });
       commands = foreseeable(all);
       left = inWords(all.slice(commands.length));
     }
-    if (activeRuns(user._id).some((r) => r.mode === 'act' || r.mode === 'guide')) throw new Error('A task is running in Karjak Live now and may use the same screen. Wait for its report, or end it with stop_task.');
+    const settings = commands.every(({ action }) => action === 'setting'); // nothing on the screen is touched
+    if (!settings && activeRuns(user._id).some((r) => r.mode === 'act' || r.mode === 'guide')) throw new Error('A task is running in Karjak Live now and may use the same screen. Wait for its report, or end it with stop_task.');
+    if (settings && (!device || device === 'cloud')) device = activeDevice(user); // the cloud computer has no sound and no battery
     target = await targetOf(user, device);
+    const blocked = !target.cloud && notForDevice(target.name, target.info, all || commands);
+    if (blocked) throw new Error(blocked);
     const first = commands.findIndex((c, i) => (c.unwaivable || (user.prefs?.guardMode !== false && c.risky)) && !(agreed && i === 0));
     const now = first < 0 ? commands : commands.slice(0, first);
     if (now.length) {
@@ -259,7 +253,7 @@ export async function liveAct(user, body, gone) {
     ...(Array.isArray(result.apps) ? { apps: result.apps.slice(0, 80) } : {}),
     ...(Array.isArray(result.controls) ? { controls: result.controls.slice(0, 80) } : {}),
     ...(Array.isArray(result.settings) ? { settings: result.settings.slice(0, 10), settingsSummary: describeMeasuredSettings(result.settings) } : {}),
-    ...(Array.isArray(result.hits) ? { hits: result.hits.slice(0, 10), hitSummary: describeHits(result.hits) } : {}),
+    ...(Array.isArray(result.hits) ? { hitSummary: describeHits(result.hits), unmoved: unmoved(result.hits) } : {}),
     ...seen,
   };
 }
