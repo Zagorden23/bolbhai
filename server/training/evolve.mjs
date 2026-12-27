@@ -144,6 +144,9 @@ function runtimeSanity() {
     ['give me 8 links of research papers on climate change', 'papers'],
     ['kesariya gaana chalao', 'play'],
     ['open notepad and type hello', 'screen'],
+    ['increse thr sevice sound fully', 'device'],
+    ['volume 50 kar do mere pc ka', 'device'],
+    ['সাউন্ড ফুল করে দাও', 'device'],
     ['remind me tomorrow at 7 to call mom', 'remind'],
     ['একটা গান চালাও', 'play'],
   ];

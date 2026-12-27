@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -79,6 +79,8 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Management;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -86,6 +88,32 @@ using System.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 using UIA = System.Windows.Automation;
+
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator {
+  [PreserveSig] int EnumAudioEndpoints(int flow, int state, out IntPtr devices);
+  [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
+}
+[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice {
+  [PreserveSig] int Activate(ref Guid iid, int context, IntPtr parameters, [MarshalAs(UnmanagedType.IUnknown)] out object result);
+}
+[ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume { // all of it up to GetMute, because the order is what counts
+  [PreserveSig] int RegisterControlChangeNotify(IntPtr notify);
+  [PreserveSig] int UnregisterControlChangeNotify(IntPtr notify);
+  [PreserveSig] int GetChannelCount(out uint count);
+  [PreserveSig] int SetMasterVolumeLevel(float db, ref Guid context);
+  [PreserveSig] int SetMasterVolumeLevelScalar(float level, ref Guid context);
+  [PreserveSig] int GetMasterVolumeLevel(out float db);
+  [PreserveSig] int GetMasterVolumeLevelScalar(out float level);
+  [PreserveSig] int SetChannelVolumeLevel(uint channel, float db, ref Guid context);
+  [PreserveSig] int SetChannelVolumeLevelScalar(uint channel, float level, ref Guid context);
+  [PreserveSig] int GetChannelVolumeLevel(uint channel, out float db);
+  [PreserveSig] int GetChannelVolumeLevelScalar(uint channel, out float level);
+  [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid context);
+  [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+}
 
 public static class BB {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -170,6 +198,63 @@ public static class BB {
     UIA.ControlType.ListItem.Id, UIA.ControlType.DataItem.Id, UIA.ControlType.TreeItem.Id
   };
 
+  // How a control stands: a slider in percent, a switch on or off, a tab selected, a list open. Never the text in it.
+  static string State(UIA.AutomationElement el) {
+    try {
+      int type = el.Current.ControlType.Id;
+      object p;
+      if ((type == UIA.ControlType.Slider.Id || type == UIA.ControlType.ProgressBar.Id) && el.TryGetCurrentPattern(UIA.RangeValuePattern.Pattern, out p)) {
+        var range = ((UIA.RangeValuePattern)p).Current;
+        if (range.Maximum > range.Minimum) return Math.Round((range.Value - range.Minimum) * 100 / (range.Maximum - range.Minimum)) + "%";
+      }
+      if ((type == UIA.ControlType.CheckBox.Id || type == UIA.ControlType.Button.Id) && el.TryGetCurrentPattern(UIA.TogglePattern.Pattern, out p))
+        return ((UIA.TogglePattern)p).Current.ToggleState.ToString().ToLowerInvariant();
+      if ((type == UIA.ControlType.RadioButton.Id || type == UIA.ControlType.TabItem.Id || type == UIA.ControlType.ListItem.Id) && el.TryGetCurrentPattern(UIA.SelectionItemPattern.Pattern, out p))
+        return ((UIA.SelectionItemPattern)p).Current.IsSelected ? "selected" : "";
+      if ((type == UIA.ControlType.ComboBox.Id || type == UIA.ControlType.TreeItem.Id || type == UIA.ControlType.MenuItem.Id) && el.TryGetCurrentPattern(UIA.ExpandCollapsePattern.Pattern, out p)) {
+        var open = ((UIA.ExpandCollapsePattern)p).Current.ExpandCollapseState;
+        return open == UIA.ExpandCollapseState.Expanded ? "open" : open == UIA.ExpandCollapseState.Collapsed ? "closed" : "";
+      }
+    } catch { }
+    return "";
+  }
+
+  // Asks another program for something, but never waits long for it: one that hangs must not hold up the step.
+  static bool InTime(Action ask) {
+    var asking = new Thread(() => { try { ask(); } catch { } }) { IsBackground = true };
+    asking.Start();
+    return asking.Join(250);
+  }
+
+  static UIA.AutomationElement hit; // what the last click, drag or text landed on
+  static string hitAs = ""; // its kind, name and state before
+
+  // Remembers the control that find() gives: the button or slider itself, not the picture or thumb in it.
+  static void Aim(Func<UIA.AutomationElement> find) {
+    UIA.AutomationElement at = null;
+    string was = "";
+    bool known = InTime(() => {
+      var el = find();
+      var up = el;
+      for (int i = 0; i < 4 && up != null; i++, up = UIA.TreeWalker.ControlViewWalker.GetParent(up))
+        if (InteractiveControlTypes.Contains(up.Current.ControlType.Id)) { el = up; break; }
+      var cur = el.Current;
+      was = cur.IsPassword ? "password field\t\t" : (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "") + "\t" + (cur.Name ?? "").Replace('\t', ' ') + "\t" + State(el);
+      at = el;
+    });
+    hit = known ? at : null;
+    hitAs = known ? was : "";
+  }
+  static void Aim(int x, int y) { var point = new System.Windows.Point(A.X + x, A.Y + y); Aim(() => UIA.AutomationElement.FromPoint(point)); }
+
+  static string Hit() {
+    var el = hit;
+    if (el == null) return "";
+    string now = "gone"; // such as a menu entry that closed its menu
+    if (!InTime(() => { if (el.Current.ProcessId != 0) now = State(el); })) now = ""; // asking one that is gone throws
+    return Convert.ToBase64String(Encoding.UTF8.GetBytes(hitAs + "\t" + now));
+  }
+
   static string FoldAlphaNum(string s) {
     if (string.IsNullOrEmpty(s)) return "";
     var sb = new StringBuilder(s.Length);
@@ -179,7 +264,7 @@ public static class BB {
 
   // Bounded read-only UIA scan of visible interactive controls in the foreground window (300ms cap, max 80).
   // Includes DataItem & TreeItem so Windows Control Panel / Settings program lists are captured.
-  // Password controls are skipped before reading their Name; ValuePattern/TextPattern are never accessed.
+  // Password controls are skipped before reading their Name; what is written in a control is never read, only State().
   static string Controls() {
     if (A.Width <= 0 || A.Height <= 0) return "";
     var hwnd = GetForegroundWindow();
@@ -213,7 +298,7 @@ public static class BB {
                 string role = (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "");
                 string name = (cur.Name ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
                 if (name.Length > 100) name = name.Substring(0, 100);
-                sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\n');
+                sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\t').Append(State(el)).Append('\n');
                 count++;
               }
             }
@@ -282,7 +367,7 @@ public static class BB {
                   int nh = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Height * 1000.0 / A.Height)));
                   string role = (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "");
                   string name = rawName.Length > 120 ? rawName.Substring(0, 120) : rawName;
-                  sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\n');
+                  sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\t').Append(State(el)).Append('\n');
                   count++;
                 }
               }
@@ -492,29 +577,41 @@ public static class BB {
 
   static void Put(int x, int y) { SetCursorPos(A.X + x, A.Y + y); }
 
+  // The same as input from a mouse. While a button is held down the moves come this way, as they do from a hand.
+  static void Push(int x, int y) {
+    var all = Forms.SystemInformation.VirtualScreen;
+    var move = Mouse(0x0001 | 0x8000 | 0x4000, 0);
+    move.u.mi.dx = ((A.X + x - all.X) * 65536 + all.Width - 1) / all.Width;
+    move.u.mi.dy = ((A.Y + y - all.Y) * 65536 + all.Height - 1) / all.Height;
+    Send(move);
+  }
+
   // Moves the pointer there in ms milliseconds, so that whoever watches can follow it.
-  static void Glide(int x, int y, int ms) {
+  static void Glide(int x, int y, int ms, bool held = false) {
+    Action<int, int> go = held ? (Action<int, int>)Push : Put;
     POINT p;
     GetCursorPos(out p);
     int fromX = p.X - A.X, fromY = p.Y - A.Y;
     for (int i = 1, n = ms / 15; i < n; i++) {
       double t = i / (double)n, s = t * t * (3 - 2 * t);
-      Put((int)(fromX + (x - fromX) * s), (int)(fromY + (y - fromY) * s));
+      go((int)(fromX + (x - fromX) * s), (int)(fromY + (y - fromY) * s));
       Thread.Sleep(15);
     }
-    Put(x, y);
+    go(x, y);
   }
 
   static void Drag(int x, int y, int toX, int toY, int ms) {
     Glide(x, y, ms);
+    Aim(x, y);
     Thread.Sleep(60);
     Send(Mouse(0x0002, 0));
-    try { Thread.Sleep(120); Glide(toX, toY, 450); Thread.Sleep(120); }
+    try { Thread.Sleep(120); Glide(toX, toY, 450, true); Thread.Sleep(120); }
     finally { Send(Mouse(0x0004, 0)); }
   }
 
   static void Click(int x, int y, string button, int count, int ms) {
     Glide(x, y, ms);
+    Aim(x, y);
     Thread.Sleep(40);
     uint down = button == "right" ? 0x0008u : button == "middle" ? 0x0020u : 0x0002u;
     uint up = button == "right" ? 0x0010u : button == "middle" ? 0x0040u : 0x0004u;
@@ -530,6 +627,7 @@ public static class BB {
   static void TypeText(string text) {
     if (IsPasswordFocused())
       throw new Exception("A password field is focused. BolBhai never reads or types into password fields — please enter it yourself.");
+    Aim(() => UIA.AutomationElement.FocusedElement);
     foreach (char c in text) {
       if (c == '\r') continue;
       if (c == '\n') Send(Key(0x0D, 0, 0), Key(0x0D, 0, 2));
@@ -543,6 +641,111 @@ public static class BB {
     if (vks.Contains(0x1B)) Interlocked.Exchange(ref suppressEscUntil, DateTime.UtcNow.Ticks + TimeSpan.FromMilliseconds(600).Ticks);
     foreach (int vk in vks) Send(Key((ushort)vk, 0, Extended(vk) ? 1u : 0u));
     foreach (int vk in vks.Reverse()) Send(Key((ushort)vk, 0, (Extended(vk) ? 1u : 0u) | 2u));
+  }
+
+  // ---- Settings of the PC itself. With an empty value they are only read. ----
+
+  // The output that the volume keys change.
+  static IAudioEndpointVolume Sound() {
+    var all = (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")));
+    IMMDevice device;
+    if (all.GetDefaultAudioEndpoint(0, 1, out device) != 0) throw new Exception("This PC has no speaker or headphones connected.");
+    var iid = typeof(IAudioEndpointVolume).GUID;
+    object found;
+    Marshal.ThrowExceptionForHR(device.Activate(ref iid, 23, IntPtr.Zero, out found));
+    return (IAudioEndpointVolume)found;
+  }
+
+  static string Volume(string value) {
+    var sound = Sound();
+    var none = Guid.Empty;
+    float now;
+    if (value != "") Marshal.ThrowExceptionForHR(sound.SetMasterVolumeLevelScalar(int.Parse(value) / 100f, ref none));
+    Marshal.ThrowExceptionForHR(sound.GetMasterVolumeLevelScalar(out now));
+    return Math.Round(now * 100).ToString();
+  }
+
+  static string Mute(string value) {
+    var sound = Sound();
+    var none = Guid.Empty;
+    bool now;
+    if (value != "") Marshal.ThrowExceptionForHR(sound.SetMute(value == "on", ref none));
+    Marshal.ThrowExceptionForHR(sound.GetMute(out now));
+    return now ? "on" : "off";
+  }
+
+  static string Brightness(string value) {
+    try {
+      if (value != "")
+        using (var find = new ManagementObjectSearcher(@"root\wmi", "SELECT * FROM WmiMonitorBrightnessMethods"))
+          foreach (ManagementObject screen in find.Get()) screen.InvokeMethod("WmiSetBrightness", new object[] { 1u, (byte)int.Parse(value) });
+      using (var find = new ManagementObjectSearcher(@"root\wmi", "SELECT CurrentBrightness FROM WmiMonitorBrightness"))
+        foreach (ManagementObject screen in find.Get()) return Convert.ToString(screen["CurrentBrightness"]);
+    } catch (ManagementException) { }
+    throw new Exception("Windows cannot change the brightness of this screen. A separate monitor has its own buttons for that.");
+  }
+
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, string l, uint how, uint ms, out IntPtr result);
+
+  static string DarkMode(string value) {
+    using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")) {
+      if (value != "") {
+        foreach (var name in new[] { "AppsUseLightTheme", "SystemUsesLightTheme" }) key.SetValue(name, value == "on" ? 0 : 1, RegistryValueKind.DWord);
+        IntPtr done;
+        SendMessageTimeout((IntPtr)0xffff, 0x001A, IntPtr.Zero, "ImmersiveColorSet", 2, 200, out done); // open windows change with it
+      }
+      return Convert.ToInt32(key.GetValue("AppsUseLightTheme", 1)) == 0 ? "on" : "off";
+    }
+  }
+
+  static object Finish(object operation, Type result) {
+    var asTask = Assembly.Load("System.Runtime.WindowsRuntime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089")
+      .GetType("System.WindowsRuntimeSystemExtensions").GetMethods()
+      .First(m => m.Name == "AsTask" && m.GetParameters().Length == 1 && m.GetParameters()[0].ParameterType.Name.StartsWith("IAsyncOperation${"`"}1"));
+    dynamic task = asTask.MakeGenericMethod(result).Invoke(null, new[] { operation });
+    if (!task.Wait(8000)) throw new Exception("Windows did not answer in time.");
+    return task.Result;
+  }
+
+  static string RadioSwitch(string kind, string value) {
+    Func<string, Type> type = name => Type.GetType("Windows.Devices.Radios." + name + ", Windows.System.Devices, ContentType=WindowsRuntime", true);
+    var radio = type("Radio");
+    Func<object, string, string> read = (one, what) => radio.GetProperty(what).GetValue(one, null).ToString();
+    var list = Finish(radio.GetMethod("GetRadiosAsync").Invoke(null, null), typeof(IReadOnlyList<>).MakeGenericType(radio));
+    var all = ((System.Collections.IEnumerable)list).Cast<object>().Where(one => read(one, "Kind") == kind).ToList();
+    if (all.Count == 0) throw new Exception("This PC has no " + kind + ".");
+    if (value != "") {
+      Finish(radio.GetMethod("RequestAccessAsync").Invoke(null, null), type("RadioAccessStatus"));
+      foreach (var one in all) {
+        var answer = Finish(radio.GetMethod("SetStateAsync").Invoke(one, new[] { Enum.Parse(type("RadioState"), value == "on" ? "On" : "Off") }), type("RadioAccessStatus")).ToString();
+        if (answer != "Allowed") throw new Exception("Windows did not allow that (" + answer + ").");
+      }
+    }
+    return all.Any(one => read(one, "State") == "On") ? "on" : "off";
+  }
+
+  static string Battery() {
+    var power = Forms.SystemInformation.PowerStatus;
+    if ((power.BatteryChargeStatus & Forms.BatteryChargeStatus.NoSystemBattery) != 0) return "This PC has no battery.";
+    return Math.Round(power.BatteryLifePercent * 100) + "%, " + (power.PowerLineStatus == Forms.PowerLineStatus.Online ? "plugged in" : "on battery");
+  }
+
+  [DllImport("user32.dll", SetLastError = true)] static extern bool LockWorkStation();
+
+  static string Setting(string name, string value) {
+    switch (name) {
+      case "volume": return Volume(value);
+      case "mute": return Mute(value);
+      case "brightness": return Brightness(value);
+      case "dark_mode": return DarkMode(value);
+      case "wifi": return RadioSwitch("WiFi", value);
+      case "bluetooth": return RadioSwitch("Bluetooth", value);
+      case "battery": return Battery();
+      case "lock":
+        if (!LockWorkStation()) throw new Exception("Windows did not lock the PC.");
+        return "";
+      default: throw new Exception("unknown setting " + name);
+    }
   }
 
   [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr window, uint how);
@@ -804,6 +1007,8 @@ public static class BB {
           case "controls": res = Controls(); break;
           case "findui": res = FindUi(p.Length > 1 ? B64(p[1]) : ""); break;
           case "installed_apps": res = InstalledApps(p.Length > 1 ? B64(p[1]) : ""); break;
+          case "hit": res = Hit(); break;
+          case "setting": res = Setting(p[1], p.Length > 2 ? p[2] : ""); break;
           case "say": Say(B64(p[1])); break;
           case "move": Glide(int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3])); res = Pos(); break;
           case "click": Click(int.Parse(p[1]), int.Parse(p[2]), p[3], int.Parse(p[4]), int.Parse(p[5])); res = Pos(); break;
@@ -828,7 +1033,7 @@ public static class BB {
 const PS_SCRIPT = `$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $program = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadLine()))
-Add-Type -TypeDefinition $program -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Linq, System.Core, Microsoft.CSharp, WindowsBase, UIAutomationClient, UIAutomationTypes, System.Device
+Add-Type -TypeDefinition $program -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Linq, System.Core, Microsoft.CSharp, WindowsBase, UIAutomationClient, UIAutomationTypes, System.Device, System.Management
 [BB]::Run($env:BOLBHAI_TRAY)`;
 
 /** With `startCommand` (what starts this bridge at sign-in, if you choose that) there is an icon next to the clock. */
@@ -965,7 +1170,9 @@ const PACE = { careful: { wait: 1.5, glide: 450, gap: 400 }, balanced: { wait: 1
  * the one called `have`. Without it they get whole screenshots. mark() and quiet(ms) wait for the screen to settle,
  * still(x, y) says whether a place looks as in the last view, and say(text) shows what BolBhai does. idle() says for how
  * many ms the user has touched nothing; only a backend with another way to stop, such as Esc twice, may have it, because
- * with it a moved mouse is a pause and not a stop.
+ * with it a moved mouse is a pause and not a stop. `settings` holds what the device itself lets be read (get) or changed
+ * (set), by name: 0-100 for volume and brightness, 'on' or 'off' for a switch. hit() says what the last click, drag or
+ * text really landed on: { role, name, before, now }, with how it stood before and stands now, or null.
  * `steps` is a command with several steps, from the live talk: it ends with one picture, also when a step did not work.
  */
 export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolBhai's server gives a step 45 s
@@ -978,8 +1185,10 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
   let heldAt = -USER_HOLD_MS; // when the user last acted on this device from BolBhai
   let doubted = ''; // the place of a click that was held back because the screen had changed there
   const takenBack = new Set(); // ids of commands that BolBhai does not want any more
+  const TAKEN_OVER = 'The user took over this run. Stop and ask how to continue.';
   const px = (n, size) => Math.max(0, Math.min(size - 1, Math.round((Number(n) / 1000) * size)));
-  const isActing = ({ action }) => action !== 'screenshot' && action !== 'wait' && action !== 'controls' && action !== 'find_ui' && action !== 'installed_apps' && action !== 'clear_marks';
+  const NO_PICTURE = ['controls', 'find_ui', 'installed_apps', 'clear_marks', 'setting']; // on their own they need none afterwards
+  const isActing = ({ action }) => action !== 'screenshot' && action !== 'wait' && !NO_PICTURE.includes(action);
 
   async function screenshot(cmd) {
     const shot = (cmd.remote || cmd.steps) && backend.view ? await backend.view(cmd.have) : await backend.screenshot();
@@ -1006,7 +1215,7 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
 
   async function checkUser(id) {
     if (performance.now() - heldAt < USER_HOLD_MS) throw new Error('The user is controlling this device themselves right now. Stop and ask how to continue.');
-    if (stoppedRun === runId) throw new Error('The user took over this run. Stop and ask how to continue.');
+    if (stoppedRun === runId) throw new Error(TAKEN_OVER);
     const at = await backend.cursor();
     const moved = at && baseline && Math.hypot(at[0] - baseline[0], at[1] - baseline[1]) > TAKEOVER_PX;
     if (moved || backend.touched?.()) {
@@ -1033,6 +1242,50 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
     throw new Error('The screen has changed at that place since your last picture, so nothing was clicked. Look at the new picture and decide again.');
   }
 
+  /**
+   * Reads a setting of the device itself, or changes it and reads it again: `now` is what the device has, whatever was
+   * asked for. It needs no mouse and no screen, so there is nothing to miss.
+   */
+  async function setting({ setting: name, value, change }) {
+    const one = Object.hasOwn(backend.settings || {}, name) ? backend.settings[name] : null;
+    if (!one) throw new Error(`BolBhai cannot read or change "${name || 'that'}" on this device directly. Use the screen for it, or tell the user.`);
+    const before = await one.get?.();
+    if (value == null && !change) {
+      if (!one.get) throw new Error(`Say what to do with "${name}".`);
+      return { setting: name, now: before };
+    }
+    if (!one.set) throw new Error(`"${name}" can only be read.`);
+    let wanted = value;
+    if (change) wanted = Math.max(0, Math.min(100, before + change));
+    else if (value === 'toggle') wanted = before === 'on' ? 'off' : 'on';
+    await one.set(wanted);
+    if (!one.get) return { setting: name, wanted };
+    let note;
+    const { mute } = backend.settings;
+    if (name === 'volume' && wanted > 0 && !(change < 0) && mute && (await mute.get()) === 'on') {
+      await mute.set('off'); // or it would not be heard
+      note = 'The sound was muted. That is off now.';
+    }
+    let now = await one.get();
+    // A phone has only 15 steps of sound, so close counts, but not when nothing has moved.
+    const reached = () => now === wanted || (typeof wanted === 'number' && now !== before && Math.abs(now - wanted) <= 4);
+    for (let i = 0; i < 10 && !reached(); i += 1) { // Windows switches Bluetooth a moment after it has agreed to
+      await sleep(100);
+      now = await one.get();
+    }
+    return { setting: name, before, now, wanted, reached: reached(), ...(note ? { note } : {}) };
+  }
+
+  /** What the device itself lists: the controls in front, those with a name, or the installed programs. */
+  async function lookUp(step) {
+    const [list, as] = { controls: [backend.controls, 'controls'], find_ui: [backend.findUi, 'matches'], installed_apps: [backend.installedApps, 'apps'] }[step.action];
+    if (!list) throw new Error('This device cannot list its controls or programs. Look at the picture instead.');
+    if (as === 'controls') return { controls: await list() };
+    const query = String(step.query || step.text || step.label || '').trim();
+    return { query, [as]: await list(query) };
+  }
+
+  /** Carries out one step, and returns what it found or measured. */
   async function act(step, glide, go) {
     const a = step.action;
     const { width, height } = backend.screen;
@@ -1040,9 +1293,12 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
     const y = px(step.y, height);
     switch (a) {
       case 'screenshot':
-      case 'controls':
       case 'wait':
         break;
+      case 'controls':
+      case 'find_ui':
+      case 'installed_apps':
+        return lookUp(step);
       case 'clear_marks':
         await backend.clearMarks?.();
         break;
@@ -1081,38 +1337,21 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
         await backend.monitor(Number(step.monitor) || 1);
         baseline = null;
         break;
+      case 'setting':
+        return { settings: [await setting(step)] };
       default:
         throw new Error(`Unsupported action "${a}".`);
     }
+    return {};
   }
 
   async function run(cmd) {
-    if (!cmd.steps && cmd.action === 'clear_marks') {
-      await backend.clearMarks?.();
-      return { ok: true };
-    }
-    if (!cmd.steps && cmd.action === 'controls') {
-      const controls = backend.controls ? await backend.controls() : [];
-      const frontmostApp = backend.focusApp ? await backend.focusApp().catch(() => '') : '';
-      return { ok: true, controls, ...(frontmostApp ? { frontmostApp } : {}) };
-    }
-    if (!cmd.steps && cmd.action === 'find_ui') {
-      const query = String(cmd.query || cmd.text || cmd.label || '').trim();
-      const matches = backend.findUi ? await backend.findUi(query) : [];
-      const frontmostApp = backend.focusApp ? await backend.focusApp().catch(() => '') : '';
-      return { ok: true, query, matches, ...(frontmostApp ? { frontmostApp } : {}) };
-    }
-    if (!cmd.steps && cmd.action === 'installed_apps') {
-      const query = String(cmd.query || cmd.text || cmd.label || '').trim();
-      const apps = backend.installedApps ? await backend.installedApps(query) : [];
-      return { ok: true, query, apps };
-    }
     const steps = cmd.steps || [cmd];
     const pace = PACE[cmd.pace] || PACE.balanced;
     // cmd.remote is the user themselves, from another of their devices: the takeover rules are not for them.
     if (cmd.remote) {
       if (steps.some(isActing)) heldAt = performance.now();
-    } else if (cmd.runId !== runId || cmd.fresh) {
+    } else if ((cmd.runId !== runId || cmd.fresh) && steps.some((step) => step.action !== 'setting')) { // "louder" leaves a running task alone
       runId = cmd.runId;
       baseline = null;
       stoppedRun = null;
@@ -1125,17 +1364,22 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
     };
     let done = 0;
     let error = '';
+    const found = {};
+    const gather = (more) => {
+      for (const [key, value] of Object.entries(more)) found[key] = Array.isArray(value) ? [...(found[key] || []), ...value] : value;
+    };
     try {
       for (const step of steps) {
         const acting = isActing(step);
         await go(acting);
+        if (step.action === 'setting' && stoppedRun === cmd.runId) throw new Error(TAKEN_OVER);
         const last = step === steps.at(-1);
         if (acting && !cmd.remote) {
           if (cmd.steps && !done && Number.isFinite(step.x)) await checkPlace(px(step.x, backend.screen.width), px(step.y, backend.screen.height));
           if (step.label) await backend.say?.(step.label);
         }
         if (last && acting) await backend.mark?.();
-        await act(step, cmd.remote ? 0 : pace.glide, go);
+        gather(await act(step, cmd.remote ? 0 : pace.glide, go));
         // Typing does not move the mouse, so a move meanwhile was the user's.
         if (acting && !cmd.remote && step.action !== 'type') baseline = (await backend.cursor()) || baseline;
         done += 1;
@@ -1143,6 +1387,10 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
         else if (!last) await sleep(step.action === 'open' ? 1200 : pace.gap);
         else if (acting && backend.quiet) await backend.quiet(Math.round(LONGEST_SETTLE_MS[step.action] * pace.wait));
         else if (acting) await sleep(SETTLE_MS[step.action] * pace.wait);
+        if (backend.hit && !cmd.remote && ['click', 'double_click', 'right_click', 'drag', 'type'].includes(step.action)) {
+          const hit = await backend.hit().catch(() => null); // only a note: the step itself has worked
+          if (hit) gather({ hits: [{ step: done, ...hit }] });
+        }
       }
     } catch (err) {
       if (!cmd.steps) throw err;
@@ -1150,8 +1398,10 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
     } finally {
       takenBack.delete(cmd.id);
     }
-    if (!cmd.steps) return { ok: true, ...(await screenshot(cmd)) };
-    return { ok: true, done, error, ...(await screenshot(cmd).catch((err) => ({ error: error || err.message }))) };
+    if (cmd.steps) return { ok: true, done, error, ...found, ...(await screenshot(cmd).catch((err) => ({ error: error || err.message }))) };
+    if (!NO_PICTURE.includes(cmd.action)) return { ok: true, ...found, ...(await screenshot(cmd)) };
+    const frontmostApp = found.controls || found.matches ? await backend.focusApp?.().catch(() => '') : '';
+    return { ok: true, ...found, ...(frontmostApp ? { frontmostApp } : {}) };
   }
   /** Ends the command with this id before its next step. */
   run.takeBack = (id) => takenBack.add(id);
@@ -1268,7 +1518,7 @@ export function parseControlsTsv(raw, max = 80) {
   const items = [];
   for (const line of String(raw || '').split(/\r?\n/)) {
     if (!line) continue;
-    const [roleRaw, nameRaw, xRaw, yRaw, wRaw, hRaw] = line.split('\t');
+    const [roleRaw, nameRaw, xRaw, yRaw, wRaw, hRaw, stateRaw] = line.split('\t');
     const role = clean(roleRaw, 32);
     if (!role || /password/i.test(role)) continue;
     const name = clean(nameRaw, 120);
@@ -1276,7 +1526,8 @@ export function parseControlsTsv(raw, max = 80) {
     const y = clamp(yRaw, 0);
     const w = clamp(wRaw, 1);
     const h = clamp(hRaw, 1);
-    items.push({ role, name, x, y, w, h });
+    const state = clean(stateRaw, 24);
+    items.push({ role, name, x, y, w, h, ...(state ? { state } : {}) });
   }
   items.sort((a, b) => Math.floor(a.y / 18) - Math.floor(b.y / 18) || a.x - b.x);
   return items.slice(0, max).map((c, idx) => ({ n: idx + 1, ...c }));
@@ -1323,8 +1574,39 @@ export function parseInstalledAppsTsv(raw, query = '', max = 80) {
   return list.slice(0, max).map(({ _score, ...rest }) => rest);
 }
 
+/* What a setting may be set to. These values become part of commands, so nothing else gets through. */
+function percent(value) {
+  const n = value === '' ? NaN : Math.round(Number(value));
+  if (!(n >= 0 && n <= 100)) throw new Error('Give a number from 0 to 100.');
+  return n;
+}
+function onOff(value) {
+  if (value !== 'on' && value !== 'off') throw new Error('Say on or off.');
+  return value;
+}
+function oneOf(all, value) {
+  if (!Object.hasOwn(all, value)) throw new Error(`Choose one of: ${Object.keys(all).join(', ')}.`);
+  return all[value];
+}
+
+const MEDIA_VK = { play_pause: 0xb3, next: 0xb0, previous: 0xb1 };
+// The pages of Windows' own Settings app: learn.microsoft.com/windows/apps/develop/launch/launch-settings
+const WINDOWS_PAGES = {
+  wifi: 'network-wifi', bluetooth: 'bluetooth', network: 'network-status', airplane_mode: 'network-airplanemode', hotspot: 'network-mobilehotspot',
+  vpn: 'network-vpn', display: 'display', night_light: 'nightlight', sound: 'sound', volume_mixer: 'apps-volume', notifications: 'notifications',
+  focus: 'quiethours', power: 'powersleep', battery: 'batterysaver', storage: 'storagesense', about: 'about', mouse: 'mousetouchpad',
+  touchpad: 'devices-touchpad', typing: 'typing', printers: 'printers', camera: 'camera', usb: 'usb', background: 'personalization-background',
+  colors: 'personalization-colors', themes: 'themes', lock_screen: 'lockscreen', taskbar: 'taskbar', apps: 'appsfeatures',
+  default_apps: 'defaultapps', startup_apps: 'startupapps', date_time: 'dateandtime', language: 'regionlanguage', update: 'windowsupdate',
+  sign_in: 'signinoptions', account: 'yourinfo',
+};
+
 export function windowsBackend(native, screen) {
   const start = (target) => native.call(`open ${b64(target)}`);
+  const own = (name, check, from = String) => ({
+    get: async () => from(await native.call(`setting ${name}`)),
+    set: async (value) => native.call(`setting ${name} ${check(value)}`),
+  });
   return {
     platform: 'win32',
     screen,
@@ -1369,6 +1651,11 @@ export function windowsBackend(native, screen) {
       })),
     installedApps: async (query = '') =>
       parseInstalledAppsTsv(Buffer.from(await native.call(`installed_apps ${b64(query)}`), 'base64').toString('utf8'), query),
+    async hit() {
+      const all = Buffer.from(await native.call('hit'), 'base64').toString('utf8').split('\t');
+      const [role, name, before, now] = all.map((text) => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 100));
+      return all.length === 4 ? { role, name, ...(before ? { before } : {}), ...(now ? { now } : {}) } : null;
+    },
     cursor: async () => (await native.call('pos')).split(' ').map(Number),
     idle: async () => Number(await native.call('idle')),
     move: (x, y, glide = 0) => native.call(`move ${x} ${y} ${glide}`),
@@ -1389,6 +1676,18 @@ export function windowsBackend(native, screen) {
       return start(app.id);
     },
     openPath: start,
+    settings: {
+      volume: own('volume', percent, Number),
+      mute: own('mute', onOff),
+      brightness: own('brightness', percent, Number),
+      dark_mode: own('dark_mode', onOff),
+      wifi: own('wifi', onOff),
+      bluetooth: own('bluetooth', onOff),
+      battery: { get: () => native.call('setting battery') },
+      media: { set: async (value) => native.call(`keys ${oneOf(MEDIA_VK, value)}`) },
+      page: { set: async (value) => start(`ms-settings:${oneOf(WINDOWS_PAGES, value)}`) },
+      lock: { set: () => native.call('setting lock') },
+    },
     stop: () => native.kill(),
   };
 }
@@ -1497,6 +1796,8 @@ tell application "System Events" to keystroke "v" using command down
 delay 0.5
 if old is not missing value then set the clipboard to old`;
 
+const yes = (text) => (/^\W*(true|yes|1)\b/i.test(String(text)) ? 'on' : 'off');
+
 export async function macBackend(run = exec) {
   const mouse = async (...args) => String(await run('osascript', ['-l', 'JavaScript', '-e', MAC_MOUSE, ...args.map(String)])).trim();
   const script = (body, ...args) => run('osascript', ['-e', 'on run argv', '-e', body, '-e', 'end run', ...args]);
@@ -1530,6 +1831,28 @@ export async function macBackend(run = exec) {
     },
     open: (target) => run('open', /^https?:/i.test(target) ? [target] : ['-a', target]),
     openPath: (full) => run('open', [full]),
+    settings: {
+      volume: {
+        async get() {
+          const now = parseInt(await script('output volume of (get volume settings)'), 10);
+          if (Number.isNaN(now)) throw new Error('This speaker has no volume that the Mac can change. Use its own buttons.');
+          return now;
+        },
+        set: async (value) => script('set volume output volume ((item 1 of argv) as integer)', String(percent(value))),
+      },
+      mute: {
+        get: async () => yes(await script('output muted of (get volume settings)')),
+        set: async (value) => script('set volume output muted ((item 1 of argv) is "on")', onOff(value)),
+      },
+      dark_mode: {
+        get: async () => yes(await script('tell application "System Events" to tell appearance preferences to get dark mode')),
+        set: async (value) => script('tell application "System Events" to tell appearance preferences to set dark mode to ((item 1 of argv) is "on")', onOff(value)),
+      },
+      battery: {
+        get: async () => /(\d+%); ([\w ]+)/.exec(await run('pmset', ['-g', 'batt']))?.slice(1, 3).join(', ') || 'This Mac has no battery.',
+      },
+      lock: { set: () => script('tell application "System Events" to key code 12 using {control down, command down}') },
+    },
     stop() {},
   };
 }
@@ -1596,6 +1919,11 @@ export async function linuxBackend(run = exec) {
     return { width, height };
   };
   const screen = await size();
+  /** A program that most desktops have, with its answers in English. */
+  const tool = async (name, from, ...args) => {
+    if (!posixOnPath(name)) throw new Error(`This needs the program "${name}" on that computer (package ${from}).`);
+    return run(name, args, { env: { ...process.env, LC_ALL: 'C' } });
+  };
   let viewed = null;
   return {
     platform: 'linux',
@@ -1648,6 +1976,26 @@ export async function linuxBackend(run = exec) {
       return launch('gtk-launch', [id]);
     },
     openPath: (full) => launch('xdg-open', [full]),
+    settings: {
+      volume: {
+        get: async () => Number(/(\d+)%/.exec(await tool('pactl', 'pulseaudio-utils', 'get-sink-volume', '@DEFAULT_SINK@'))?.[1]),
+        set: async (value) => tool('pactl', 'pulseaudio-utils', 'set-sink-volume', '@DEFAULT_SINK@', `${percent(value)}%`),
+      },
+      mute: {
+        get: async () => yes(String(await tool('pactl', 'pulseaudio-utils', 'get-sink-mute', '@DEFAULT_SINK@')).replace('Mute:', '')),
+        set: async (value) => tool('pactl', 'pulseaudio-utils', 'set-sink-mute', '@DEFAULT_SINK@', onOff(value) === 'on' ? '1' : '0'),
+      },
+      brightness: {
+        get: async () => Number(/(\d+)%/.exec(await tool('brightnessctl', 'brightnessctl', '-m'))?.[1]),
+        set: async (value) => tool('brightnessctl', 'brightnessctl', 'set', `${percent(value)}%`),
+      },
+      dark_mode: {
+        get: async () => (/dark/.test(await tool('gsettings', 'libglib2.0-bin', 'get', 'org.gnome.desktop.interface', 'color-scheme')) ? 'on' : 'off'),
+        set: async (value) => tool('gsettings', 'libglib2.0-bin', 'set', 'org.gnome.desktop.interface', 'color-scheme', onOff(value) === 'on' ? 'prefer-dark' : 'default'),
+      },
+      media: { set: async (value) => xdo('key', oneOf({ play_pause: 'XF86AudioPlay', next: 'XF86AudioNext', previous: 'XF86AudioPrev' }, value)) },
+      lock: { set: async () => tool('loginctl', 'systemd', 'lock-session') },
+    },
     stop() {},
   };
 }
@@ -1678,6 +2026,12 @@ export function adbText(text) {
   }
   return parts;
 }
+
+const ANDROID_PAGES = {
+  wifi: 'WIFI_SETTINGS', bluetooth: 'BLUETOOTH_SETTINGS', airplane_mode: 'AIRPLANE_MODE_SETTINGS', display: 'DISPLAY_SETTINGS',
+  night_light: 'NIGHT_DISPLAY_SETTINGS', sound: 'SOUND_SETTINGS', storage: 'INTERNAL_STORAGE_SETTINGS', apps: 'APPLICATION_SETTINGS',
+  date_time: 'DATE_SETTINGS', language: 'LOCALE_SETTINGS', about: 'DEVICE_INFO_SETTINGS',
+};
 
 const APP_ALIASES = { gmail: 'gm', 'play store': 'vending', playstore: 'vending', phone: 'dialer', messages: 'messaging', browser: 'chrome' };
 
@@ -1818,6 +2172,11 @@ export async function androidBackend(serial, run = exec) {
     return out;
   };
   const whole = ({ rgb, width, height }) => shot('png', png(rgb, width, { left: 0, right: width, top: 0, bottom: height }), width, height);
+  const sound = async () => {
+    const [, now, max] = /volume is (\d+) in range \[\d+\.\.(\d+)\]/.exec(await shell('cmd media_session volume --stream 3 --get')) || [];
+    if (!max) throw new Error('This phone does not let its volume be read this way.');
+    return { now: Number(now), max: Number(max) };
+  };
   let viewed = null;
 
   const backend = {
@@ -1870,6 +2229,36 @@ export async function androidBackend(serial, run = exec) {
     },
     openPath: async () => {
       throw new Error('Files on a phone cannot be handled this way. Use the screen.');
+    },
+    settings: {
+      volume: {
+        async get() {
+          const { now, max } = await sound();
+          return Math.round((now / max) * 100);
+        },
+        set: async (value) => shell(`cmd media_session volume --stream 3 --set ${Math.round((percent(value) / 100) * (await sound()).max)}`),
+      },
+      brightness: {
+        get: async () => Math.round((Number(await shell('settings get system screen_brightness')) / 255) * 100),
+        set: async (value) => shell(`settings put system screen_brightness_mode 0; settings put system screen_brightness ${Math.round((percent(value) / 100) * 255)}`),
+      },
+      battery: {
+        async get() {
+          const all = await shell('dumpsys battery');
+          return `${/level: (\d+)/.exec(all)?.[1] || '?'}%${/status: 2/.test(all) ? ', charging' : ''}`;
+        },
+      },
+      dark_mode: {
+        get: async () => yes((await shell('cmd uimode night')).replace(/.*:/, '')),
+        set: async (value) => shell(`cmd uimode night ${onOff(value) === 'on' ? 'yes' : 'no'}`),
+      },
+      ...Object.fromEntries(['wifi', 'bluetooth'].map((name) => [name, {
+        get: async () => yes(await shell(`settings get global ${name}_on`)),
+        set: async (value) => shell(`svc ${name} ${onOff(value) === 'on' ? 'enable' : 'disable'}`),
+      }])),
+      media: { set: async (value) => shell(`input keyevent ${oneOf({ play_pause: 85, next: 87, previous: 88 }, value)}`) },
+      page: { set: async (value) => shell(`am start -a android.settings.${oneOf(ANDROID_PAGES, value)}`) },
+      lock: { set: () => shell('input keyevent 223') }, // the screen goes off, which locks a phone that has a lock
     },
     stop: () => watcher?.kill(),
   };
@@ -2757,10 +3146,11 @@ async function main() {
 
   // steady: this bridge asks for the next step while it still works on one, so BolBhai always knows that it is there.
   // live: it takes several steps at once, drags, and ends a command in the middle. marks: it can draw on its screen.
+  // settings: what it can read or change on the device itself.
   const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } })();
   const geo = await backend.geo?.().catch(() => null);
   const geoParams = `${tz ? `&tz=${encodeURIComponent(tz)}` : ''}${geo ? `&lat=${geo.lat}&lon=${geo.lon}&acc=${geo.accuracy || 0}` : ''}`;
-  const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&steady=1&live=1&marks=${backend.draw ? 1 : 0}&still=${backend.still ? 1 : 0}&monitors=${screen.monitors || 1}&boot=${crypto.randomUUID()}${geoParams}`;
+  const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&steady=1&live=1&marks=${backend.draw ? 1 : 0}&still=${backend.still ? 1 : 0}&settings=${Object.keys(backend.settings).join(',')}&monitors=${screen.monitors || 1}&boot=${crypto.randomUUID()}${geoParams}`;
   let backoff = 1000;
   let announced = false;
   let work = Promise.resolve();

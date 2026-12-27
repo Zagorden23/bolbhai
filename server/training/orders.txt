@@ -183,12 +183,10 @@ ajker {khobor|news|khela|petrol er dam} {ki|bolo|dao|dekhao|koto}
 [screen]
 {open|launch|start|close|run} @app {on|in} @pc
 {open|launch|start|close|minimize} @app
-{turn|switch} {on|off} {bluetooth|wifi|night light|dark mode|airplane mode|the hotspot} {on|in} @pc
-{increase|decrease|mute|raise|lower} the {volume|brightness} {on|of} @pc
 {type|write} {hello|my name|this line|a short letter} in {the open window|@app|the search box}
 {take|look at} {a screenshot of |}@pc {and tell me what you see|and tell me what is wrong|}
 {click|press|select|tap} {on |}{the ok button|the start menu|the first icon|next|the blue button|the second tab} {on @pc|}
-{shut down|restart|lock|sleep} @pc
+{shut down|restart|sleep|log off} @pc
 {change|set} the {wallpaper|screen resolution|time zone|default browser} {on|of} @pc
 {install|uninstall|update} @app on @pc
 open control panel{, | and }{find|locate|search for} @uninstallapp and uninstall it{ fully| completely| from this device|}
@@ -203,24 +201,58 @@ open control panel{, | and }{find|locate|search for} @uninstallapp and uninstall
 in @app {make a new file|bold the first line|insert a table|draw a circle|open a new tab|go to settings}
 {mere|apne} {laptop|pc|computer} {me|pe|par} @app {kholo|chalu karo|band karo|open karo|khol do}
 @app {kholo|khol do|band kar do|open karo|chalu kar}
-{pc|laptop|computer} {ka|ki} {volume|brightness|wifi|bluetooth} {badhao|kam karo|band karo|on karo|full kar do}
-{laptop|computer|pc} {band kar do|restart karo|lock kar do|shutdown karo}
+{laptop|computer|pc} {band kar do|restart karo|shutdown karo}
 {screen pe|computer par} {jo khula hai use band karo|kya dikh raha hai batao|next dabao|ok pe click karo}
-{मेरे |}{लैपटॉप|कंप्यूटर|पीसी} {पर|में} {नोटपैड|क्रोम|वर्ड|एक्सेल|पेंट|सेटिंग्स|कैलकुलेटर|ब्राउज़र|फ़ाइल एक्सप्लोरर} {खोलो|बंद करो|चालू करो|ओपन करो}
-{कंप्यूटर|लैपटॉप} की {आवाज़|ब्राइटनेस} {बढ़ाओ|कम करो}
-{कंप्यूटर|लैपटॉप} {बंद करो|रीस्टार्ट करो|लॉक करो}
+{मेरे |}{लैपटॉप|कंप्यूटर|पीसी} {पर|में} {नोटपैड|क्रोम|वर्ड|एक्सेल|पेंट|कैलकुलेटर|ब्राउज़र|फ़ाइल एक्सप्लोरर} {खोलो|बंद करो|चालू करो|ओपन करो}
+{कंप्यूटर|लैपटॉप} {बंद करो|रीस्टार्ट करो}
 {amar |}{laptop|pc|computer} {e|te|er} @app {kholo|khule dao|bondho koro|chalu koro|open koro}
 @app {ta |}{khulo|khule dao|bondho kore dao|chalu koro}
-{laptop|pc|computer} er {sound|volume|brightness|wifi|bluetooth} {barao|komao|bondho koro|on koro}
-{pc|laptop|computer} ta {bondho koro|restart koro|lock kore dao}
+{pc|laptop|computer} ta {bondho koro|restart koro}
 {আমার |}{কম্পিউটারে|ল্যাপটপে|পিসিতে} {নোটপ্যাড|ক্রোম|ওয়ার্ড|এক্সেল|ক্যালকুলেটর} {খোলো|বন্ধ করো|চালু করো}
-{ল্যাপটপের|কম্পিউটারের} {সাউন্ড|ব্রাইটনেস|আওয়াজ} {বাড়াও|কমাও}
-{কম্পিউটার|ল্যাপটপ} {বন্ধ করো|রিস্টার্ট করো|লক করো}
-{the screen is too bright|screen is very dim|sound is too loud|cant hear anything on my pc} {turn it down|turn it up|fix it|please|}
-{it is too bright|too dark} on @pc, {lower|raise|reduce|increase} it
+{কম্পিউটার|ল্যাপটপ} {বন্ধ করো|রিস্টার্ট করো}
 {switch to|go to|focus} {the next window|the browser|@app} on @pc
 {open|launch} @app and {open a new tab|start a terminal|make a new document|check settings}
 {open|launch} {the |my |}{camera app|webcam} {on @pc|and snap a picture|and click a selfie|}
+{press|hit} {alt tab|ctrl c|ctrl v|win d|enter|escape|page down|next tab} {on @pc|}
+{scroll|move} {down|up} {a bit|more|on the page} {in @app|on @pc|}
+
+[device]
+{increase|raise|turn up|boost|crank up|set} {the |my |}{device |pc |laptop |computer |system |}{sound|volume|audio|speakers} {fully|to full|to max|to maximum|to 100|to 100%|all the way|all the way up}
+{set|change|put|adjust|keep} {the |my |}{device |pc |laptop |computer |system |}{volume|sound|audio} {to |at |}{10|20|30|40|50|60|70|75|80|90|100}{%| percent|}
+{increase|raise|turn up|decrease|lower|turn down|reduce} {the |my |}{device |pc |laptop |computer |system |}{volume|sound|audio}{ by 10| by 15| by 20| by 30| a bit| a little| more|}
+{full|max|maximum|highest|zero|minimum} {volume|sound|audio} {please|on @pc|now|}
+{mute|unmute|silence} {the |my |}{device|pc|laptop|computer|system|sound|volume|audio|speakers}
+{what is|check|tell me} {the |my |}{current |}{volume|sound level|audio level} {on @pc|}
+{increase|raise|turn up|decrease|lower|turn down|reduce|dim} {the |my |}{screen |display |laptop |pc |device |}{brightness|screen}{ fully| to max| to 100%| to 80%| to 50%| to 20%| by 15| by 20| a bit|}
+{set|change|adjust} {the |my |}{screen |display |laptop |device |}brightness {to |at |}{10|25|40|50|60|70|80|90|100}{%| percent|}
+{the screen is too bright|screen is very dim|sound is too loud|cant hear anything on my pc|volume is too low|screen is too dark} {turn it down|turn it up|make it louder|make it brighter|dim it|fix it|please|}
+{it is too bright|too dark} on @pc, {lower|raise|reduce|increase} {the brightness|it}
+{turn|switch|set} {on|off} {dark mode|light mode|night light|wifi|wi-fi|bluetooth|airplane mode} {on @pc|in windows|now|}
+{enable|disable|toggle} {dark mode|light mode|wifi|wi-fi|bluetooth} {on @pc|}
+{check|what is|tell me|how much} {my |the |}{battery|battery level|battery percentage|charge}{ is left| right now| on @pc|}
+{is my|is the} {laptop|pc|device|phone} {charging|plugged in} {right now|and what is the battery|}
+{pause|resume|play pause|toggle} {the |}{music|song|video|media|playback|audio}
+{next|skip|previous|prev} {song|track|music|video}
+{lock} {my |the |}{pc|laptop|computer|screen|device|system}
+{open} {the |my |}{wifi|bluetooth|sound|audio|display|battery|power|storage|notifications|update|network|touchpad|mouse|language} settings{ on @pc|}
+{pc|laptop|computer|device} {ka|ki} {volume|sound|awaz|aawaz|brightness} {full kar do|pura badha do|100 kar do|50 kar do|70 kar do|badhao|badao|kam karo|ghatao|mute karo|unmute karo}
+{awaz|aawaz|sound|volume} {full|max|pura|ekdam full|zyada|kam|band|mute|unmute} {kar do|karo|kardo|kar de}
+{mere|apne} {laptop|pc|computer|device} {me|pe|ka} {wifi|bluetooth|dark mode|light mode} {on karo|off karo|band karo|chalu karo|on kar do|band kar do}
+{laptop|pc|computer|device} {ki|ka} {battery|charge} {kitna hai|kitni hai|check karo|batao}
+{mere |}{laptop|pc|computer|screen} {ko |}lock {kar do|karo}
+{कंप्यूटर|लैपटॉप|डिवाइस|पीसी} की {आवाज़|आवाज|साउंड|वॉल्यूम|ब्राइटनेस} {फुल कर दो|पूरी बढ़ा दो|बढ़ाओ|बढ़ा दो|कम करो|घटाओ|म्यूट करो|अनम्यूट करो|50 प्रतिशत करो}
+{आवाज़|साउंड|वॉल्यूम} {फुल करो|बढ़ाओ|कम करो|म्यूट करो|बंद करो|अनम्यूट करो}
+{डार्क मोड|लाइट मोड|वाईफाई|ब्लूटूथ} {ऑन करो|ऑफ करो|चालू करो|बंद करो|ऑन कर दो|बंद कर दो}
+{बैटरी कितनी है|बैटरी चेक करो|लैपटॉप लॉक करो|स्क्रीन लॉक करो|गाना पॉज करो|अगला गाना लगाओ}
+{amar |}{laptop|pc|computer|device} {er |}{sound|volume|awaz|brightness} {ekdom full kore dao|full kore dao|100 kore dao|50 kore dao|barao|bariye dao|komao|komiye dao|mute koro|unmute koro}
+{sound|volume|awaz} {ta |}{full kore dao|ekdom full koro|barao|bariye dao|komao|komiye dao|mute kore dao|unmute kore dao}
+{amar |}{laptop|pc|computer} {e |er |}{wifi|bluetooth|dark mode|light mode} {on koro|off koro|chalu koro|bondho koro|bondho kore dao|on kore dao}
+{battery|charge} {koto percent|koto ache|check koro|bolo} {amar laptop e|pc te|}
+{amar |}{laptop|pc|computer|screen} {ta |}lock {kore dao|koro}
+{ল্যাপটপের|কম্পিউটারের|ডিভাইসের|পিসির} {সাউন্ড|ভলিউম|আওয়াজ|ব্রাইটনেস} {ফুল করে দাও|একদম ফুল করো|বাড়াও|বাড়িয়ে দাও|কমাও|কমিয়ে দাও|মিউট করো|আনমিউট করো|৫০ করে দাও}
+{সাউন্ড|ভলিউম|ব্রাইটনেস} {ফুল করো|বাড়াও|কমাও|মিউট করো|আনমিউট করো}
+{ডার্ক মোড|লাইট মোড|ওয়াইফাই|ব্লুটুথ} {চালু করো|বন্ধ করো|অন করো|অফ করো|চালু করে দাও|বন্ধ করে দাও}
+{ব্যাটারি কত|ব্যাটারি কত শতাংশ আছে|ব্যাটারি চেক করো|কম্পিউটার লক করো|স্ক্রিন লক করো|মিউজিক পজ করো|পরের গান দাও}
 
 [myfiles]
 {find|locate|search for|look for|where is|where are} my @file {in|on} {@folder|@pc|my hard disk}
@@ -403,7 +435,7 @@ remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorro
 [other]
 {yes|yeah|ok|okay|sure|no|nope|yes do it|go ahead|continue|carry on|do it|please do|not now|leave it|stop|cancel|wait|again|try again|once more}
 {the second one|the first link|that one|both|all of them|the last one|not this one|something else|another one|more|show more|@n more|next|skip this|previous one}
-{this is wrong|thats not what i asked|it does not work|the link is broken|you gave old ones|wrong answer|this is not correct|you did not do it|why did you stop|check again|fix this}
+{this is wrong|thats not what i asked|it does not work|the link is broken|you gave old ones|wrong answer|this is not correct|you did not do it|no it is not done|it did not change|nothing happened|still not done|stop clicking randomly|why did you stop|check again|fix this}
 {what|why|how|really|are you sure|what do you mean|what happened|is it done|done|finished|and then|so what now|anything else|go on}
 {make it|change it to|do it} {shorter|longer|bigger|simpler|cleaner|darker|lighter|in blue|in hindi|in bengali|in english|step by step|as a table|with bullet points}
 {only|just} {the first @n|the top @n|from @year|since @year|from @pub|without ads|with links|the summary|part 2|page 3|the second point}

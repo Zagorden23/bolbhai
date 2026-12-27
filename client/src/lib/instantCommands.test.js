@@ -74,3 +74,37 @@ test('"then ..." is an order for after the running one, in the languages people 
   ]) assert.equal(laterOrder(said), order, said);
   for (const said of ['open youtube', 'fir se chalao', 'फिर से चलाओ', 'thenga', 'firefox kholo', 'open it and then close it', 'then', '']) assert.equal(laterOrder(said), '', said);
 });
+
+test('typo-tolerant multilingual native device controls match directly without a model', () => {
+  for (const [said, expected] of [
+    ['increase the device sound fully', { action: 'setting', setting: 'volume', value: 100 }],
+    ['increse thr sevice sound fully', { action: 'setting', setting: 'volume', value: 100 }],
+    ['full volume', { action: 'setting', setting: 'volume', value: 100 }],
+    ['awaz full kar do', { action: 'setting', setting: 'volume', value: 100 }],
+    ['সাউন্ড ফুল করে দাও', { action: 'setting', setting: 'volume', value: 100 }],
+    ['set volume to 65%', { action: 'setting', setting: 'volume', value: 65 }],
+    ['volume up', { action: 'setting', setting: 'volume', change: 15 }],
+    ['lower the sound by 20', { action: 'setting', setting: 'volume', change: -20 }],
+    ['mute my laptop', { action: 'setting', setting: 'mute', value: 'on' }],
+    ['unmute', { action: 'setting', setting: 'mute', value: 'off' }],
+    ['set brigtness to 80%', { action: 'setting', setting: 'brightness', value: 80 }],
+    ['dim the screen', { action: 'setting', setting: 'brightness', change: -15 }],
+    ['turn on dark mode', { action: 'setting', setting: 'dark_mode', value: 'on' }],
+    ['light mode', { action: 'setting', setting: 'dark_mode', value: 'off' }],
+    ['turn off wifi', { action: 'setting', setting: 'wifi', value: 'off' }],
+    ['check battery level', { action: 'setting', setting: 'battery' }],
+    ['pause the music', { action: 'setting', setting: 'media', value: 'play_pause' }],
+    ['next track', { action: 'setting', setting: 'media', value: 'next' }],
+    ['lock my pc', { action: 'setting', setting: 'lock', value: 'on' }],
+    ['open sound settings', { action: 'setting', setting: 'page', value: 'sound' }],
+  ]) {
+    const hit = matchInstant(said, { now: NOW });
+    assert.ok(hit, `expected match for: ${said}`);
+    const step = hit.steps[0];
+    assert.equal(step.action, expected.action, said);
+    assert.equal(step.setting, expected.setting, said);
+    if ('value' in expected) assert.equal(step.value, expected.value, said);
+    if ('change' in expected) assert.equal(step.change, expected.change, said);
+  }
+  assert.equal(matchInstant('play Arijit Singh songs on YouTube', { now: NOW }), null);
+});

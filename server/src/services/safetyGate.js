@@ -112,7 +112,20 @@ export function isChatComposerPlaceholder(label) {
   return Boolean(recipient && !RISKY_RECIPIENT_RE.test(recipient) && !isSensitiveLabel(recipient));
 }
 
-export function isRisky(action, target, { keys = '', text = '', frontmostApp = '' } = {}) {
+const RISKY_SETTING_RE = /^(?:lock)$/i;
+const DISCONNECT_SETTING_RE = /^(?:wifi|bluetooth)$/i;
+
+export function isRiskySetting(setting, value) {
+  const name = String(setting || '').trim().toLowerCase();
+  const val = String(value ?? '').trim().toLowerCase();
+  if (!name) return false;
+  if (RISKY_SETTING_RE.test(name)) return true;
+  if (DISCONNECT_SETTING_RE.test(name) && (val === 'off' || val === 'toggle')) return true;
+  return false;
+}
+
+export function isRisky(action, target, { keys = '', text = '', frontmostApp = '', setting = '', value = '' } = {}) {
+  if (action === 'setting') return isRiskySetting(setting, value);
   const cleanTarget = String(target || '').trim();
   if (isSensitiveLabel(cleanTarget) || (action === 'type' && looksLikeSecretText(text))) return true;
   if (action === 'open' && (isTerminalApp(cleanTarget) || isTerminalApp(text))) return true;
@@ -146,7 +159,11 @@ export function needsApproval(toolName, args, guardMode, ctx = {}) {
   }
   if (!guardMode) return false;
   if (SENSITIVE_TOOLS.has(toolName)) return true;
+  if (toolName === 'device_control') {
+    return args?.risk_level === 'sensitive' || isRiskySetting(args?.setting, args?.value);
+  }
   if ((toolName === 'karjak_cursor_action' || toolName === 'desktop') && !['screenshot', 'controls', 'find_ui', 'installed_apps', 'clear_marks'].includes(args?.action)) {
+    if (args?.action === 'setting') return args?.risk_level === 'sensitive' || isRiskySetting(args?.setting, args?.value);
     const openTarget = args?.action === 'open' ? String(args?.target || args?.text || '').trim() : '';
     if (
       args?.risk_level === 'sensitive' ||

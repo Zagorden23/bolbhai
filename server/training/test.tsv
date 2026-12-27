@@ -39,15 +39,15 @@ web	howrah theke digha train er time ki
 web	wbjee 2027 er date ki ghoshona hoyeche?
 web	আজকের সোনার দাম কত
 screen	open notepad on my laptop and type hello world
-screen	turn on dark mode in windows settings on my pc
+device	turn on dark mode in windows settings on my pc
 screen	go to the start menu and close all the open windows
 screen	mere laptop me chrome kholo aur nayi tab kholo
-screen	volume 50 kar do mere pc ka
+device	volume 50 kar do mere pc ka
 screen	vs code khol ke terminal chalu karo
 screen	मेरे कंप्यूटर पर कैलकुलेटर खोलो
-screen	amar laptop er brightness ta komiye dao
+device	amar laptop er brightness ta komiye dao
 screen	pc te paint khule ekta golla aanko
-screen	আমার ল্যাপটপে সেটিংস খুলে ওয়াইফাই বন্ধ করো
+device	আমার ল্যাপটপে সেটিংস খুলে ওয়াইফাই বন্ধ করো
 myfiles	where is my resume.pdf saved on the computer
 myfiles	delete the old setup files in my downloads folder
 myfiles	move all the photos from desktop into pictures
@@ -146,3 +146,26 @@ screen	কন্ট্রোল প্যানেল খুলে জুম অ
 screen	कंट्रोल पैनल खोलकर वीएलसी को पूरी तरह अनइंस्टॉल कर दो
 screen	open youtube windows app on my pc and play kesariya
 web	who won the latest ipl match yesterday
+device	increase the device sound fully
+device	increse thr sevice sound fully
+device	mute my laptop right now
+device	unmute the speakers
+device	set screen brightness to 75 percent
+device	how much battery is left on my laptop
+device	pause the music playback
+device	skip to the next track
+device	turn off bluetooth on my pc
+device	lock my computer screen
+device	open sound settings on windows
+device	awaz ekdam full kar do laptop ka
+device	साउंड फुल कर दो और अनम्यूट करो
+device	সাউন্ড একদম ফুল করে দাও
+device	ব্রাইটনেস ৮০ শতাংশ করে দাও
+device	amar pc er battery koto percent ache bolo
+device	ডার্ক মোড চালু করে দাও
+device	brigtness kam karo thoda
+screen	take a screenshot of my desktop and tell me what is open
+screen	open task manager on my windows pc
+screen	take a photo with my webcam
+other	no it is not done, nothing happened
+other	shorter please, no bullet points

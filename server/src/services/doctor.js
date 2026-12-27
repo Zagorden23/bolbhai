@@ -22,6 +22,7 @@ export function deviceDoctor({ id = '', name = '', online = false, info = null, 
           live: Boolean(info.live),
           marks: Boolean(info.marks),
           stillguard: Boolean(info.stillguard),
+          settings: Array.isArray(info.settings) ? info.settings : [],
           monitors: Math.max(1, Number(info.monitors) || 1),
         }
       : null,

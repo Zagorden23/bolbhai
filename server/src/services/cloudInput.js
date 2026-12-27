@@ -64,8 +64,14 @@ export function actionRecords(cmd) {
     }
     case 'open': // done by a program, but this harmless step is refused, like the others, while the user has control
       return [[RELEASE_ALL, 0, 0, 0, 0]];
-    default:
+    case 'screenshot':
+    case 'wait':
+    case 'clear_marks':
       return [];
+    case 'setting':
+      throw new Error('The cloud computer has no sound, screen brightness, battery or radios to set. Settings work on the user\'s own devices only.');
+    default:
+      throw new Error(`The cloud computer cannot do "${cmd.action}". Look at the picture instead.`);
   }
 }
 

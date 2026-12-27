@@ -19,6 +19,7 @@ const TELLS = {
   get_weather: 'weather',
   create_schedule: 'remind',
   create_artifact: 'build',
+  device_control: 'device',
   desktop: 'screen',
   files: 'myfiles',
   web_search: 'web',
@@ -33,7 +34,7 @@ const address = (url) => url.split(/[?#\s]/)[0].slice(0, 120);
 const isUrl = (text) => /^https?:/i.test(text || '');
 
 // What is told about a step, apart from the desktop's. What the user or the AI wrote out stays out: it can be private.
-const TOLD = ['action', 'query', 'lyrics', 'topic', 'type', 'kind', 'site', 'sites', 'from_year', 'to_year', 'schedule_type', 'time', 'place', 'days'];
+const TOLD = ['action', 'setting', 'value', 'change', 'query', 'lyrics', 'topic', 'type', 'kind', 'site', 'sites', 'from_year', 'to_year', 'schedule_type', 'time', 'place', 'days'];
 
 /** One step in words, or '' for one that teaches nothing. */
 function inWords({ name, args }) {
@@ -44,6 +45,7 @@ function inWords({ name, args }) {
     return `${name}${told.length ? ` (${told.map((pair) => pair.join(' ')).join(', ')})` : ''}`;
   }
   if (a.action === 'open') return `open ${isUrl(a.target) ? address(a.target) : words(a.target, 40)}`;
+  if (a.action === 'setting') return `setting ${words(a.setting, 24)}${a.value !== undefined ? `=${words(a.value, 24)}` : a.change ? ` ${a.change > 0 ? '+' : ''}${a.change}%` : ''}`;
   if (a.action === 'key') return `press ${words(a.keys, 20)}`;
   if (a.action === 'type') return `type into ${words(a.target_label, 40) || 'the field'}`;
   return /click|drag/.test(a.action) && a.target_label ? `${a.action.replace('_', ' ')} "${words(a.target_label, 40)}"` : '';
@@ -55,8 +57,9 @@ function wayOf(run) {
   const worked = tried.filter((b) => b.status === 'done');
   if (tried.length && !worked.length) return null;
   const tools = [...new Set(worked.map((b) => b.name))];
+  const usedSetting = worked.some((b) => b.name === 'device_control' || (b.name === 'desktop' && b.args?.action === 'setting'));
   return {
-    kind: TELLS[Object.keys(TELLS).find((name) => tools.includes(name))] || 'talk',
+    kind: usedSetting ? 'device' : TELLS[Object.keys(TELLS).find((name) => tools.includes(name))] || 'talk',
     tools,
     steps: worked.map(inWords).filter((step, i, all) => step && step !== all[i - 1]).slice(0, 12),
   };

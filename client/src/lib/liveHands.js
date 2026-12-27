@@ -56,8 +56,15 @@ export function requiresSave(text) {
   const s = String(text || '').trim();
   return Boolean(s && ASKS_TO_SAVE.test(s) && !LEAVES_UNSAVED.test(s));
 }
-const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', move: 'Point at', drag: 'Drag', type: 'Type into', key: 'Press', scroll: 'Scroll', open: 'Open', wait: 'Wait', monitor: 'Look at monitor', find_ui: 'Find UI element', installed_apps: 'List installed apps' };
-const describe = ({ action, target, text }) => `${DOES[action] || action || ''} ${(['key', 'open', 'monitor'].includes(action) && text) || target || text || ''}`.trim();
+const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', move: 'Point at', drag: 'Drag', type: 'Type into', key: 'Press', scroll: 'Scroll', open: 'Open', wait: 'Wait', monitor: 'Look at monitor', controls: 'Read controls', find_ui: 'Find UI element', installed_apps: 'List installed apps', setting: 'Device setting' };
+const describe = ({ action, target, text, setting, value, change }) => {
+  if (action === 'setting' && setting) {
+    if (change) return `${change > 0 ? 'Raise' : 'Lower'} ${setting.replace('_', ' ')} by ${Math.abs(change)}%`;
+    if (value !== undefined) return `Set ${setting.replace('_', ' ')} to ${value}`;
+    return `Check ${setting.replace('_', ' ')}`;
+  }
+  return `${DOES[action] || action || ''} ${(['key', 'open', 'monitor'].includes(action) && text) || target || text || ''}`.trim();
+};
 const RUNNING = { status: 'Running. The next picture shows the result.' };
 
 /**
@@ -112,7 +119,7 @@ export function liveHands({ screen, say, on }) {
     on.work(null);
   };
 
-  const report = ({ did, error, failed, left, held: question, stopped, rejected, dryRun, wouldDo, matches, apps }, cloud) => {
+  const report = ({ did, error, failed, left, held: question, stopped, rejected, dryRun, wouldDo, matches, apps, controls, settings, settingsSummary, hits, hitSummary }, cloud) => {
     if (did) order.did += `${order.did && '; '}${did}`;
     if (stopped) rest();
     else if (dryRun) tell(`Nothing was done, because this is a dry run. You would have done: ${wouldDo || 'the steps'}. Tell the user in one short sentence what would have happened, and ask whether to do it for real.`);
@@ -121,7 +128,17 @@ export function liveHands({ screen, say, on }) {
       tell(`This is the screen now. The next step has not happened, because it needs the yes of the user: ${question.title}. Ask them in one short question whether to do it, and wait for their answer.`);
     } else if (rejected) tell('The user said no, so it was not done. Ask in one short sentence what they want instead.');
     else if (error) tell(`${failed ? `"${failed}" did not work, and nothing after it was done` : 'It did not work'}: ${error} This is the screen now.${wish()} Try another way, or tell the user.`);
-    else if (Array.isArray(apps)) {
+    else if (Array.isArray(settings) && settings.length && !left) {
+      const failedSetting = settings.find((s) => s.reached === false);
+      const summary = settingsSummary || settings.map((s) => `${s.setting}: ${s.before ?? '?'} -> ${s.now ?? s.wanted}`).join('; ');
+      if (failedSetting) {
+        order.idle += 1;
+        tell(`Measured directly on the device: ${summary}. That setting did NOT reach what was asked. Tell the user honestly and do NOT claim it worked and do NOT randomly click the screen.${wish()}`, { steps: false });
+      } else {
+        order.idle = 0;
+        tell(`Verified directly on the device: ${summary}. Tell the user this exact measured result in one short sentence and call finish.${wish()}`, { steps: false });
+      }
+    } else if (Array.isArray(apps)) {
       const summary = apps.length
         ? apps.slice(0, 15).map((a) => `${a.name}${a.version ? ` (${a.version})` : ''}`).join(', ')
         : 'NONE FOUND';
@@ -131,10 +148,19 @@ export function liveHands({ screen, say, on }) {
         ? matches.slice(0, 12).map((m) => `[${m.role}] "${m.name}" at (x=${m.cx ?? m.x}, y=${m.cy ?? m.y})`).join('; ')
         : 'NONE VISIBLE ON SCREEN';
       tell(`Verified UI matches in the active window: ${summary}. Use ONLY these exact verified coordinates, or scroll / use the window search box if none matched.${wish()}`);
+    } else if (Array.isArray(controls) && !left && !hits?.length) {
+      const summary = controls.length
+        ? controls.slice(0, 16).map((c) => `[${c.role}] "${c.name}"${c.state ? ` (${c.state})` : ''} at (x=${Math.round(c.x + c.w / 2)}, y=${Math.round(c.y + c.h / 2)})`).join('; ')
+        : 'NONE';
+      tell(`Visible controls in the active window: ${summary}.${wish()}`);
     } else {
       const more = { steps: true, delay: cloud ? 600 : 0 }; // the video is a little behind
-      if (left) tell(`Only the first of your steps are done, and this is the screen now.${wish()} Not done yet, because the screen could change before it: ${left}. If it fits this picture, do all of it now, with the places in this picture. Look at each field first: when there is text in it already, type with replace.`, { ...more, left });
-      else tell(`Your steps are done, and this is the screen now. Check in it that they did what you wanted.${wish()} Go on, or if it is all done, call finish and say so in one short sentence.`, more);
+      const hitNote = hitSummary ? ` Grounding check: ${hitSummary}.` : '';
+      const stuckHit = Array.isArray(hits) && hits.some((h) => h.before !== undefined && h.now !== undefined && h.before === h.now);
+      if (stuckHit) order.idle += 1;
+      const stuckWarn = stuckHit ? ' WARNING: that control did NOT change — do NOT claim it worked and do NOT click randomly; use device_control for OS settings or try a different verified control.' : '';
+      if (left) tell(`Only the first of your steps are done, and this is the screen now.${hitNote}${stuckWarn}${wish()} Not done yet, because the screen could change before it: ${left}. If it fits this picture, do all of it now, with the places in this picture. Look at each field first: when there is text in it already, type with replace.`, { ...more, left });
+      else tell(`Your steps are done, and this is the screen now.${hitNote}${stuckWarn} Check in it that they did what you wanted.${wish()} Go on, or if it is all done, call finish and say so in one short sentence.`, more);
     }
   };
 
@@ -199,7 +225,7 @@ export function liveHands({ screen, say, on }) {
     const place = list.find((s) => s?.x != null && s?.y != null);
     return carry({ device, steps: list.map(describe), at: place }, target.cloud, async () => {
       if (withdrawn) await screen.act({ run, token: withdrawn, approved: false }).catch(() => {});
-      if (!target.seen && list.some((s) => !['open', 'wait', 'monitor', 'installed_apps'].includes(s?.action))) {
+      if (!target.seen && list.some((s) => !['open', 'wait', 'monitor', 'installed_apps', 'setting', 'controls'].includes(s?.action))) {
         await screen.open(run);
         return { look: `This is the screen of "${device}". Give your steps for this picture.` };
       }
@@ -238,7 +264,13 @@ export function liveHands({ screen, say, on }) {
     if (!busy && !news && !held) halt();
   };
 
-  const TOOLS = { computer, look_closer: lookCloser, wait_for: watch, finish };
+  const deviceControl = (call) => {
+    const { setting, value, change, device: wanted } = call.args || {};
+    const step = { action: 'setting', setting, ...(value !== undefined ? { value } : {}), ...(change !== undefined ? { change } : {}), target: setting || 'device setting' };
+    return computer({ ...call, args: { steps: [step], ...(wanted ? { device: wanted } : {}) } });
+  };
+
+  const TOOLS = { computer, device_control: deviceControl, look_closer: lookCloser, wait_for: watch, finish };
 
   const checkQuestion = () => {
     if (now > held.expiresAt) {
@@ -300,7 +332,7 @@ export function liveHands({ screen, say, on }) {
     if (scrolled) lastInstant = { direction: scrolled.direction, amount: scrolled.amount, at: now };
     const dry = dryRunOn();
     carry({ device, steps: hit.steps.map(describe) }, target.cloud, async () => {
-      if (!target.seen && hit.steps.some((s) => !['open', 'wait', 'monitor'].includes(s.action))) {
+      if (!target.seen && hit.steps.some((s) => !['open', 'wait', 'monitor', 'setting'].includes(s.action))) {
         await screen.open(order.run);
         return { look: `This is the screen of "${device}". Nothing was done yet, because nobody had seen it. The wish can be said or typed again now.` };
       }

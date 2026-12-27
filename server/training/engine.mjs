@@ -297,6 +297,44 @@ function adamW(param, grad, m, v, lr, wd, b1Corr, b2Corr, gradScale, anchor = nu
  * label-smoothed CE + CosFace additive prototype margin + feature dropout + Polyak/EMA
  * dense weight averaging + hard-example curriculum replay. Returns { net, history, elapsedMs }.
  */
+function perturbWord(word, random) {
+  if (word.length < 4 || !/^[a-z]+$/.test(word)) return word;
+  const r = random();
+  if (r < 0.4) {
+    // Drop one interior letter (e.g. increase -> increse, brightness -> brigtness)
+    const i = 1 + Math.floor(random() * (word.length - 2));
+    return word.slice(0, i) + word.slice(i + 1);
+  }
+  if (r < 0.72) {
+    // Swap two adjacent interior letters (e.g. volume -> voulme, device -> deivce)
+    const i = 1 + Math.floor(random() * (word.length - 2));
+    return word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2);
+  }
+  // Adjacent QWERTY key slip on one letter (e.g. device -> sevice, the -> thr)
+  const near = { a: 'sq', s: 'ad', d: 'sf', f: 'dg', e: 'wr', r: 'et', t: 'ry', i: 'uo', o: 'ip', n: 'bm', m: 'nk', c: 'xv', v: 'cb', l: 'k' };
+  const cands = [];
+  for (let i = 0; i < word.length; i += 1) if (near[word[i]]) cands.push(i);
+  if (!cands.length) return word;
+  const idx = cands[Math.floor(random() * cands.length)];
+  const alts = near[word[idx]];
+  return word.slice(0, idx) + alts[Math.floor(random() * alts.length)] + word.slice(idx + 1);
+}
+
+export function injectTypoNoise(text, random) {
+  const words = String(text || '').split(/\s+/);
+  const idxs = [];
+  for (let i = 0; i < words.length; i += 1) if (/^[a-z]{4,}$/.test(words[i])) idxs.push(i);
+  if (!idxs.length) return '';
+  const flips = idxs.length >= 3 && random() < 0.35 ? 2 : 1;
+  const copy = words.slice();
+  for (let k = 0; k < flips; k += 1) {
+    const pos = idxs[Math.floor(random() * idxs.length)];
+    copy[pos] = perturbWord(copy[pos], random);
+  }
+  const out = copy.join(' ');
+  return out !== text ? out : '';
+}
+
 export function trainNet(net, learn, {
   rounds = Number(process.env.ROUNDS || 5),
   batch = 32,
@@ -314,6 +352,7 @@ export function trainNet(net, learn, {
   protoMargin = 0.08,
   maxGradNorm = 5.0,
   emaDecay = 0.992,
+  typoAugment = 0.14,
   ewcAnchor = null,
   ewc = 0,
   onEpoch = null,
@@ -322,9 +361,20 @@ export function trainNet(net, learn, {
   const random = rng(seed);
   const dim = net.size || SIZE;
   const n = KINDS.length;
-  const rows = learn
-    .map((x, id) => ({ id, c: KINDS.indexOf(x.kind), found: pieces(x.text) }))
+  const baseRows = learn
+    .map((x, id) => ({ id, c: KINDS.indexOf(x.kind), text: x.text, found: pieces(x.text) }))
     .filter((r) => r.c >= 0);
+  const rows = baseRows.map(({ id, c, found }) => ({ id, c, found }));
+  // Stochastic typo & noisy-ASR augmentation (~14% of Latin-script rows) so misspellings
+  // like "increse thr sevice sound fully" generalize natively inside the neural weights.
+  if (typoAugment > 0) {
+    let nextId = rows.length;
+    for (const r of baseRows) {
+      if (random() >= typoAugment) continue;
+      const noisy = injectTypoNoise(r.text, random);
+      if (noisy) rows.push({ id: nextId++, c: r.c, found: pieces(noisy) });
+    }
+  }
   const counts = new Array(n).fill(0);
   for (const r of rows) counts[r.c] += 1;
   const otherIdx = KINDS.indexOf('other');

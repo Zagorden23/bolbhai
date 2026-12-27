@@ -36,7 +36,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 
 const LEFT_CUES =
-  /\b(always|never|must|only|exact|strict|rule|format|cite|citation|doi|ieee|springer|arxiv|pdf|csv|json|yaml|sql|html|css|code|script|api|cli|git|docker|python|node|react|algorithm|equation|math|formula|calculate|schedule|cron|24h|utc|timezone|deadline|step|command|shortcut|path|port|http|https|url|link|version|year|number|table|bullet|weather|forecast|aqi|control\s+panel|uninstall|hamesha|kabhi\s+mat|sob\s*somoy)\b|(?:সবসময়|কখনই\s*না|আবহাওয়া|কন্ট্রোল\s*প্যানেল|हमेशा|मौसम)|\d{4}|\.[a-z]{2,4}\b/gi;
+  /\b(always|never|must|only|exact|strict|rule|format|cite|citation|doi|ieee|springer|arxiv|pdf|csv|json|yaml|sql|html|css|code|script|api|cli|git|docker|python|node|react|algorithm|equation|math|formula|calculate|schedule|cron|24h|utc|timezone|deadline|step|command|shortcut|path|port|http|https|url|link|version|year|number|table|bullet|weather|forecast|aqi|control\s+panel|uninstall|volume|sound|brightness|mute|unmute|wifi|wi-fi|bluetooth|battery|dark\s*mode|device_control|verify|verified|hamesha|kabhi\s+mat|sob\s*somoy)\b|(?:সবসময়|কখনই\s*না|আবহাওয়া|কন্ট্রোল\s*প্যানেল|সাউন্ড|ভলিউম|ব্রাইটনেস|ব্যাটারি|हमेशा|मौसम|आवाज़|साउंड|ब्राइटनेस|बैटरी)|\d{4}|\.[a-z]{2,4}\b/gi;
 
 const RIGHT_CUES =
   /\b(prefer|prefers|like|likes|love|hate|dislike|enjoy|taste|style|tone|aesthetic|visual|theme|color|colour|palette|design|creative|story|music|song|lyrics|singer|art|mood|feel|feeling|friendly|warm|concise|brief|short|detailed|casual|formal|goal|dream|passion|project|working\s+on|building|studying|living|live\s+in|from|city|home|family|hobby|routine|habit|pasand|bhalo|bhalobashi|gaan|bangla)\b|(?:পছন্দ|ভালোবাসি|গান|বাংলা|গল্প|কবিতা|पसंद|गाना|कहानी)/gi;
@@ -144,7 +144,7 @@ export function sensoryDrive(queryText, { interpretation = null, screenContext =
   if (mode === 'create' || mode === 'guide' || mode === 'chat') right += 0.08;
 
   const kind = interpretation?.kind || '';
-  if (['papers', 'calc', 'file', 'myfiles', 'screen', 'remind', 'weather', 'account'].includes(kind)) left += 0.1;
+  if (['papers', 'calc', 'file', 'myfiles', 'screen', 'device', 'remind', 'weather', 'account'].includes(kind)) left += 0.1;
   if (['build', 'play', 'song_id', 'talk'].includes(kind)) right += 0.1;
 
   const constraintCount =
@@ -152,6 +152,7 @@ export function sensoryDrive(queryText, { interpretation = null, screenContext =
     (interpretation?.years ? 1 : 0) +
     (interpretation?.sites?.length ? 1 : 0) +
     (interpretation?.format ? 1 : 0) +
+    (interpretation?.deviceControl ? 1 : 0) +
     (interpretation?.exclusions?.length ? 1 : 0);
   if (constraintCount > 0) left += Math.min(0.14, constraintCount * 0.05);
 
@@ -164,9 +165,12 @@ export function sensoryDrive(queryText, { interpretation = null, screenContext =
 
   const multiIntent = Array.isArray(interpretation?.intents) && interpretation.intents.length >= 2;
   const isCorrection = interpretation?.reference?.type === 'correction';
-  const crossModal = Boolean(constraintCount > 0 && (rightHits > 0 || screenContext || mode === 'create'));
-  const callosalGain = clamp(0.32 + (multiIntent ? 0.1 : 0) + (isCorrection ? 0.08 : 0) + (crossModal ? 0.08 : 0), 0.25, 0.58);
-  const affectiveGain = clamp(0.22 + (isCorrection ? 0.16 : 0) + (mood?.tone && mood.tone !== 'neutral' ? 0.1 : 0), 0.18, 0.48);
+  const crossModal = Boolean(
+    (constraintCount > 0 && (rightHits > 0 || screenContext || mode === 'create')) ||
+      (kind === 'device' && (rightHits > 0 || Boolean(screenContext))),
+  );
+  const callosalGain = clamp(0.32 + (multiIntent ? 0.1 : 0) + (isCorrection ? 0.12 : 0) + (crossModal ? 0.08 : 0), 0.25, 0.62);
+  const affectiveGain = clamp(0.22 + (isCorrection ? 0.2 : 0) + (mood?.tone && mood.tone !== 'neutral' ? 0.1 : 0), 0.18, 0.52);
 
   return {
     leftDrive: Number(leftDrive.toFixed(4)),

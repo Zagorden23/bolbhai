@@ -33,6 +33,12 @@ test('sealed text opens again and a changed one does not', () => {
   assert.throws(() => unseal(raw.toString('base64')));
 });
 
+test('what the cloud computer cannot do is an error, never a step that counts as done', () => {
+  for (const action of ['controls', 'find_ui', 'installed_apps']) assert.throws(() => actionRecords({ action, query: 'Save' }), /cannot do/);
+  assert.throws(() => actionRecords({ action: 'setting', setting: 'volume', value: 100 }), /no sound.*own devices/);
+  for (const action of ['screenshot', 'wait', 'clear_marks']) assert.deepEqual(actionRecords({ action }), []);
+});
+
 test('desktop actions become 16-byte records, with every key and button released again', () => {
   const count = (records, type) => records.filter(([t]) => t === type).length;
   const click = actionRecords({ action: 'double_click', x: 500, y: 250 });

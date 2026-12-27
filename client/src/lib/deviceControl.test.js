@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addCommand, connectOptions, heldDevice, hostPlatform, pictureWait, platformName, pressAction, remotePoint, screenSharing } from './deviceControl.js';
+import { addCommand, connectOptions, heldDevice, hostPlatform, isThisScreen, pictureWait, platformName, pressAction, remotePoint, screenSharing } from './deviceControl.js';
 
 test('a tap on the picture lands on the same spot of the device screen (0-1000)', () => {
   const rect = { left: 100, top: 50, width: 200, height: 100 };
@@ -55,6 +55,29 @@ test('an Android tablet that asks for desktop sites says it is Linux, and only t
   assert.deepEqual(heldDevice(linux, false), { kind: 'computer', os: 'linux' }, 'a laptop, with a touch screen or without');
   const chromebook = { userAgent: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/147.0.0.0', platform: 'Linux x86_64' };
   assert.equal(hostPlatform(chromebook, true), 'chromeos', 'folded into a tablet it is still a Chromebook');
+});
+
+test('a page knows when it is open on the very screen it would show', () => {
+  const windows = { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/147.0.0.0', platform: 'Win32' };
+  const pc = { id: 'a', platform: 'win32', screen: '1920x1080', monitors: 1 };
+  // A laptop at 125 %: Chrome counts 1536 x 864 points and 1.25 pixels in each.
+  const view = (more = {}) => ({ screen: { width: 1536, height: 864 }, devicePixelRatio: 1.25, outerWidth: 1536, innerWidth: 1536, ...more });
+  assert.equal(isThisScreen(pc, windows, view()), true);
+  assert.equal(isThisScreen(pc, windows, view({ innerWidth: 1100 })), true, 'a side panel makes the page narrow');
+  assert.equal(isThisScreen(pc, windows, view({ devicePixelRatio: 1.375, innerWidth: 1396 })), true, 'the page is at 110 %');
+  assert.equal(isThisScreen({ ...pc, screen: '2560x1440' }, windows, view()), false, 'another PC');
+  assert.equal(isThisScreen({ ...pc, screen: '1366x768' }, windows, view()), false);
+  assert.equal(isThisScreen({ ...pc, monitors: 2 }, windows, view()), false, 'the page can be on the other monitor');
+  assert.equal(isThisScreen({ ...pc, platform: 'linux' }, windows, view()), false);
+  assert.equal(isThisScreen({ ...pc, screen: '' }, windows, view()), false, 'nothing is known about it');
+  assert.equal(isThisScreen(null, windows, view()), false);
+  const mac = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 0 };
+  assert.equal(isThisScreen({ platform: 'darwin', screen: '1512x982' }, mac, { screen: { width: 1512, height: 982 }, devicePixelRatio: 2, outerWidth: 1512, innerWidth: 1512 }), true, 'a Mac counts in points');
+  const phone = { userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile Safari', platform: 'Linux armv8l' };
+  const held = { screen: { width: 412, height: 915 }, devicePixelRatio: 2.625, outerWidth: 412, innerWidth: 412 };
+  assert.equal(isThisScreen({ platform: 'android', screen: '1080x2400' }, phone, held), true);
+  assert.equal(isThisScreen({ platform: 'android', screen: '2400x1080' }, phone, held), true, 'turned on its side');
+  assert.equal(isThisScreen(pc, phone, held), false, 'the usual case: a PC watched from a phone');
 });
 
 test('screen sharing: a browser on Android can have the function, but it always refuses', () => {

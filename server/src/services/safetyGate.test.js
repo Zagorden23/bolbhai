@@ -109,3 +109,28 @@ test('needsApproval closes desktopCommand alias bypasses (text_* and key.text)',
   assert.equal(needsApproval('desktop', { action: 'open', target: 'powershell', target_label: 'helper' }, true), true);
   assert.equal(needsApproval('desktop', { action: 'open', target: 'cmd.exe' }, true), true);
 });
+
+test('needsApproval allows reversible device settings freely and gates lock / radio disconnect', () => {
+  for (const args of [
+    { setting: 'volume', value: 100 },
+    { setting: 'mute', value: 'on' },
+    { setting: 'brightness', value: 75 },
+    { setting: 'dark_mode', value: 'on' },
+    { setting: 'battery' },
+    { setting: 'media', value: 'play_pause' },
+    { setting: 'page', value: 'sound' },
+    { setting: 'wifi', value: 'on' },
+  ]) {
+    assert.equal(needsApproval('device_control', args, true), false, JSON.stringify(args));
+    assert.equal(needsApproval('desktop', { action: 'setting', ...args }, true), false, JSON.stringify(args));
+  }
+  for (const args of [
+    { setting: 'lock', value: 'on' },
+    { setting: 'wifi', value: 'off' },
+    { setting: 'bluetooth', value: 'off' },
+  ]) {
+    assert.equal(needsApproval('device_control', args, true), true, JSON.stringify(args));
+    assert.equal(needsApproval('desktop', { action: 'setting', ...args }, true), true, JSON.stringify(args));
+    assert.equal(needsApproval('device_control', args, false), false, JSON.stringify(args));
+  }
+});

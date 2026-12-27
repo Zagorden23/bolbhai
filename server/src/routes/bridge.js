@@ -219,6 +219,11 @@ bridgeRouter.get('/poll', requireBridge, (req, res) => {
     live: req.query.live === '1', // bridge 2.2+: several steps in one command, which can be taken back
     marks: req.query.marks === '1', // it can draw on its own screen
     stillguard: req.query.still === '1', // bridge 2.2+: holds back a first click at a changed place
+    settings: String(req.query.settings || '')
+      .split(',')
+      .map((s) => cleanString(s, 24).toLowerCase())
+      .filter((s) => /^[a-z_]+$/.test(s))
+      .slice(0, 20),
     monitors: Math.min(9, Math.max(1, Number(req.query.monitors) || 1)),
   };
   if (!isRetiredBoot(req.deviceId, info.boot) && bridgeStatus(req.deviceId).info?.boot !== info.boot) {

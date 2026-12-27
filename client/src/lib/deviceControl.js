@@ -96,6 +96,27 @@ export function heldDevice(nav = typeof navigator === 'undefined' ? null : navig
   return { kind: os !== 'ios' && os !== 'android' ? 'computer' : phone ? 'phone' : 'tablet', os };
 }
 
+/**
+ * Whether this page is open on that device itself: the same system, and a screen of the same size. The picture of that
+ * screen would then show this page with the picture in it, and an AI that looks at it could click on the copy.
+ * shortcut: two devices with equal screens look the same here, so the user can say once that it is another one (showScreen).
+ */
+export function isThisScreen(device, nav = globalThis.navigator, view = globalThis) {
+  const [short, long] = String(device?.screen || '').split('x').map(Number).sort((a, b) => a - b);
+  if (!long || !view.screen || device.monitors > 1) return false; // with several monitors the page can be on another one
+  if (platformName(hostPlatform(nav)) !== platformName(device.platform)) return false;
+  const [low, high] = [view.screen.width, view.screen.height].sort((a, b) => a - b);
+  const pixels = view.devicePixelRatio || 1;
+  // Macs count in points, others in pixels, and Chrome puts the zoom of the page into devicePixelRatio.
+  return [1, pixels, (pixels * view.innerWidth) / view.outerWidth].some((n) => Math.abs(low * n - short) < short * 0.03 && Math.abs(high * n - long) < long * 0.03);
+}
+
+const shownKey = (id) => `bb:show-screen:${id}`;
+/** Whether the live picture of `device` is left out here (see isThisScreen). */
+export const hidesScreen = (device) => isThisScreen(device) && !localStorage.getItem(shownKey(device.id));
+/** The user wants to see it all the same, now and later. */
+export const showScreen = (id) => localStorage.setItem(shownKey(id), '1');
+
 /** Whether this browser can share its screen. On Android it can have the function, but that always refuses. */
 export function screenSharing(nav = typeof navigator === 'undefined' ? null : navigator, touch = touchFirst()) {
   return Boolean(nav?.mediaDevices?.getDisplayMedia) && hostPlatform(nav, touch) !== 'android';

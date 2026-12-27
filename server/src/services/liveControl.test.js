@@ -212,4 +212,35 @@ test('liveCommands and liveAct support read-only find_ui and installed_apps insp
   assert.equal(uiRes.matches[0].name, 'Grok Bot');
 });
 
+test('liveCommands and liveAct support direct verified device settings and propagate UIA hits', async (t) => {
+  const [vol, lock, wifiOff] = liveCommands([
+    { action: 'setting', target: 'Full volume', setting: 'volume', value: 'full' },
+    { action: 'setting', target: 'Lock PC', setting: 'lock', value: 'on' },
+    { action: 'setting', target: 'Wi-Fi off', setting: 'wifi', value: 'off' },
+  ]);
+  assert.deepEqual([vol.setting, vol.value, vol.risky], ['volume', 100, false]);
+  assert.equal(lock.risky, true);
+  assert.equal(wifiOff.risky, true);
+
+  const { user, device } = connect(t, { live: true, platform: 'win32', settings: ['volume', 'mute'] }, (msg) => {
+    if (msg.action === 'setting') {
+      return { ok: true, settings: [{ setting: 'volume', before: 30, now: 100, wanted: 100, reached: true }] };
+    }
+    return {
+      ok: true,
+      done: 1,
+      image: JPEG,
+      hits: [{ step: 1, role: 'Slider', name: 'Volume', before: '30%', now: '30%' }],
+    };
+  });
+  const setRes = await liveAct(user, { device, run: 'r-vol', steps: [{ action: 'setting', target: 'Full volume', setting: 'volume', value: 100 }] }, never);
+  assert.equal(setRes.error, '');
+  assert.equal(setRes.settings[0].now, 100);
+  assert.match(setRes.settingsSummary, /30% -> 100% \(verified\)/);
+
+  const hitRes = await liveAct(user, { device, run: 'r-hit', steps: [{ action: 'drag', target: 'Slider', x: 10, y: 10, to_x: 90, to_y: 10 }] }, never);
+  assert.equal(hitRes.hits[0].name, 'Volume');
+  assert.match(hitRes.hitSummary, /UNCHANGED at 30%/);
+});
+
 after(() => mongoose.disconnect());

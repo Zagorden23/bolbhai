@@ -4,14 +4,14 @@ import { rulePosterior } from './intentRules.js';
 // BolBhai's deep residual neural intent & semantic embedding network (UnderstandNet v3).
 // Architecture: Sparse subword + bigram + skip-bigram + structural-logic features (16,384 buckets)
 //   -> 48-dim embedding aggregation -> Two Residual SiLU blocks (48x48 each)
-//   -> 15-class logits (linear head + cosine prototype head, calibrated temperature)
+//   -> 16-class logits (linear head + cosine prototype head, calibrated temperature)
 //   -> Softmax intent posterior + Shannon entropy + L2-normalized 48-dim dense embedding.
 // Trained via AdamW + Focal Label-Smoothed Cross-Entropy + Cosine Annealing + hard-example mining
 // (server/training/engine.mjs) and continuously adapted per-user via EWC-anchored online updates.
 // A pure multilingual rule layer (intentRules.js) blends calibrated priors with the neural posterior.
 // Backward compatible: unpack() reads v1 (24-dim linear), v2 (one residual block) and v3 nets.
 
-export const KINDS = ['papers', 'file', 'play', 'web', 'screen', 'myfiles', 'account', 'build', 'talk', 'calc', 'remind', 'remember', 'other', 'weather', 'song_id'];
+export const KINDS = ['papers', 'file', 'play', 'web', 'screen', 'myfiles', 'account', 'build', 'talk', 'calc', 'remind', 'remember', 'other', 'weather', 'song_id', 'device'];
 export const BUCKETS = 1 << 14;
 export const SIZE = 48;
 const MAGIC2 = 0x324e4242; // 'BBN2' little-endian
@@ -32,7 +32,24 @@ const META_NEG_RE = /\b(?:not|no|never|without|don'?t|doesn'?t|didn'?t|wrong|nah
 const META_WEATHER_RE = /\b(?:weather|forecast|temperature|rain|humidity|aqi|mausam|taapmaan|barish|baarish|abohawa|brishti|gorom|thanda)\b|(?:मौसम|बारिश|तापमान|आर्द्रता|আবহাওয়া|বৃষ্টি|তাপমাত্রা|গরম|ঠান্ডা)/iu;
 const META_SONG_ID_RE = /\b(?:which\s+song|what\s+song|identify\s+(?:this\s+|the\s+)?song|original\s+song|song\s+name|lyrics?\s+(?:of|from)|kon\s+gaan|gaan(?:ta|er)?\s+naam|kaunsa\s+gaana|gaane\s+ka\s+naam|singing\s+(?:a\s+)?line)\b|(?:কোন\s*গান|গানটার\s*নাম|कौन\s*सा\s*गाना|गाने\s*का\s*नाम)/iu;
 const META_UNINSTALL_RE = /\b(?:control\s+panel|programs\s+and\s+features|installed\s+apps?|uninstall|remove\s+(?:the\s+)?app|task\s+manager|device\s+manager)\b|(?:কন্ট্রোল\s*প্যানেল|আনইনস্টল|कंट्रोल\s*पैनल|अनइंस्टॉल)/iu;
+const META_DEVICE_RE = /\b(?:volume|volum|volme|sound|soud|soung|audio|speaker|speakers|mute|unmute|unmut|silence|brightness|brightnes|brigtness|backlight|dim\s+screen|dark\s*mode|light\s*mode|night\s+light|wi-?fi|bluetooth|blutooth|battery|batery|battary|charging|awaz|aawaz|awaaz|pause\s+(?:music|song|video|media)|resume\s+(?:music|song|video|media)|next\s+(?:song|track)|previous\s+(?:song|track)|prev\s+track|lock\s+(?:pc|laptop|computer|screen|device)|settings\s+page)\b|(?:সাউন্ড|ভলিউম|আওয়াজ|মিউট|আনমিউট|ব্রাইটনেস|ডার্ক\s*মোড|ওয়াইফাই|ব্লুটুথ|ব্যাটারি|आवाज़|आवाज|साउंड|वॉल्यूम|म्यूट|अनम्यूट|ब्राइटनेस|डार्क\s*मोड|वाईफाई|ब्लूटूथ|बैटरी)/iu;
 const META_URL_RE = /https?:\/\/\S+/i;
+
+const CANON_TYPO = new Map([
+  ['increse', 'increase'], ['incrase', 'increase'], ['increas', 'increase'], ['incresed', 'increase'], ['increaze', 'increase'],
+  ['decrese', 'decrease'], ['decrase', 'decrease'], ['decreas', 'decrease'], ['decresed', 'decrease'],
+  ['sevice', 'device'], ['devce', 'device'], ['devic', 'device'], ['deivce', 'device'], ['divece', 'device'],
+  ['volum', 'volume'], ['volme', 'volume'], ['valume', 'volume'], ['voulme', 'volume'], ['volumn', 'volume'],
+  ['soud', 'sound'], ['soung', 'sound'], ['sond', 'sound'], ['suond', 'sound'],
+  ['brightnes', 'brightness'], ['brigtness', 'brightness'], ['brighness', 'brightness'], ['bightness', 'brightness'],
+  ['blutooth', 'bluetooth'], ['bluethooth', 'bluetooth'], ['bluetoth', 'bluetooth'],
+  ['batery', 'battery'], ['battary', 'battery'], ['battry', 'battery'],
+  ['fuly', 'fully'], ['fullly', 'fully'], ['maxium', 'maximum'], ['maximun', 'maximum'],
+  ['unmut', 'unmute'], ['mut', 'mute'], ['thr', 'the'], ['teh', 'the'],
+  ['skreen', 'screen'], ['scren', 'screen'], ['wether', 'weather'], ['waether', 'weather'],
+  ['reasearch', 'research'], ['reserch', 'research'], ['pappers', 'papers'], ['papaers', 'papers'],
+  ['rember', 'remember'], ['remembr', 'remember'], ['reminde', 'remind'], ['remnd', 'remind'],
+]);
 
 const sigmoid = (z) => (z >= 0 ? 1 / (1 + Math.exp(-z)) : Math.exp(z) / (1 + Math.exp(z)));
 
@@ -61,10 +78,16 @@ export function pieces(text) {
   const add = (piece) => found.add(hashFeature(piece));
 
   words.forEach((word, i) => {
+    const canon = CANON_TYPO.get(word) || word;
     add(`w ${word}`);
-    if (i >= 1) add(`p ${words[i - 1]} ${word}`);
+    if (canon !== word) add(`w ${canon}`);
+    if (i >= 1) {
+      const prevCanon = CANON_TYPO.get(words[i - 1]) || words[i - 1];
+      add(`p ${words[i - 1]} ${word}`);
+      if (canon !== word || prevCanon !== words[i - 1]) add(`p ${prevCanon} ${canon}`);
+    }
     if (i >= 2) add(`s ${words[i - 2]} ${word}`);
-    const whole = `<${word}>`;
+    const whole = `<${canon}>`;
     for (let n = 2; n <= 4; n += 1) {
       for (let at = 0; at + n <= whole.length; at += 1) add(whole.slice(at, at + n));
     }
@@ -90,6 +113,7 @@ export function pieces(text) {
   if (META_WEATHER_RE.test(lower)) add('m:weather');
   if (META_SONG_ID_RE.test(lower)) add('m:song_id');
   if (META_UNINSTALL_RE.test(lower)) add('m:uninstall');
+  if (META_DEVICE_RE.test(lower)) add('m:device');
   if (META_URL_RE.test(raw)) add('m:url');
   if (/[\u0900-\u097F]/.test(raw)) add('m:hi');
   if (/[\u0980-\u09FF]/.test(raw)) add('m:bn');
@@ -392,9 +416,26 @@ export function unpack(file) {
       const temperature = fArr[p++];
       const b1 = fArr.slice(p, (p += dim));
       const b2 = fArr.slice(p, (p += dim));
-      const out = fArr.slice(p, (p += dim * n));
-      const bias = fArr.slice(p, (p += n));
-      const proto = Float32Array.from(fArr.slice(p, (p += n * dim)), (v) => v * protoScale);
+      const rawOut = fArr.slice(p, (p += dim * n));
+      const rawBias = fArr.slice(p, (p += n));
+      const rawProto = Float32Array.from(fArr.slice(p, (p += n * dim)), (v) => v * protoScale);
+      const targetN = KINDS.length;
+      let out = rawOut;
+      let bias = rawBias;
+      let proto = rawProto;
+      if (n !== targetN) {
+        const keep = Math.min(n, targetN);
+        out = new Float32Array(dim * targetN);
+        for (let j = 0; j < dim; j += 1) {
+          for (let c = 0; c < keep; c += 1) out[j * targetN + c] = rawOut[j * n + c];
+        }
+        bias = new Float32Array(targetN);
+        for (let c = 0; c < keep; c += 1) bias[c] = rawBias[c];
+        proto = new Float32Array(targetN * dim);
+        for (let c = 0; c < keep; c += 1) {
+          for (let k = 0; k < dim; k += 1) proto[c * dim + k] = rawProto[c * dim + k];
+        }
+      }
       const w1Start = fEnd;
       const w2Start = w1Start + dim * dim;
       const aboutStart = w2Start + dim * dim;
@@ -658,7 +699,7 @@ export function understand(text, orders = []) {
 /** Whether BolBhai can surely do this order without any account of the user. */
 export function needsNoAccount(text) {
   const guess = understand(text);
-  return guess?.sure >= 0.6 && ['build', 'talk', 'calc', 'remind', 'remember', 'weather'].includes(guess.kind);
+  return guess?.sure >= 0.6 && ['build', 'talk', 'calc', 'remind', 'remember', 'weather', 'device'].includes(guess.kind);
 }
 
 // For each kind the tools that fit, best first, and what the AI is told. Without any of them there is nothing to tell.
@@ -668,6 +709,10 @@ const HINTS = {
   play: [['play_video', 'wants to hear or watch something: call `play_video`']],
   song_id: [['identify_song', 'wants to identify a song from lyrics or a sung line: call `identify_song` first (never guess from memory), then offer/open the verified YouTube link']],
   weather: [['get_weather', 'wants current weather, forecast, rain, temperature, AQI or local time: call `get_weather` directly (never web-scrape weather or guess location)']],
+  device: [
+    ['device_control', 'wants to read or change a native device/OS setting (volume, mute, brightness, dark mode, Wi-Fi, Bluetooth, battery, media playback, Settings page, or lock): call `device_control` directly and report the exact verified before -> now reading — NEVER drag sliders or click taskbar icons'],
+    ['desktop', 'wants to read or change a native device setting: call `desktop` with action "setting" directly — NEVER drag sliders or click taskbar icons'],
+  ],
   web: [['web_search', 'needs something from the live web: call `web_search`']],
   screen: [['desktop', 'wants something done on their computer: use `desktop`, beginning with "open" or "screenshot"']],
   myfiles: [['files', 'is about files on their own computer: use `files`, beginning with "find" or "list", not the screen']],

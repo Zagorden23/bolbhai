@@ -113,7 +113,7 @@ const CONTINUATION_START_RE =
   /^(?:a|an|the|with|from|in|on|for|of|to|only|plus|and|or|सिर्फ|से|में|का|की|के|थे|থেকে|তে|এর|এবং)\b|^(?:pdf|pptx?|docx?|xlsx?|excel|word|html|csv|markdown|poster|slides?|presentation|image|photo|video)\b/iu;
 
 const CORRECTION_RE =
-  /^\s*(?:no\b[,!.:;-]|nope\b|nahi\b|nahin\b|na\b|wrong\b|galat\b|bhul\b|vul\b|not\s+that\b|that'?s\s+(?:not|wrong)|i\s+(?:meant|asked|said|wanted)\b|instead\b|rather\b|actually\b|wait\b|sorry\b|मतलब|नहीं|गलत|भूल|না|ভুল|মানে)|(?:\bi\s+(?:meant|asked|said|wanted)\b|\bnot\s+what\s+i\s+(?:asked|meant|wanted)\b|\bgave\s+me\s+wrong\b|\bgalat\s+hai\b|\bbhul\s+hoyeche\b|मैंने\s+(?:कहा|बोला)|আমি\s+(?:বলেছি|চেয়েছি))/iu;
+  /^\s*(?:no\b[,!.:;-]|nope\b|nahi\b|nahin\b|na\b|wrong\b|galat\b|bhul\b|vul\b|not\s+(?:that|done|working|changed)\b|that'?s\s+(?:not|wrong)|it(?:'s|\s+is)?\s+not\s+done\b|it\s+didn'?t\s+(?:work|change|increase|decrease|happen)|nothing\s+(?:happened|changed)|still\s+(?:not\s+done|low|muted|off|on|same|unchanged)|i\s+(?:meant|asked|said|wanted)\b|instead\b|rather\b|actually\b|wait\b|sorry\b|मतलब|नहीं|गलत|भूल|না|ভুল|মানে)|(?:\bi\s+(?:meant|asked|said|wanted)\b|\bnot\s+what\s+i\s+(?:asked|meant|wanted)\b|\b(?:it\s+is\s+|still\s+)?not\s+done\b|\bdidn'?t\s+(?:work|change|increase|decrease)\b|\bnothing\s+(?:happened|changed)\b|\brandomly\s+clicking\b|\bdoing\s+(?:meaningless\s+)?wrong\s+things\b|\bgave\s+me\s+wrong\b|\bgalat\s+hai\b|\bbhul\s+hoyeche\b|\bkuch\s+nahi\s+hua\b|\bkichu\s+hoyni\b|मैंने\s+(?:कहा|बोला)|नहीं\s+हुआ|আমি\s+(?:বলেছি|চেয়েছি)|হয়নি)/iu;
 const REFERENCE_RE =
   /\b(?:it|that|this|these|those|them|same|more|again|another|continue|next|previous|earlier|first|second|third|fourth|fifth|last|one|ones|other|only|just|wahi|woh|wo|yeh|ye|iska|uska|inko|unko|aage|baaki|bhi|aaro|abar|ota|eta)\b|^(?:and|aur|also|plus|then)\b/iu;
 const FOLLOWUP_REFINE_RE =
@@ -371,6 +371,63 @@ function previousText(history, orders) {
   return null;
 }
 
+const DEV_TYPO_RE = [
+  [/\bincre+s[ei]?d?\b|\bincrase\b/gi, 'increase'],
+  [/\bdecre+s[ei]?d?\b|\bdecrase\b/gi, 'decrease'],
+  [/\b(?:sevice|devce|devic|deivce)\b/gi, 'device'],
+  [/\b(?:volum|volme|valume|voulme)\b/gi, 'volume'],
+  [/\b(?:soud|soung|sond)\b/gi, 'sound'],
+  [/\b(?:brightnes|brigtness|brighness)\b/gi, 'brightness'],
+  [/\b(?:blutooth|bluethooth|bluetoth)\b/gi, 'bluetooth'],
+  [/\b(?:batery|battary|battry)\b/gi, 'battery'],
+  [/\b(?:fuly|fullly|maxium|maximun)\b/gi, 'fully'],
+  [/\b(?:unmut|unmutee)\b/gi, 'unmute'],
+];
+
+function extractDeviceControl(text) {
+  let s = toAsciiDigits(String(text || '').normalize('NFC').toLowerCase()).trim();
+  for (const [re, to] of DEV_TYPO_RE) s = s.replace(re, to);
+  const up = /\b(?:up|increase|raise|boost|higher|louder|turn\s+up|brighter|more|badhao|badao|barao|bariye)\b|বাড়াও|বাড়িয়ে|बढ़ाओ/iu.test(s);
+  const down = /\b(?:down|decrease|lower|reduce|quieter|dim|dimmer|turn\s+down|less|kam|komao|komiye|ghatao)\b|কমাও|কমিয়ে|कम\s*कर|घटाओ/iu.test(s);
+  const max = /\b(?:full|fully|max|maximum|100\s*%|100|highest|all\s+the\s+way|ekdom\s+full|pura|poora)\b|ফুল|ফুলে|पूरा|फुल/iu.test(s);
+  const min = /\b(?:min|minimum|zero|lowest|0\s*%)\b|জিরো|শূন্য|ज़ीरो/iu.test(s);
+  const on = /\b(?:on|enable|activate|turn\s+on|switch\s+on|chalu)\b|চালু|অন|ऑन|चालू/iu.test(s);
+  const off = /\b(?:off|disable|deactivate|turn\s+off|switch\s+off|band|bondho)\b|বন্ধ|অফ|ऑफ|बंद/iu.test(s);
+  const pct = /\b(\d{1,3})\s*%?/.exec(s);
+  const byDelta = /\b(?:by|plus|\+)\s*(\d{1,3})\b/.exec(s);
+
+  if (/\b(?:unmute|sound\s+on|volume\s+on)\b|আনমিউট|अनम्यूट/iu.test(s)) return { setting: 'mute', value: 'off' };
+  if (/\bmute\b|মিউট|म्यूट/iu.test(s)) return { setting: 'mute', value: 'on' };
+  if (/\b(?:volume|sound|audio|speaker|speakers|awaz|aawaz|awaaz)\b|সাউন্ড|ভলিউম|আওয়াজ|आवाज़|आवाज|साउंड|वॉल्यूम/iu.test(s) && (up || down || max || min || pct || /\b(?:check|current|level|koto|kitna)\b|কত|कितना/iu.test(s))) {
+    if (max && !down) return { setting: 'volume', value: 100 };
+    if (min && !up) return { setting: 'volume', value: 0 };
+    if (byDelta && (up || down)) return { setting: 'volume', change: (down ? -1 : 1) * Math.max(1, Math.min(100, Number(byDelta[1]))) };
+    if (pct && !/\b(?:by|plus)\b/.test(s)) return { setting: 'volume', value: Math.max(0, Math.min(100, Number(pct[1]))) };
+    if (up) return { setting: 'volume', change: 15 };
+    if (down) return { setting: 'volume', change: -15 };
+    return { setting: 'volume' };
+  }
+  if (/\b(?:brightness|backlight)\b|\bdim\s+(?:the\s+|my\s+)?screen\b|ব্রাইটনেস|ब्राइटनेस/iu.test(s)) {
+    if (max && !down) return { setting: 'brightness', value: 100 };
+    if (min && !up) return { setting: 'brightness', value: 10 };
+    if (byDelta && (up || down)) return { setting: 'brightness', change: (down ? -1 : 1) * Math.max(1, Math.min(100, Number(byDelta[1]))) };
+    if (pct && !/\b(?:by|plus)\b/.test(s)) return { setting: 'brightness', value: Math.max(0, Math.min(100, Number(pct[1]))) };
+    if (up) return { setting: 'brightness', change: 15 };
+    if (down) return { setting: 'brightness', change: -15 };
+    return { setting: 'brightness' };
+  }
+  if (/\b(?:dark\s*mode|dark\s+theme)\b|ডার্ক\s*মোড|डार्क\s*मोड/iu.test(s)) return { setting: 'dark_mode', value: off ? 'off' : 'on' };
+  if (/\b(?:light\s*mode|light\s+theme)\b|লাইট\s*মোড|लाइट\s*मोड/iu.test(s)) return { setting: 'dark_mode', value: 'off' };
+  if (/\bwi-?fi\b|ওয়াইফাই|वाईफाई/iu.test(s) && (on || off)) return { setting: 'wifi', value: off ? 'off' : 'on' };
+  if (/\bbluetooth\b|ব্লুটুথ|ब्लूटूथ/iu.test(s) && (on || off)) return { setting: 'bluetooth', value: off ? 'off' : 'on' };
+  if (/\bbattery\b|ব্যাটারি|बैटरी/iu.test(s) && /\b(?:check|how\s+much|level|percent|status|left|charging|koto|kitna)\b|কত|कितन/iu.test(s)) return { setting: 'battery' };
+  if (/\b(?:pause|resume|play\s*\/?\s*pause)\s+(?:the\s+)?(?:music|song|video|media|playback)\b/iu.test(s)) return { setting: 'media', value: 'play_pause' };
+  if (/\b(?:next|skip)\s+(?:the\s+)?(?:song|track|music)\b/iu.test(s)) return { setting: 'media', value: 'next' };
+  if (/\b(?:previous|prev)\s+(?:the\s+)?(?:song|track|music)\b/iu.test(s)) return { setting: 'media', value: 'previous' };
+  if (/\block\s+(?:the\s+|my\s+)?(?:pc|laptop|computer|screen|device|system)\b/iu.test(s)) return { setting: 'lock', value: 'on' };
+  return null;
+}
+
 function extractDetails(text, { multiIntent = true } = {}) {
   const raw = String(text || '').trim();
   const count = extractCount(raw);
@@ -380,6 +437,7 @@ function extractDetails(text, { multiIntent = true } = {}) {
   const schedule = extractSchedule(raw);
   const exclusions = extractExclusions(raw);
   const links = extractLinks(raw);
+  const deviceControl = extractDeviceControl(raw);
   const language = detectLanguage(raw);
   const outputLang = extractOutputLanguage(raw);
   const guess = understand(raw);
@@ -409,6 +467,7 @@ function extractDetails(text, { multiIntent = true } = {}) {
     schedule,
     exclusions,
     links,
+    deviceControl,
   };
 }
 
@@ -453,6 +512,7 @@ export function interpretRequest(text, { history = [], orders = [] } = {}) {
       carry('formats', absent);
       carry('schedule', absent);
       carry('exclusions', absent);
+      carry('deviceControl', absent);
       carry('outputLanguage', absent);
       // A short follow-up ("more", "make it a pdf", "only 3 of them", "in hindi please") is a
       // refinement of the earlier order, so it keeps that order's kind even when the fragment
@@ -518,10 +578,17 @@ export function describeInterpretation(interp) {
   }
   if (interp.exclusions?.length) lines.push(`- The user excluded: ${interp.exclusions.join(', ')}. Do not deliver these.`);
   if (interp.links?.length) lines.push(`- Links the user themselves gave: ${interp.links.slice(0, 4).join(' ')}. Use only these exact links from them.`);
+  if (interp.deviceControl) {
+    const d = interp.deviceControl;
+    const unit = d.setting === 'volume' || d.setting === 'brightness' ? '%' : '';
+    const detail = d.change !== undefined ? `${d.change > 0 ? '+' : ''}${d.change}%` : d.value !== undefined ? `${d.value}${unit}` : 'read current value';
+    lines.push(`- Native device setting requested: ${d.setting} (${detail}). Call \`device_control\` directly and report the exact verified before -> now reading — NEVER drag sliders or click taskbar icons!`);
+  }
   if (interp.reference) {
     const kind = interp.reference.type === 'correction' ? 'Correction of' : interp.reference.type === 'ellipsis' ? 'Ellipsis continuing' : 'Follow-up on';
     const carried = interp.inherited?.length ? ` Carried over from it: ${interp.inherited.join(', ')}.` : '';
-    lines.push(`- ${kind} the earlier request "${oneLine(interp.reference.previous, 120)}".${carried}`);
+    const fixNote = interp.reference.type === 'correction' ? ' Verify actual state first (e.g. `device_control` or `controls`) and use a different, direct method — NEVER repeat blind clicks or claim success without measured proof.' : '';
+    lines.push(`- ${kind} the earlier request "${oneLine(interp.reference.previous, 120)}".${carried}${fixNote}`);
   }
   if (!lines.length) return '';
   return [

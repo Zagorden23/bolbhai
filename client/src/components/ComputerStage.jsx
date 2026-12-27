@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Cloud, Copy, Download, Hand, Keyboard, Laptop, Loader2, Maximize2, MousePointerClick, Pause, Pencil, Play, Plug, Plus, Trash2 } from 'lucide-react';
+import { Cloud, Copy, Download, Eye, Hand, Keyboard, Laptop, Loader2, Maximize2, MousePointerClick, Pause, Pencil, Play, Plug, Plus, Trash2 } from 'lucide-react';
 import ConfirmDialog from './ConfirmDialog.jsx';
 import DeviceControl from './DeviceControl.jsx';
 import { BrandName } from './Logo.jsx';
@@ -8,7 +8,7 @@ import Orrery from './Orrery.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
 import { openCloudScreen } from '../lib/cloudScreen.js';
-import { connectOptions, hostPlatform, platformName } from '../lib/deviceControl.js';
+import { connectOptions, hidesScreen, hostPlatform, platformName, showScreen } from '../lib/deviceControl.js';
 import { useComputer } from '../lib/useComputer.js';
 import { cn, downloadBlob, timeAgo } from '../lib/utils.js';
 
@@ -331,6 +331,26 @@ function OwnComputers({ computer, reload, hasCloud, useCloud }) {
   );
 }
 
+/** In place of the picture when the page is open on the very screen that BolBhai works on. Nothing here moves, because BolBhai watches that screen for changes. */
+function SameScreen({ onShow }) {
+  return (
+    <div className="sd-stage-empty">
+      <Laptop size={22} aria-hidden="true" />
+      <h2>
+        <BrandName /> works on this screen
+      </h2>
+      <p>
+        You are looking at it right now, so its picture is left out here. In it, <BrandName /> would see everything twice and could click on the copy.
+      </p>
+      <div className="sd-stage-empty-actions">
+        <button type="button" className="btn btn-outline" onClick={onShow}>
+          <Eye size={15} /> Show the picture anyway
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** The user's device that `frame` shows, else the one BolBhai uses now. */
 const ownDevice = (computer, frame) => (computer.devices || []).find((d) => (frame?.device ? d.id === frame.device : d.active));
 
@@ -347,6 +367,7 @@ export default function ComputerStage({ computer, reload, frame, onPick, onInput
   const [erasing, setErasing] = useState(false);
   const [managing, setManaging] = useState(false);
   const [controlling, setControlling] = useState(false);
+  const [, setShown] = useState(false);
   const screenRef = useRef(null);
   const cloud = computer.cloud || {};
   const onCloud = frame ? frame.cloud : computer.mode === 'cloud';
@@ -373,6 +394,7 @@ export default function ComputerStage({ computer, reload, frame, onPick, onInput
     onPick();
   };
   const hasFrame = !onCloud && Boolean(frame?.image && own?.online);
+  const sameScreen = hasFrame && hidesScreen(own);
 
   if (!computer.mode) {
     return (
@@ -430,9 +452,11 @@ export default function ComputerStage({ computer, reload, frame, onPick, onInput
         ) : null}
         {hasFrame ? (
           <div className="sd-computer-actions">
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => setControlling(true)} title="Use it yourself from here. BolBhai waits while you do.">
-              <Hand size={14} /> Take control
-            </button>
+            {sameScreen ? null : (
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setControlling(true)} title="Use it yourself from here. BolBhai waits while you do.">
+                <Hand size={14} /> Take control
+              </button>
+            )}
             {inChat ? null : (
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setManaging((v) => !v)}>
                 <Laptop size={14} /> {managing ? 'Show the screen' : 'My computers'}
@@ -449,6 +473,13 @@ export default function ComputerStage({ computer, reload, frame, onPick, onInput
           </CloudScreen>
         ) : onCloud ? (
           <CloudPanel cloud={cloud} busy={busy === 'start'} start={() => act('start', () => api.post('/cloud/start', {}))} />
+        ) : sameScreen && !managing ? (
+          <SameScreen
+            onShow={() => {
+              showScreen(own.id);
+              setShown(true);
+            }}
+          />
         ) : hasFrame && !managing ? (
           <div className="sd-screen">
             <div className="sd-screen-fit" style={frame.width && frame.height ? { '--ratio': frame.width / frame.height } : undefined}>

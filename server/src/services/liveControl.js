@@ -7,7 +7,7 @@ import { cloudCommand } from './cloudComputer.js';
 import { bridgeStatus, sendDesktopCommand, trackRun } from './desktopBridge.js';
 import { activeRuns } from './runs.js';
 import { isRisky, looksLikeSecretText, isSensitiveLabel, requestApproval, resolveApproval } from './safetyGate.js';
-import { desktopCommand, pickComputer, screenAnswer, screenMarks } from './tools.js';
+import { desktopCommand, describeHits, describeMeasuredSettings, pickComputer, screenAnswer, screenMarks } from './tools.js';
 import { NO_PICTURES, picturesAllowed } from './traffic.js';
 
 // The hands of a live talk. The AI hears the user and sees the screen in the user's browser (client/src/lib/liveScreen.js),
@@ -34,12 +34,15 @@ export function liveCommands(steps, { frontmostApp = '' } = {}) {
       target_label: label,
       target: text || label, // open
       query: step?.query || text || label, // find_ui / installed_apps
+      setting: step?.setting,
+      value: step?.value !== undefined ? step.value : step?.action === 'setting' && text ? text : undefined,
+      change: step?.change,
       text: step?.action === 'type' ? text.replace(/[\r\n]+$/, '') : text, // Enter can send something, so it is a step of its own
       direction: step?.direction === 'up' || step?.direction === 'down' ? step.direction : /up/i.test(text) ? 'up' : 'down',
       amount: Number(step?.amount) || number || undefined,
       ms: Number(step?.ms) || number * 1000,
     });
-    const named = isRisky(cmd.action, label, { keys: cmd.keys, text: cmd.action === 'open' ? cmd.target : cmd.text, frontmostApp });
+    const named = isRisky(cmd.action, label, { keys: cmd.keys, text: cmd.action === 'open' ? cmd.target : cmd.text, frontmostApp, setting: cmd.setting, value: cmd.value });
     const unwaivable = (cmd.action === 'type' && looksLikeSecretText(cmd.text)) || (cmd.action !== 'screenshot' && isSensitiveLabel(label));
     const risky = named || (String(step.risky) === 'true' && !/\bsave\b/i.test(label)); // the AI calls saving risky now and then
     const before = steps[i - 1];
@@ -73,10 +76,21 @@ export function foreseeable(commands) {
   return end < 0 ? commands : commands.slice(0, end);
 }
 
-const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', drag: 'Drag', key: 'Press', open: 'Open', type: 'Type', find_ui: 'Find on screen', installed_apps: 'Check installed apps' };
+const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', drag: 'Drag', key: 'Press', open: 'Open', type: 'Type', find_ui: 'Find on screen', installed_apps: 'Check installed apps', controls: 'Read screen controls', setting: 'Device setting' };
 
 /** A step in words, for the question to the user. */
-export const describeStep = ({ action, label, keys, target }) => `${DOES[action] || action} ${action === 'key' ? `${keys}${label ? ` (${label})` : ''}` : label || target || ''}`.trim();
+export const describeStep = ({ action, label, keys, target, setting, value, change }) => {
+  if (action === 'setting' && setting) {
+    const unit = setting === 'volume' || setting === 'brightness' ? '%' : '';
+    if (setting === 'lock') return 'Lock device';
+    if (setting === 'page') return `Open ${value} settings`;
+    if (setting === 'media') return `Media: ${String(value || '').replace('_', '/')}`;
+    if (change) return `${change > 0 ? 'Raise' : 'Lower'} ${setting.replace('_', ' ')} by ${Math.abs(change)}%`;
+    if (value !== undefined) return `Set ${setting.replace('_', ' ')} to ${value}${unit}`;
+    return `Check ${setting.replace('_', ' ')}`;
+  }
+  return `${DOES[action] || action} ${action === 'key' ? `${keys}${label ? ` (${label})` : ''}` : label || target || ''}`.trim();
+};
 
 /** Steps in words, for the AI. The click into a field is left out when its text follows. */
 const inWords = (commands, longest = Infinity) =>
@@ -129,9 +143,9 @@ async function carryOut(user, target, commands, { pace, have, run, fresh, signal
     }),
   );
   if (target.cloud) return cloudCommand(user, { steps }, { signal, picture: false }); // the browser has its live picture
-  if (steps.length === 1 && (steps[0].action === 'find_ui' || steps[0].action === 'installed_apps' || steps[0].action === 'controls')) {
-    const res = await sendDesktopCommand(target.id, { ...steps[0], runId: run }, { signal, timeoutMs: 25_000 });
-    return { ...res, done: res?.ok ? 1 : 0, error: res?.ok ? '' : res?.error || 'Could not inspect this device.' };
+  if (steps.length === 1 && (steps[0].action === 'find_ui' || steps[0].action === 'installed_apps' || steps[0].action === 'controls' || steps[0].action === 'setting')) {
+    const res = await sendDesktopCommand(target.id, { ...steps[0], runId: run, fresh }, { signal, timeoutMs: 25_000 });
+    return { ...res, done: res?.ok ? 1 : 0, error: res?.ok ? '' : res?.error || 'Could not complete that device command.' };
   }
   if (target.info.live) return sendDesktopCommand(target.id, { steps, pace, have, runId: run, fresh }, { signal, timeoutMs: 90_000 });
   // Bridges before 2.2 take one step at a time, and each gives a picture.
@@ -243,6 +257,9 @@ export async function liveAct(user, body, gone) {
     held,
     ...(Array.isArray(result.matches) ? { matches: result.matches.slice(0, 40) } : {}),
     ...(Array.isArray(result.apps) ? { apps: result.apps.slice(0, 80) } : {}),
+    ...(Array.isArray(result.controls) ? { controls: result.controls.slice(0, 80) } : {}),
+    ...(Array.isArray(result.settings) ? { settings: result.settings.slice(0, 10), settingsSummary: describeMeasuredSettings(result.settings) } : {}),
+    ...(Array.isArray(result.hits) ? { hits: result.hits.slice(0, 10), hitSummary: describeHits(result.hits) } : {}),
     ...seen,
   };
 }

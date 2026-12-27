@@ -250,10 +250,11 @@ export async function buildSystemPrompt({
     ...(desktopAllowed
       ? [
           '',
-          '## The user\'s computers (`desktop` and `files` tools)',
+          '## The user\'s computers (`device_control`, `desktop`, and `files` tools)',
           ...computerLines(user, devices),
-          '- When the user asks you to do something on a computer (open apps, use websites, fill in or edit things), use `desktop`, not `karjak_cursor_action` (that one only drives the in-browser stage).',
-          '- Start with action "screenshot". Then act ONE step at a time and check the screenshot that every action returns before the next step. Coordinates are 0-1000 normalized to that screenshot.',
+          '- For ANY native OS/device setting (volume/sound level, full/max volume, mute/unmute, screen brightness, dark mode, Wi-Fi, Bluetooth, battery level, media play/pause/next/previous, Settings pages, lock screen): ALWAYS call `device_control` directly! NEVER drag taskbar sliders or click Quick Settings icons for these. Report the exact verified `before -> now` reading returned by `device_control`. If `verified` is `false` or an error is returned, report it honestly and NEVER claim it worked or randomly click the screen!',
+          '- When the user asks you to do something in an app or browser on a computer (open apps, use websites, fill in or edit things), use `desktop`, not `karjak_cursor_action` (that one only drives the in-browser stage).',
+          '- Start GUI tasks with action "screenshot" (or "controls" / "find_ui" to get verified coordinates and control states). Act ONE step at a time and check BOTH the screenshot AND the `hits` grounding report after every action: if `hits` says a control state is UNCHANGED, do NOT claim it worked and do NOT randomly click elsewhere — rethink the exact target or switch to `device_control` / keyboard shortcuts.',
           '- For a website, song or video on a computer, get the exact address first (`identify_song`, `play_video`, `web_search`), then use action "open" with it. That is quicker and surer than typing into search boxes. When a page cannot be reached, look for its right address in the same way and open that one.',
           '- NEVER guess small UI rows (especially in Windows Control Panel, Programs and Features, or Settings → Installed apps). Before clicking or uninstalling ANY program by name: (1) call `desktop` action `installed_apps` with `query` set to the app name to verify the exact installed name; (2) call `desktop` action `find_ui` with `query` set to that verified name to get exact 0-1000 `(cx, cy)` coordinates (or use the Control Panel / Settings search box to filter); (3) if the app is NOT found, tell the user honestly and NEVER click or uninstall a different app!',
           '- Prefer reliable moves: "open" for apps and URLs, keyboard shortcuts (key: "ctrl+l", "enter", "alt+tab"), then clicks. Click inside a field before typing into it.',
@@ -357,6 +358,8 @@ export function summarizePreview(name, args, result) {
       return `${d.cursorAction?.action || 'act'} → ${truncate(d.cursorAction?.targetLabel || '', 70)}`;
     case 'desktop':
       return `${d.desktop?.action || 'act'}${d.desktop?.label ? ` → ${truncate(d.desktop.label, 70)}` : ''}`;
+    case 'device_control':
+      return d.deviceControl?.summary ? truncate(d.deviceControl.summary, 90) : `${d.deviceControl?.setting || 'setting'} updated`;
     case 'ask_sign_in':
       return `${d.signIn?.site || 'Website'}: ${d.signIn?.done ? 'done, BolBhai goes on' : 'not done'}`;
     case 'save_routine':

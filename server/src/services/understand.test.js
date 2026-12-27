@@ -61,3 +61,22 @@ test('UnderstandNet v3 + rules accurately route weather, song identification, an
   assert.match(hintFor('which song is this: kajal ki siyahi se likhi', every), /identify_song/);
   assert.match(hintFor('open control panel and uninstall grok bot', every), /installed_apps|find_ui|desktop/);
 });
+
+test('16-class UnderstandNet v3 routes native device controls (including typos & multilingual) to device and hints device_control', () => {
+  for (const text of [
+    'increase the device sound fully',
+    'increse thr sevice sound fully',
+    'mute my laptop',
+    'set screen brightness to 70 percent',
+    'turn on dark mode',
+    'how much battery is left on my laptop',
+    'pause the music playback',
+    'awaz full kar do laptop ka',
+    'সাউন্ড একদম ফুল করে দাও',
+    'ब्राइटनेस कम करो',
+  ]) {
+    const got = understand(text);
+    assert.equal(got?.kind, 'device', `${text} -> ${got?.kind}`);
+  }
+  assert.match(hintFor('increse thr sevice sound fully', every), /device_control/);
+});

@@ -34,7 +34,7 @@ export function shareLive(stream, camera = false) {
 export function pickScreen(status, wanted = '') {
   const online = (status?.devices || []).filter((d) => d.online);
   const cloud = status?.cloud?.available ? { id: 'cloud', name: 'Cloud computer', cloud: true, running: status.cloud.state === 'running' } : null;
-  const own = (d) => (d ? { id: d.id, name: d.name, cloud: false } : null);
+  const own = (d) => (d ? { id: d.id, name: d.name, cloud: false, own: d } : null);
   const name = String(wanted).trim().toLowerCase();
   if (name) {
     const has = (test) => online.find((d) => test(d.name.toLowerCase()));
@@ -95,7 +95,7 @@ function watchCloud() {
   return { canvas, ready: () => live, close: screen.close };
 }
 
-/** `onPicture` gets { id, name, cloud, look, canvas } whenever there is a new picture, and null when there is no screen. */
+/** `onPicture` gets { id, name, cloud, own, look, canvas } whenever there is a new picture, and null when there is no screen. */
 export function liveScreen(onPicture) {
   const own = newCanvas(); // the screen of an own device, of which only the changed parts are sent
   const small = newCanvas(SMALL.width, SMALL.height).getContext('2d', { willReadFrequently: true });

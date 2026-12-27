@@ -446,3 +446,36 @@ test('languageOf recognizes Banglish distinctly from Hindi and resists Spanish/C
   assert.equal(languageOf('Gracias por ver', 'Bengali'), 'Bengali');
   assert.equal(languageOf('谢谢观看', 'Bengali'), 'Bengali');
 });
+
+test('device_control tool and instant typed volume command report verified OS measurements without false screen-unchanged noise', async () => {
+  const t = talk({
+    act: async ({ steps }) => ({
+      did: 'Set volume to 100%',
+      settings: [{ setting: steps[0].setting, before: 40, now: 100, wanted: 100, reached: true }],
+      settingsSummary: 'volume: 40% -> 100% (verified)',
+    }),
+  });
+  await t.says('increase the device sound fully');
+  t.hands.call({ id: 'd1', name: 'device_control', args: { setting: 'volume', value: 100 } });
+  t.turn();
+  await t.run(1200);
+  assert.equal(t.acts()[0].steps[0].action, 'setting');
+  assert.equal(t.acts()[0].steps[0].setting, 'volume');
+  assert.equal(t.acts()[0].steps[0].value, 100);
+  assert.match(t.turns().at(-1), /Verified directly on the device: volume: 40% -> 100% \(verified\)/);
+  assert.doesNotMatch(t.turns().at(-1), /Hardly anything has changed/);
+
+  // Unreached setting explicitly warns the voice never to claim success
+  const stuck = talk({
+    act: async () => ({
+      did: 'Set volume to 100%',
+      settings: [{ setting: 'volume', before: 40, now: 40, wanted: 100, reached: false }],
+      settingsSummary: 'volume: 40% -> 40% (NOT REACHED)',
+    }),
+  });
+  await stuck.says('full volume');
+  stuck.hands.call({ id: 'd2', name: 'device_control', args: { setting: 'volume', value: 100 } });
+  stuck.turn();
+  await stuck.run(1200);
+  assert.match(stuck.turns().at(-1), /did NOT reach what was asked.*do NOT claim it worked/i);
+});

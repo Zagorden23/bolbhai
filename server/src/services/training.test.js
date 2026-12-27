@@ -7,8 +7,10 @@ import {
   evaluateNet,
   evaluateOod,
   evaluateRuntime,
+  injectTypoNoise,
   loadData,
   pack,
+  rng,
   soupNets,
   unpack,
   upgradeToV3,
@@ -113,4 +115,6 @@ test('soupNets averages weights cleanly and evaluateOod reports bounded confiden
   const ood = evaluateOod(s);
   assert.ok(ood.maxSure >= 0 && ood.maxSure <= 1);
   assert.ok(ood.details.length >= 4);
+  const noisy = injectTypoNoise('increase the device sound fully', rng(42));
+  assert.ok(noisy && noisy !== 'increase the device sound fully');
 });

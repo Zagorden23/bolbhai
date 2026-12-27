@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { inflateSync } from 'node:zlib';
-import { androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, parseControlsTsv, parseInstalledAppsTsv, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
+import { androidBackend, androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, parseControlsTsv, parseInstalledAppsTsv, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
   changeablePath, connectionStore, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
 
 test('an old command that the server refuses leaves the good saved connection alone', (t) => {
@@ -558,11 +558,14 @@ test('Mac: text its keyboard cannot type is pasted, and text is never part of th
 /** A PC that writes down what it is asked to do. `changedAt` is a place that looks different from the last picture. */
 function livePc(changedAt = '', patience = 0) {
   const log = [];
-  const state = { cursor: [0, 0], log, changedAt, typed: null, idle: [0] };
+  const state = { cursor: [0, 0], log, changedAt, typed: null, idle: [0], hits: [] };
   const native = { async call(line) {
     const [op, ...rest] = line.split(' ');
     if (op === 'pos') return state.cursor.join(' ');
     if (op === 'focus') return '';
+    if (op === 'hit') return Buffer.from(state.hits.shift() || '').toString('base64');
+    if (op === 'findui') return Buffer.from('Button\tSave\t400\t300\t80\t30\n').toString('base64');
+    if (op === 'controls') return Buffer.from('Slider\tVolume\t700\t840\t200\t20\t45%\n').toString('base64');
     if (op === 'idle') return String(state.idle.length > 1 ? state.idle.shift() : state.idle[0]);
     if (op === 'still') return rest.join(',') === state.changedAt ? '0' : '1';
     if (op === 'view' && state.blind) throw new Error('The screen is locked.');
@@ -842,4 +845,250 @@ test('parseInstalledAppsTsv parses registry entries cleanly and Windows runner s
   const noApps = await run({ action: 'installed_apps', query: 'SomeMissingProgram', runId: 'r1' });
   assert.equal(noApps.ok, true);
   assert.deepEqual(noApps.apps, []);
+});
+
+/** A device with settings of its own. `stuck` names the ones that do not react when they are set. */
+function deviceWith(settings, { stuck = [], cursor = null } = {}) {
+  const log = [];
+  const state = { cursor };
+  const one = (name) => ({
+    get: async () => settings[name],
+    set: async (value) => {
+      log.push(`${name} ${value}`);
+      if (!stuck.includes(name)) settings[name] = value;
+    },
+  });
+  const all = Object.fromEntries(Object.keys(settings).map((name) => [name, one(name)]));
+  if (all.battery) delete all.battery.set;
+  const backend = {
+    screen: { width: 1000, height: 1000 },
+    settings: { ...all, media: { set: async (key) => log.push(`media ${key}`) } },
+    screenshot: async () => ({ image: 'PICTURE' }),
+    cursor: async () => state.cursor,
+    async click(x, y) {
+      log.push(`click ${x} ${y}`);
+      state.cursor = [x, y];
+    },
+  };
+  return { log, state, settings, run: createRunner(backend, () => {}, 0) };
+}
+const setting = (name, rest) => ({ action: 'setting', setting: name, ...rest, runId: 'talk' });
+
+test('a device setting is set exactly and measured before and after, without the mouse and without a picture', async () => {
+  const { run, log } = deviceWith({ volume: 45, mute: 'off' });
+  assert.deepEqual(await run(setting('volume', { value: 100 })), {
+    ok: true,
+    settings: [{ setting: 'volume', before: 45, now: 100, wanted: 100, reached: true }],
+  });
+  assert.deepEqual(log, ['volume 100']);
+});
+
+test('a setting goes up or down by some points and stays between 0 and 100', async () => {
+  const { run } = deviceWith({ volume: 45, mute: 'off', brightness: 5 });
+  const now = async (name, change) => (await run(setting(name, { change }))).settings[0].now;
+  assert.equal(await now('volume', 20), 65);
+  assert.equal(await now('volume', 60), 100);
+  assert.equal(await now('brightness', -20), 0);
+});
+
+test('a setting that does not react is reported as it really is, never as done', async () => {
+  const { run } = deviceWith({ volume: 45, mute: 'off' }, { stuck: ['volume'] });
+  const [volume] = (await run(setting('volume', { value: 100 }))).settings;
+  assert.deepEqual([volume.before, volume.now, volume.reached], [45, 45, false]);
+});
+
+test('turning the sound up also ends mute and says so; turning it down does not', async () => {
+  const { run, settings } = deviceWith({ volume: 45, mute: 'on' });
+  const [volume] = (await run(setting('volume', { change: 10 }))).settings;
+  assert.equal(settings.mute, 'off');
+  assert.match(volume.note, /mute/i);
+  settings.mute = 'on';
+  await run(setting('volume', { change: -10 }));
+  assert.equal(settings.mute, 'on');
+});
+
+test('without a value a setting is only read; a switch can be turned over; what a device lacks is said plainly', async () => {
+  const { run, log } = deviceWith({ battery: '83%', dark_mode: 'off' });
+  assert.deepEqual((await run(setting('battery'))).settings, [{ setting: 'battery', now: '83%' }]);
+  assert.deepEqual(log, []);
+  assert.equal((await run(setting('dark_mode', { value: 'toggle' }))).settings[0].now, 'on');
+  assert.deepEqual((await run(setting('media', { value: 'next' }))).settings, [{ setting: 'media', wanted: 'next' }], 'sent, but nothing to measure');
+  await assert.rejects(run(setting('battery', { value: 100 })), /only be read/);
+  for (const missing of ['wifi', 'constructor', '']) await assert.rejects(run(setting(missing, { value: 'off' })), /cannot/);
+});
+
+test('settings are steps like any other: all are measured, the mouse does not matter, and after Esc twice nothing changes', async () => {
+  const { run, log, state, settings } = deviceWith({ volume: 45, mute: 'off', brightness: 50 }, { cursor: [0, 0] });
+  const steps = [{ action: 'setting', setting: 'volume', value: 100 }, { action: 'click', x: 10, y: 10 }, { action: 'setting', setting: 'brightness', value: 80 }];
+  const seen = await run({ id: 'a', runId: 'talk', pace: 'fast', steps });
+  assert.deepEqual([seen.done, seen.error, log], [3, '', ['volume 100', 'click 10 10', 'brightness 80']]);
+  assert.deepEqual(seen.settings.map((s) => s.now), [100, 80]);
+  assert.equal(seen.image, 'PICTURE');
+  state.cursor = [700, 700]; // the user has the mouse
+  assert.equal((await run(setting('volume', { value: 30 }))).settings[0].now, 30);
+  run.stop();
+  await assert.rejects(run(setting('volume', { value: 90 })), /took over/);
+  assert.match((await run({ id: 'b', runId: 'talk', steps: [{ action: 'setting', setting: 'volume', value: 90 }] })).error, /took over/);
+  assert.equal(settings.volume, 30);
+});
+
+test('a setting asked for while a task runs leaves that task alone, also one that the user has stopped', async () => {
+  const { run, state } = deviceWith({ volume: 45, mute: 'off' }, { cursor: [0, 0] });
+  const click = { action: 'click', x: 10, y: 10, runId: 'task' };
+  await run(click);
+  state.cursor = [700, 700]; // the user takes the mouse
+  await assert.rejects(run(click), /took over/);
+  assert.equal((await run(setting('volume', { value: 100 }))).settings[0].now, 100);
+  await assert.rejects(run(click), /took over/, 'the talk about the sound does not start it again');
+});
+
+test('Windows: the settings are those of the PC itself, and nothing else gets into its commands', async () => {
+  const log = [];
+  const pc = { volume: '44', brightness: '47', mute: 'off', dark_mode: 'on', wifi: 'off', bluetooth: 'on', battery: '100%, plugged in' };
+  const native = { async call(line) {
+    const [op, name, value] = line.split(' ');
+    log.push(op === 'open' ? `open ${Buffer.from(name, 'base64')}` : line);
+    if (op !== 'setting') return '0 0';
+    if (value) pc[name] = value;
+    return pc[name];
+  } };
+  const { settings } = windowsBackend(native, { width: 100, height: 100 });
+  assert.deepEqual([await settings.volume.get(), await settings.brightness.get(), await settings.mute.get(), await settings.battery.get()], [44, 47, 'off', '100%, plugged in']);
+  await settings.volume.set(100);
+  assert.equal(await settings.volume.get(), 100);
+  await settings.bluetooth.set('off');
+  await settings.media.set('next');
+  await settings.page.set('bluetooth');
+  await settings.lock.set('on');
+  assert.deepEqual(log.filter((l) => !/^setting \w+$/.test(l)), ['setting volume 100', 'setting bluetooth off', 'keys 176', 'open ms-settings:bluetooth']);
+  assert.equal(log.at(-1), 'setting lock');
+  for (const [name, value] of [['volume', '5\nkeys 91'], ['volume', 101], ['volume', ''], ['mute', 'maybe'], ['media', 'constructor'], ['page', 'windowsupdate-action']]) {
+    await assert.rejects(async () => settings[name].set(value), /0 to 100|on or off|Choose one of/, `${name} ${value}`);
+  }
+});
+
+test('Mac: sound, dark mode and battery are read from the system and set there', async () => {
+  const mac = { 'output volume': 45, 'output muted': false, 'dark mode': false };
+  let locked = false;
+  const { settings } = await macBackend(async (file, args) => {
+    if (file === 'pmset') return "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t85%; charging; 0:45 remaining present: true\n";
+    if (args.includes('JavaScript')) return '1440 900';
+    const [body, value] = [args[3], args[6]];
+    if (/key code 12 using \{control down, command down\}/.test(body)) locked = true;
+    const name = Object.keys(mac).find((key) => body.includes(key));
+    if (!name) return '';
+    if (/\bset\b/.test(body)) mac[name] = name === 'output volume' ? Number(value) : value === 'on';
+    return `${mac[name]}\n`;
+  });
+  assert.deepEqual([await settings.volume.get(), await settings.mute.get(), await settings.dark_mode.get(), await settings.battery.get()], [45, 'off', 'off', '85%, charging']);
+  await settings.volume.set(100);
+  await settings.mute.set('on');
+  await settings.dark_mode.set('on');
+  await settings.lock.set('on');
+  assert.deepEqual([mac, locked], [{ 'output volume': 100, 'output muted': true, 'dark mode': true }, true]);
+  mac['output volume'] = 'missing value'; // some screens with a built-in speaker
+  await assert.rejects(settings.volume.get(), /no volume/);
+});
+
+test('Linux: settings go through the programs that a desktop has, and a missing one is named', async (t) => {
+  const { PATH, XDG_SESSION_TYPE } = process.env;
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'bolbhai-set-'));
+  t.after(() => {
+    process.env.PATH = PATH;
+    if (XDG_SESSION_TYPE) process.env.XDG_SESSION_TYPE = XDG_SESSION_TYPE;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  delete process.env.XDG_SESSION_TYPE;
+  process.env.PATH = dir;
+  for (const name of ['xdotool', 'import', 'convert', 'pactl', 'gsettings']) writeFileSync(path.join(dir, name), '', { mode: 0o755 });
+  const log = [];
+  const { settings } = await linuxBackend(async (file, args) => {
+    const line = [file, ...args].join(' ');
+    if (line.includes('getdisplaygeometry')) return '1920 1080\n';
+    if (line.includes('get-sink-volume')) return 'Volume: front-left: 29491 /  45% / -20.81 dB,   front-right: 29491 /  45% / -20.81 dB\n';
+    if (line.includes('get-sink-mute')) return 'Mute: yes\n';
+    if (line.includes('gsettings get')) return "'prefer-dark'\n";
+    log.push(line);
+    return '';
+  });
+  assert.deepEqual([await settings.volume.get(), await settings.mute.get(), await settings.dark_mode.get()], [45, 'on', 'on']);
+  await settings.volume.set(100);
+  await settings.mute.set('off');
+  await settings.dark_mode.set('off');
+  await settings.media.set('play_pause');
+  assert.deepEqual(log, [
+    'pactl set-sink-volume @DEFAULT_SINK@ 100%',
+    'pactl set-sink-mute @DEFAULT_SINK@ 0',
+    'gsettings set org.gnome.desktop.interface color-scheme default',
+    'xdotool key XF86AudioPlay',
+  ]);
+  await assert.rejects(async () => settings.brightness.set(50), /brightnessctl/);
+});
+
+test('Android: sound in its own steps, brightness, battery and switches', async (t) => {
+  const { BOLBHAI_ADB } = process.env;
+  process.env.BOLBHAI_ADB = 'adb';
+  t.after(() => (BOLBHAI_ADB === undefined ? delete process.env.BOLBHAI_ADB : (process.env.BOLBHAI_ADB = BOLBHAI_ADB)));
+  const log = [];
+  const raw = Buffer.alloc(16 + 4);
+  raw.writeUInt32LE(1, 0);
+  raw.writeUInt32LE(1, 4);
+  const { settings } = await androidBackend('', async (file, args) => {
+    if (args[0] === 'devices') return 'List of devices attached\nphone1\tdevice\n';
+    if (args.includes('screencap')) return raw;
+    const line = args.at(-1);
+    if (line.includes('--get')) return '[V] will get volume\n[V] volume is 6 in range [0..15]\n';
+    if (line === 'settings get system screen_brightness') return '128\n';
+    if (line === 'dumpsys battery') return '  AC powered: false\n  status: 2\n  level: 85\n';
+    if (line === 'cmd uimode night') return 'Night mode: no\n';
+    if (line === 'settings get global wifi_on') return '1\n';
+    log.push(line);
+    return '';
+  });
+  log.length = 0;
+  assert.deepEqual(
+    [await settings.volume.get(), await settings.brightness.get(), await settings.battery.get(), await settings.dark_mode.get(), await settings.wifi.get()],
+    [40, 50, '85%, charging', 'off', 'on'],
+  );
+  await settings.volume.set(100);
+  await settings.brightness.set(100);
+  await settings.wifi.set('off');
+  await settings.media.set('previous');
+  await settings.page.set('bluetooth');
+  assert.deepEqual(log, [
+    'cmd media_session volume --stream 3 --set 15',
+    'settings put system screen_brightness_mode 0; settings put system screen_brightness 255',
+    'svc wifi disable',
+    'input keyevent 88',
+    'am start -a android.settings.BLUETOOTH_SETTINGS',
+  ]);
+});
+
+test('live talk: what a click, a drag or typed text really landed on comes back, and how it stood before and after', async () => {
+  const { state, run } = livePc();
+  state.hits = ['Slider\tVolume\t45%\t45%', 'Button\tClose\u0007 all\t\tgone', 'Edit\tSearch\t\t', ''];
+  const steps = [{ action: 'drag', x: 1, y: 1, toX: 2, toY: 2 }, { action: 'click', x: 5, y: 5 }, { action: 'type', text: 'a' }, { action: 'click', x: 9, y: 9 }];
+  const seen = await run({ id: 'a', runId: 'talk', pace: 'fast', steps });
+  assert.deepEqual([seen.done, seen.hits], [4, [
+    { step: 1, role: 'Slider', name: 'Volume', before: '45%', now: '45%' },
+    { step: 2, role: 'Button', name: 'Close all', now: 'gone' },
+    { step: 3, role: 'Edit', name: 'Search' },
+  ]]);
+  state.hits = ['CheckBox\tWi-Fi\toff\ton'];
+  assert.deepEqual((await run({ id: 'b', runId: 'talk', action: 'click', x: 5, y: 5 })).hits, [{ step: 1, role: 'CheckBox', name: 'Wi-Fi', before: 'off', now: 'on' }], 'one step alone, too');
+  state.hits = ['CheckBox\tWi-Fi\ton\toff'];
+  assert.equal((await run({ id: 'c', action: 'click', x: 5, y: 5, remote: true })).hits, undefined, 'the user sees for themselves');
+});
+
+test('controls tell how they stand: a slider in percent, a switch on or off', () => {
+  const rows = parseControlsTsv('Slider\tVolume\t700\t840\t200\t20\t45%\nButton\tSave\t10\t10\t50\t20\t\n');
+  assert.deepEqual(rows.map((c) => [c.name, c.state]), [['Save', undefined], ['Volume', '45%']]);
+});
+
+test('live talk: looking for controls works among other steps, and a device that cannot do it says so', async () => {
+  const { run } = livePc();
+  const seen = await run({ id: 'a', runId: 'talk', pace: 'fast', steps: [{ action: 'find_ui', query: 'save' }, { action: 'controls' }, { action: 'click', x: 440, y: 315 }] });
+  assert.deepEqual([seen.done, seen.error, seen.matches[0].name, seen.controls[0].state], [3, '', 'Save', '45%']);
+  const phone = createRunner({ screen: { width: 10, height: 10 }, cursor: async () => null, screenshot: async () => ({ image: 'PICTURE' }) }, () => {});
+  for (const action of ['find_ui', 'controls', 'installed_apps']) await assert.rejects(phone({ action, query: 'x' }), /cannot list/, action);
 });

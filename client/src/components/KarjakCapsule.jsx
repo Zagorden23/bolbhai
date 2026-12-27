@@ -23,6 +23,7 @@ import { BrandName } from './Logo.jsx';
 import VoiceWaveform from './VoiceWaveform.jsx';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
+import { hidesScreen } from '../lib/deviceControl.js';
 import { blindfold, setBlindfold } from '../lib/liveScreen.js';
 import { startTalk } from '../lib/voice.js';
 
@@ -39,6 +40,7 @@ const tellStage = (detail) => window.dispatchEvent(new CustomEvent('bb:live', { 
 /** The screen as the voice sees it, small. `screen` is a new object for every picture. */
 function LiveView({ screen, marks }) {
   const ref = useRef(null);
+  const here = hidesScreen(screen.own);
   useEffect(() => {
     const { canvas } = screen || {};
     if (!canvas || !canvas.width || !canvas.height || !ref.current) return;
@@ -48,11 +50,13 @@ function LiveView({ screen, marks }) {
   }, [screen]);
   return (
     <figure className="sd-talk-screen">
-      <div className="sd-talk-view">
-        <canvas ref={ref} role="img" aria-label={`What BolBhai sees: ${screen.name}`} />
-        <KarjakOverlay annotations={marks} />
-      </div>
-      <figcaption>BolBhai sees: {screen.name}</figcaption>
+      {here ? null : (
+        <div className="sd-talk-view">
+          <canvas ref={ref} role="img" aria-label={`What BolBhai sees: ${screen.name}`} />
+          <KarjakOverlay annotations={marks} />
+        </div>
+      )}
+      <figcaption>BolBhai sees: {here ? 'this screen' : screen.name}</figcaption>
     </figure>
   );
 }
