@@ -34,6 +34,9 @@ const spoken = ({ type, items, properties, ...rest }) => ({
   ...(properties && { properties: Object.fromEntries(Object.entries(properties).map(([k, v]) => [k, spoken(v)])) }),
 });
 
+/** A tool of the chat, for the voice. Without `behavior` the voice waits for its answer before it says anything about it. */
+const fromChat = (name) => ({ name, description: TOOL_SPECS[name].description, parameters: spoken(TOOL_SPECS[name].parameters) });
+
 const TOOLS = [
   {
     name: 'computer',
@@ -49,11 +52,8 @@ const TOOLS = [
           items: {
             type: 'OBJECT',
             properties: {
-              action: { type: 'STRING', enum: ['click', 'double_click', 'right_click', 'move', 'drag', 'type', 'key', 'scroll', 'open', 'wait', 'monitor', 'controls', 'find_ui', 'installed_apps', 'setting'] },
+              action: { type: 'STRING', enum: ['click', 'double_click', 'right_click', 'move', 'drag', 'type', 'key', 'scroll', 'open', 'wait', 'monitor', 'controls', 'find_ui', 'installed_apps'] },
               target: { type: 'STRING', description: 'In a few English words, what you point at or what the step does, such as "search box", "Send button", or for find_ui / installed_apps the exact app or UI name to verify.' },
-              setting: { type: 'STRING', enum: ['volume', 'mute', 'brightness', 'dark_mode', 'wifi', 'bluetooth', 'battery', 'media', 'page', 'lock'], description: 'For action=setting: direct native OS setting (NEVER drag sliders or click Quick Settings icons for these!).' },
-              value: { type: 'STRING', description: 'For action=setting: "0"-"100" for volume/brightness, "on"/"off"/"toggle" for mute/dark_mode/wifi/bluetooth, "play_pause"/"next"/"previous" for media, Settings page name for page, or "on" for lock. Leave out to read only.' },
-              change: { type: 'NUMBER', description: 'For action=setting (volume or brightness): relative step in percentage points, e.g. 15 or -15.' },
               x: { type: 'NUMBER', description: '0-1000 from the left edge of the newest picture. For click, move, drag, scroll and type (which then clicks there first).' },
               y: { type: 'NUMBER', description: '0-1000 from the top edge.' },
               to_x: { type: 'NUMBER', description: 'drag: where to let go.' },
@@ -73,22 +73,7 @@ const TOOLS = [
       required: ['steps'],
     },
   },
-  {
-    name: 'device_control',
-    behavior: 'NON_BLOCKING',
-    description:
-      'Directly read or change native OS settings on the user\'s connected computer or Android phone WITHOUT touching the mouse or screen, with exact verified before → after readback. ALWAYS call this instead of dragging sliders or clicking taskbar icons for volume/sound, mute/unmute, brightness, dark mode, Wi-Fi, Bluetooth, battery, media playback (play/pause, next, previous), opening a Settings page, or locking the device.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        setting: { type: 'STRING', enum: ['volume', 'mute', 'brightness', 'dark_mode', 'wifi', 'bluetooth', 'battery', 'media', 'page', 'lock'] },
-        value: { type: 'STRING', description: '"0"-"100" for volume/brightness (100 = full/max), "on"/"off"/"toggle" for switches, "play_pause"/"next"/"previous" for media, page slug for page, "on" for lock. Omit to read.' },
-        change: { type: 'NUMBER', description: 'Relative percentage change for volume or brightness (e.g. 15 or -20).' },
-        device: { type: 'STRING', description: 'Only for another device than the one you see.' },
-      },
-      required: ['setting'],
-    },
-  },
+  fromChat('device_control'),
   {
     name: 'finish',
     behavior: 'NON_BLOCKING',
@@ -143,7 +128,7 @@ const TOOLS = [
     description: 'Look something up on the live web: news, prices, scores, weather, opening hours, the address of a website, anything recent or that you are not sure about. The user sees the links on the screen.',
     parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' } }, required: ['query'] },
   },
-  ...VOICE_FINDERS.map((name) => ({ name, description: TOOL_SPECS[name].description, parameters: spoken(TOOL_SPECS[name].parameters) })),
+  ...VOICE_FINDERS.map(fromChat),
   {
     name: 'save_memory',
     description: 'Remember a lasting fact or preference when the user asks for it or shares something important. Never passwords, codes or card numbers.',
@@ -197,8 +182,8 @@ function screenRules(user, devices) {
     '',
     '## Screens',
     '- You see a screen of the user live, and you can use it with the computer tool, like a person at the mouse and keyboard. The newest picture shows how it looks now. Without a picture you see nothing: never describe a screen that you have not seen.',
-    '- When the user asks for something there, do it yourself, step by step, until it is really done: check the newest picture after every call. Speak one short sentence when you begin and one when it is done, and nothing in between. Saying that you do something does not do it: only the computer or device_control tool does. When the newest picture or measured reading shows that everything is done, call finish, and never say so before that.',
-    '- ALWAYS use `device_control` (or computer action `setting`) for volume/sound, mute/unmute, brightness, dark mode, Wi-Fi, Bluetooth, battery, media playback, opening Settings pages, or locking. NEVER try to drag taskbar volume/brightness sliders or click Quick Settings icons for these! Report ONLY the exact verified `before -> now` reading returned by the device. If the device reports `NOT REACHED` or a click/drag `hit` reports `state UNCHANGED`, NEVER claim it succeeded and NEVER randomly click other spots on screen — state honestly what happened and ask or use the native setting tool.',
+    '- When the user asks for something there, do it yourself, step by step, until it is really done: check the newest picture after every call. Speak one short sentence when you begin and one when it is done, and nothing in between. Saying that you do something does not do it: only a tool does. When the newest picture shows that everything is done, call finish, and never say so before that.',
+    '- When a result says that something did not work or stands UNCHANGED, it is not done: say so honestly, and never click around at random to make up for it. Then try one other way, or ask.',
     '- NEVER guess small text or list rows (especially in Windows Control Panel, Programs and Features, or Settings → Installed apps). Before clicking or uninstalling ANY app by name, FIRST call computer with action `installed_apps` (text = app name) to verify the exact installed app name, and use `find_ui` (text = verified app name) to get its exact verified 0-1000 coordinates (or `look_closer` to zoom in). If the requested app is NOT found, tell the user clearly — NEVER click or uninstall a different app!',
     '- When they ask where something is, what it is or how to do it, always call show_on_screen first, with a mark on the very place, and then explain it in one or two sentences. Words alone, such as "at the top left", are not enough. Leave the clicking to them.',
     '- Use open for apps and websites. When a page cannot be reached, find its right address with web_search and open that one, before you say that it does not work. Click into a field before you type, or give the place with the text. Look whether the field already has text in it: the new text is added to it, unless you set replace.',

@@ -255,6 +255,15 @@ export function liveScreen(onPicture) {
       } else if (source && !cloud && !source.look && !res.stopped && !res.image && !res.parts) await picture();
       return res;
     },
+    /** Sets or reads something of a device itself, such as its volume. That needs no picture, and the one on show stays. */
+    async set({ device: name = '', ...body }) {
+      if (!status) await load();
+      const target = name || !source || source.look ? pickScreen(status, name) : source;
+      if (!target) return { error: name ? `No connected device is called "${name}".` : 'No device of the user is connected. Tell them to connect one in Karjak Live, under My Computer.' };
+      return post('/voice/act', { ...body, device: target.id });
+    },
+    /** What the device in use is: 'phone' or 'computer'. */
+    kind: () => ((source?.own || pickScreen(status)?.own)?.platform === 'android' ? 'phone' : 'computer'),
     /** One part of the screen (0-1000), as sharp as it gets. */
     async zoom(area) {
       if (!pictureAt) return '';

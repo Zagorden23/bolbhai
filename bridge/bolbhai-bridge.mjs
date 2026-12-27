@@ -1987,7 +1987,7 @@ export async function linuxBackend(run = exec) {
       },
       brightness: {
         get: async () => Number(/(\d+)%/.exec(await tool('brightnessctl', 'brightnessctl', '-m'))?.[1]),
-        set: async (value) => tool('brightnessctl', 'brightnessctl', 'set', `${percent(value)}%`),
+        set: async (value) => tool('brightnessctl', 'brightnessctl', 'set', `${Math.max(1, percent(value))}%`),
       },
       dark_mode: {
         get: async () => (/dark/.test(await tool('gsettings', 'libglib2.0-bin', 'get', 'org.gnome.desktop.interface', 'color-scheme')) ? 'on' : 'off'),

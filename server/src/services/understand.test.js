@@ -74,9 +74,44 @@ test('16-class UnderstandNet v3 routes native device controls (including typos &
     'awaz full kar do laptop ka',
     'সাউন্ড একদম ফুল করে দাও',
     'ब्राइटनेस कम करो',
+    'set volume to 80%',
+    'mute my pc',
+    'unmute speakers',
+    'brigtness kam karo',
+    'check battery percentage',
+    'pause the music',
+    'lock my computer',
+    'সাউন্ড ফুল করে দাও',
+    'आवाज़ फुल कर दो',
   ]) {
     const got = understand(text);
     assert.equal(got?.kind, 'device', `${text} -> ${got?.kind}`);
   }
   assert.match(hintFor('increse thr sevice sound fully', every), /device_control/);
+});
+
+test('stopping the music or skipping a song is for the device, asking for a song is not', () => {
+  const kinds = (list) => Object.fromEntries(list.map((text) => [text, understand(text)?.kind]));
+  const all = (list, kind) => Object.fromEntries(list.map((text) => [text, kind]));
+  const device = [
+    'stop the music', 'gaana band karo', 'music rok do', 'gaan bondho koro', 'gaan ta thamiye dao', 'गाना रोक दो', 'म्यूजिक बंद कर दो', 'ভিডিওটা থামিয়ে দাও', 'গানটা বন্ধ করো',
+    'agla song lagao', 'porer gaan ta chalao', 'pichla gaana lagao', 'ager gaan ta dao', 'अगला गाना लगाओ', 'पिछला वीडियो चलाओ', 'পরের ভিডিওটা চালাও', 'আগের গানটা চালাও',
+  ];
+  const play = ['kishore kumar ka gaana chalao', 'ekta notun gaan chalao', 'play a song by shreya ghoshal', 'नया गाना सुनाओ', 'একটা পুরনো দিনের গান শোনাও', 'play the video of the last match'];
+  assert.deepEqual(kinds(device), all(device, 'device'));
+  assert.deepEqual(kinds(play), all(play, 'play'));
+  const none = [
+    'give me ideas for my next video', 'suggest a title for my next video', 'edit my next song lyrics', 'write a song about the previous song', 'play non stop music', 'non-stop music chalao',
+    'how do i stop the video from buffering', 'mere agle video ke liye title do', 'আমার পরের ভিডিওর জন্য আইডিয়া দাও', 'আগের গানটার নাম কী ছিল', 'मेरे अगला वीडियो के लिए आइडिया दो',
+  ];
+  assert.deepEqual(none.filter((text) => /device_control/.test(hintFor(text, every))), []);
+});
+
+test('a sentence that only mentions a sound, a screen or a battery is no order to the device', () => {
+  const others = [
+    'what is a battery made of', 'why does my laptop battery drain so fast', 'laptop under 50000 with good screen', 'best phone under 15000 with good battery', 'who is the speaker of up assembly',
+    'mute the class group on whatsapp', 'make a page where visitors can toggle dark mode', '5 papers on wifi security and how to check it', 'set a photo of my dog as my screen wallpaper',
+    'give me the full audio book of the alchemist', 'bluetooth kaise kaam karta hai', 'amar phone er charge taratari sesh hoy keno', 'बैटरी का आविष्कार किसने किया', 'ফোনের চার্জ তাড়াতাড়ি শেষ হয় কেন',
+  ];
+  assert.deepEqual(others.filter((text) => /device_control/.test(hintFor(text, every))), []);
 });

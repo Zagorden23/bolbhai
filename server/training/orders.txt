@@ -36,6 +36,9 @@
 @folder = downloads | documents | desktop | pictures | videos | the d drive | c drive | e drive | my games folder | college folder | the usb drive
 @file = resume | assignment | aadhaar card pdf | marksheet | project report | photos | screenshots | old movies | setup files | invoice | thesis | passport scan | zip files | excel sheet | notes | certificates | wallpaper | gta folder | mp4 files
 @do = check my orders | download my ticket | see my marks | reply to the last mail | change my photo
+@gadget = phone | mobile | laptop | tablet | smart watch | earbuds | headphones | speaker | monitor | tv | power bank | router
+@spec = long battery life | a big display | a bright screen | loud speakers | fast charging | clear sound | a 120hz display | good wifi range
+@budget = 8000 | 12000 | 20000 | 30000 | 45000 | 70000 | 1 lakh
 
 [papers]
 {find|give|get|show|send|search} me @n {good |latest |recent |top |}{research papers|papers|journal articles|studies} {on|about} @topic{ from @year| after @year| with links|}
@@ -55,6 +58,7 @@ amar {thesis|project|assignment} er jonno @topic er {paper|research paper} lagbe
 @pub {theke|er} @topic niye {paper|article} dao
 @topicbn {নিয়ে|সম্পর্কে|এর উপর} {কিছু |নতুন |৫টা |ভালো |}{গবেষণাপত্র|রিসার্চ পেপার|গবেষণা|জার্নাল আর্টিকেল} {দাও|খুঁজে দাও|লাগবে|চাই|দিন}
 আমার {প্রজেক্টের|থিসিসের} জন্য @topicbn নিয়ে {রিসার্চ পেপার|গবেষণাপত্র} লাগবে
+{papers|research articles|studies} {on|about} {noise levels in cities|display technology|wireless networks|light pollution|hearing loss|fast charging}
 
 [file]
 {download|get|find|send} {me |}{the |a |}@class @subject {notes|book|syllabus|question paper|textbook}{ pdf| in pdf|}
@@ -83,6 +87,7 @@ amar {thesis|project|assignment} er jonno @topic er {paper|research paper} lagbe
 @topicbn নিয়ে একটা {পিপিটি|পিডিএফ|প্রেজেন্টেশন} {দাও|ডাউনলোড করে দাও|লাগবে}
 {গল্পের বই|উপন্যাস|ফর্ম|সিলেবাস} এর পিডিএফ {নামিয়ে দাও|দাও|চাই}
 {এই বইটার|গল্পের বইটার|উপন্যাসটার|বইয়ের|কবিতার বইটার} পিডিএফ {দাও|নামিয়ে দাও|লাগবে|চাই}
+{light|electricity|waves|magnetism} chapter {notes|question bank|solutions} {@class|for @class} {pdf|download}
 
 [play]
 {play|put on|start|can you play|please play|i want to hear} {the song |}@song{ on youtube| song| by @singer| for me|}
@@ -107,6 +112,10 @@ youtube e @song {chalao|dekhao|khulo|play koro}
 {অরিজিৎ সিং|হেমন্ত মুখোপাধ্যায়|অনুপম রায়|লতা মঙ্গেশকর|কিশোর কুমার|মান্না দে|শ্রেয়া ঘোষাল} এর {@song |}{গান|গানটা|একটা গান} {চালাও|শোনাও|বাজাও|চালিয়ে দাও}
 {হেমন্ত|কিশোর কুমার|অরিজিৎ সিং|অনুপম রায়|লতা মঙ্গেশকর} এর {পুরনো |সেরা |বিখ্যাত |}{রবীন্দ্রসঙ্গীত|আধুনিক গান|সিনেমার গান|গানটা} {চালাও|বাজাও|শোনাও}
 ইউটিউবে {গান|রবীন্দ্রসঙ্গীত|নাটক|একটা ভিডিও} {চালাও|দেখাও}
+play {a |some |}{loud|soft|slow|sad|relaxing|full bass} {song|songs|music|track|beats}{ by @singer| for sleeping| for the gym|}
+play {the |}sound of {the sea|birds|a train|thunder|a flute}
+{tez|dheema|full bass wala|dj wala} {gaana|song|music} {chalao|lagao|sunao}
+{khub jore|aste|dj} {gaan|music} {chalao|shonao|bajao}
 
 [web]
 {what is|what's|whats|tell me|check} the {current |latest |today's |}@fact{ in @city| today| right now|}
@@ -140,6 +149,17 @@ ajker {khobor|news|khela|petrol er dam} {ki|bolo|dao|dekhao|koto}
 {what time|when} {does|is} the {train|bus|flight} {from @city to @city|between @city and @city} {leave|depart|arrive|run}
 {howrah|sealdah|kolkata} {theke|thake|to} {puri|goa|patna|jaipur} {train|bus} {er somoy|er time|schedule|timing} {koto|batao|bolo|ki}
 {amar} {school|college|office} {theke} {@city} {jabar} {train|bus} {er time|timing} {lagbe|batao|koto}
+{best|good|top 5|cheap|which is the best} @gadget {under|below|within} {rs |}@budget{ with @spec| having @spec| for students|}
+{compare|review of|specs of} {samsung|redmi|realme|oneplus|hp|dell|boat|jbl} @gadget {battery|display|sound quality|screen size|charging speed}
+{cost|rate|price} of {a new |a |}@gadget {battery replacement|screen repair|display|charger|stand}{ in india| near me| in @city|}
+@budget {ke andar|tak|ke niche} {sasta|badhiya|accha} @gadget {dikhao|konsa hai|batao}{ jiska display bada ho| jiski awaz saaf ho| jo jaldi charge ho|}
+@gadget {ki battery|ka screen|ka speaker|ka charger} {badalne ka|theek karne ka} {kharcha|rate} {kitna lagega|batao}
+@budget {er moddhe|takar moddhe|er niche} {sosta|bhalo} @gadget {dekhao|konta kinbo|bolo}{ jar display boro| jar awaj porishkar| ja taratari charge hoy|}
+@gadget er {battery|display|charger|speaker} {bodlate|sarate} koto {lagbe|khoroch hobe|taka lage}
+{नया|सस्ता|बढ़िया} {फोन|लैपटॉप|स्पीकर|टैबलेट|ईयरफोन|टीवी} {@budget तक |}{बड़े डिस्प्ले वाला|साफ आवाज वाला|जल्दी चार्ज होने वाला|} {दिखाओ|बताओ|कौन सा लूं}
+{फोन|लैपटॉप|टैबलेट|टीवी} की {स्क्रीन|बैटरी|डिस्प्ले} {बदलने|ठीक कराने} का {खर्च|रेट} {कितना है|बताओ}
+{নতুন|সস্তা|ভালো} {ফোন|ল্যাপটপ|স্পিকার|ট্যাবলেট|ইয়ারফোন|টিভি} {@budget টাকার মধ্যে |}{দেখাও|কোনটা কিনব|বলো}
+{ফোনের|ল্যাপটপের|ট্যাবলেটের|টিভির} {স্ক্রিন|ব্যাটারি|ডিসপ্লে} {বদলাতে|সারাতে} কত {খরচ|টাকা লাগবে|লাগে}
 
 [weather]
 {what is|what's|tell me|check|give me|fetch} the {current |live |accurate |today's |}{weather|weather data|temperature|forecast|humidity|air quality|aqi|rain forecast} {of my location|at my location|in my current location|here|right now|today}
@@ -253,6 +273,11 @@ in @app {make a new file|bold the first line|insert a table|draw a circle|open a
 {সাউন্ড|ভলিউম|ব্রাইটনেস} {ফুল করো|বাড়াও|কমাও|মিউট করো|আনমিউট করো}
 {ডার্ক মোড|লাইট মোড|ওয়াইফাই|ব্লুটুথ} {চালু করো|বন্ধ করো|অন করো|অফ করো|চালু করে দাও|বন্ধ করে দাও}
 {ব্যাটারি কত|ব্যাটারি কত শতাংশ আছে|ব্যাটারি চেক করো|কম্পিউটার লক করো|স্ক্রিন লক করো|মিউজিক পজ করো|পরের গান দাও}
+{stop|turn off} the {music|song|video|playback}{ please| now| on @pc|}
+{gaana|music|song|video} {roko|rok do|band karo|pause karo}
+{agla|pichla} {gaana|song|video} {lagao|chalao|laga do}
+{gaan|music|video} {ta |}{thamao|thamiye dao|bondho koro|pause koro}
+{porer|ager} {gaan|video} {ta |}{chalao|dao|lagao}
 
 [myfiles]
 {find|locate|search for|look for|where is|where are} my @file {in|on} {@folder|@pc|my hard disk}
@@ -279,6 +304,7 @@ amar @file {ta |gulo |}{kothay|kothay ache|khuje dao|khoje dao} {pc te|laptop e|
 {ডাউনলোড|ডেস্কটপ|ডকুমেন্টস|ডি ড্রাইভ|সি ড্রাইভ} {ফোল্ডার থেকে|থেকে} {পুরনো ফাইল|ছবি|ভিডিও} {মুছে দাও|সরিয়ে দাও|ডিলিট করো}
 {ডাউনলোড|ডেস্কটপ|ডি ড্রাইভ|ই ড্রাইভ} {ফোল্ডারে|এ} {কী কী আছে|কোন ফাইল আছে} {দেখাও|বলো|}
 {ডাউনলোডের|ডেস্কটপের|সি ড্রাইভের} {গেমের|কাজের|ভিডিওর} {ফোল্ডার|ফাইল} খোলো
+{find|where is} the {voice note|ringtone|audio clip|screen recording|battery report} {in|on} {@folder|@pc}
 
 [account]
 {check|open|show|read} my @acc {messages|notifications|inbox|account|orders|feed|profile}
@@ -336,6 +362,12 @@ amar {dokan|school|project|channel|biye} er jonno {website|poster|card|app|page}
 @topic niye {ekta |}{project report|chart|poster|website} {banao|toiri kore dao}
 {একটা |}{সুন্দর |সহজ |}{ওয়েবসাইট|গেম|অ্যাপ|পোস্টার|ক্যালকুলেটর|ড্যাশবোর্ড|কার্ড|চার্ট|টাইমার} {বানাও|বানিয়ে দাও|তৈরি করো|তৈরি করে দাও}
 আমার {দোকানের|স্কুলের|প্রজেক্টের} জন্য {ওয়েবসাইট|পোস্টার|পেজ} {বানাও|বানিয়ে দাও}
+{make|create|design|build} {me |}{a |}{landing page|app|logo|web page|game|portfolio site} {with|that has} {a dark theme|a light theme|a mute button|a brightness slider|a battery icon|sound effects|full screen pictures|a volume bar}
+{make|write|create} {a |}{poster|slide|banner|short video script} {about|on|against} {noise pollution|screen addiction|loud horns|battery waste|light festivals}
+{code|give me code for|program} {a |}{video player|battery meter|sound meter|screen lock page|dark light switch} in {html|javascript|python|react}
+{dark theme|battery icon|sound effect|volume button} {wala|wali} {website|app|page|game} {banao|bana do}
+{ডার্ক থিমের|ব্যাটারি আইকনওয়ালা|সাউন্ড এফেক্ট দেওয়া} {একটা |}{অ্যাপ|গেম|পেজ} {বানাও|তৈরি করো|বানিয়ে দাও}
+{look on|search|check} {wikipedia|google|youtube|the web} for @topic{,|} {and then|then|after that} {make|prepare|create|build} {a |}{presentation|report page|chart|poster|slide show|ppt|infographic}
 
 [talk]
 {explain|what is|define|tell me about|describe} @concept{ in simple words| with an example| briefly| for a kid|}
@@ -368,6 +400,32 @@ amar {dokan|school|project|channel|biye} er jonno {website|poster|card|app|page}
 {छुट्टी के लिए|बुखार के लिए|दो दिन की छुट्टी का} {प्रार्थना पत्र|आवेदन पत्र|एप्लीकेशन} {लिखो|लिख कर दो|बताओ}
 {ছুটির জন্য|জ্বরের জন্য|বন্ধুর জন্মদিনের} {দরখাস্ত|আবেদনপত্র|শুভেচ্ছা বার্তা|চিঠি} {লেখো|লিখে দাও}
 {im bored|i feel stuck|help me think|give me a pep talk|how do i stay focused}
+{what is|define|explain|tell me about} {loudness|pitch|frequency|the intensity of light|an echo|refraction|a battery cell|a touch screen|an led|fibre optics|radio waves|a wifi router|night vision|static electricity}{ in simple words| in science| for class 8| with an example|}
+how {do|does} {a microphone|batteries|an led|speakers|a router|an echo|touch screens|our ears|a tv remote|a dynamo} {work|store energy|get hot|make noise|send signals}
+why {is|does|do} my {phone|mobile|tablet|computer|tv} {heating up|get hot|so slow|charge slowly|make a strange noise|hang so often|restart by itself}
+{tips|some advice|good ways} {to|for} {make a battery last longer|protect my eyes from the screen|reduce screen time|sleep in a noisy room|speak louder on stage|clean a dirty display}
+{is it|can it be} {safe|harmful|dangerous} to {sleep near a wifi router|listen to loud music|sit close to the tv|keep a laptop plugged in|use earphones all day|read in dim light}
+who {invented|discovered|made} the {light bulb|telephone|radio|loudspeaker|electric motor|computer mouse|first mobile phone|laser}
+{suggest|think of|i need|help me find} {a name|some ideas|a theme|a topic|a good title} for {my|our} {next|upcoming|first|previous} {presentation|project|blog post|event|class|vlog|short film|album}
+{my|the|our} {next|previous|last} {lesson|exam|topic|teacher|trip|semester|match|meeting} {was easy|was boring|will be tough|went well|made me happy|was a waste of time}
+how {to|can i|do i} {increase|improve|raise|reduce|lower|boost} my {confidence|marks|weight|blood pressure|stress|typing speed|memory|sales|electricity bill|attendance|fever}
+how {to|can i|do i} {stop snoring|stop hiccups|stop the tap from leaking|stop my phone addiction|lock a suitcase|open a jammed door|turn off my thoughts at night|skip breakfast safely}
+{meaning of|another word for|opposite of} {dim|bright|silent|loud|dark|noisy|toggle|volume}{ in hindi| in bengali| in english|}
+{battery|led|transformer|inverter|router|microphone|loudspeaker} {kya hai|kaise kaam karta hai|ka kaam kya hai|kitne prakar ke hote hai}
+{mera|meri} {phone|laptop|mobile|tv} {garam kyu hota hai|itna slow kyu hai|charge kyu nahi hota|baar baar band kyu ho jata hai|hang kyu hota hai}
+{aankh|kaan|battery|screen} {ko kharab hone se kaise bachaye|ka khayal kaise rakhe|saaf kaise kare}
+{roshni|prakash|dhwani|awaz} {kya hoti hai|kaise banti hai|kaise failti hai}
+amar {phone|laptop|mobile|tv} {garam hoy keno|eto slow keno|charge hoy na keno|bar bar bondho hoye jay keno|hang kore keno}
+{battery|router|speaker|led|microphone} {ki jinis|ki kaje lage|koto prokar|er kaj ki} {bujhiye dao|bolo|}
+{alo|shobdo|protiddhoni|bidyut} {kake bole|ki|koto prokar} {bolo|bujhiye dao|}
+{प्रकाश|ध्वनि|प्रतिध्वनि|बैटरी|लाउडस्पीकर|राउटर|एलईडी} {क्या है|किसे कहते हैं|के प्रकार बताओ|का उपयोग बताओ}
+मेरा {फोन|लैपटॉप|मोबाइल|टीवी} {गरम क्यों होता है|इतना धीमा क्यों है|चार्ज क्यों नहीं होता|बार बार बंद क्यों हो जाता है}
+{टेलीफोन|रेडियो|बल्ब|कंप्यूटर|टेलीविजन} {किसने बनाया|की खोज किसने की|कब बना}
+{আলো|প্রতিধ্বনি|লাউডস্পিকার|রাউটার|বিদ্যুৎ|এলইডি} {কী|কাকে বলে|কয় প্রকার|কী কাজে লাগে}
+আমার {ফোন|ল্যাপটপ|মোবাইল|টিভি} {গরম হয় কেন|এত স্লো কেন|চার্জ হয় না কেন|বারবার বন্ধ হয়ে যায় কেন}
+{টেলিফোন|রেডিও|বাল্ব|কম্পিউটার|টেলিভিশন} {কে তৈরি করেন|কবে আবিষ্কার হয়|কে প্রথম বানান}
+{mere|hamare|apne} {agle|pichle|naye} {vlog|gaane|project|channel|reel|short film} {ke liye|ka} {ek |}{accha sa |}{naam|idea|caption|topic} {do|batao|socho}
+amar {porer|notun|ager} {vlog|gaan|project|channel|reel} {er jonno|er} {ekta |}{bhalo |}{naam|idea|caption|topic} {dao|bolo|bhabo}
 
 [calc]
 {what is|whats|calculate|compute|how much is|solve} {25 + 37|340 / 8|12 * 19|15% of 2400|7 to the power 5|the square root of 1764|99 - 47.5|3/4 + 5/6|45 percent of 900|2x + 5 = 17|the factorial of 12}
@@ -393,6 +451,10 @@ amar {dokan|school|project|channel|biye} er jonno {website|poster|card|app|page}
 {30|45|60} दिन {बाद|पहले} {कौन सी तारीख|क्या तारीख} होगी {15 मार्च|24 दिसंबर|आज} से
 {৩০|৪৫|৬০} দিন {পরে|আগে} {কোন তারিখ|কত তারিখ} হবে {২৪ ডিসেম্বর|১ জানুয়ারি|আজ} থেকে
 {if i invest|if i put} {500|1000|5000} {per month|a month|every month} at {10|12|8.5} {percent|%} for {5|10|15} years {how much will i have|what is the return|kitna milega}
+{find|calculate|what is} the volume of {a cube|a box|a cone|a tank|a room} {of side 5 cm|with height 12 and radius 4|8 by 6 by 3|of side 9 m}
+if {the battery|my laptop|a phone} {drops|uses|charges} {4|8|12} percent {in an hour|every 10 minutes|per hour} {how much in 5 hours|when is it empty|when is it full}
+{ek |}{ghan|dibba|tanki} jiski bhuja {5|8|12} cm hai uska {aaytan|volume} {kitna hai|nikalo}
+{५ सेमी|12 सेमी|7 मीटर} त्रिज्या वाले गोले का आयतन {निकालो|बताओ|कितना है}
 
 [remind]
 remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorrow at @time|every @day}{ to @todo|}
@@ -411,6 +473,11 @@ remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorro
 {alarm|reminder} {lagao|dao|set koro} {kal sokal 6 tar|bikel 5 tar|@time}
 {আমাকে |}{কাল|রোজ|প্রতিদিন|আজ রাতে|প্রতি সোমবার} {সকাল ৬টায়|বিকেল ৫টায়|রাত ৯টায়} {মনে করিয়ে দিও|ডেকে দিও|রিমাইন্ডার দিও|মনে করিয়ে দেবে}
 {প্রতিদিন|রোজ সকালে|প্রতি শুক্রবার} আমাকে {খবর|আবহাওয়া|একটা উক্তি} {পাঠাবে|পাঠিও|দিও}
+{remind me to|set an alarm to} {plug in the laptop|charge the power bank|switch off the geyser|lock the main gate|turn off the ac|turn off the lights} {at @time|on @day|in 20 minutes}
+{power bank|laptop|geyser|pump} {charge karne|band karne|on karne} ki yaad {dilana|dila dena} {@time pe|kal subah|raat ko}
+{geyser|pump|main gate|power bank} {bondho korte|on korte|charge dite} mone koriye {dio|debe} {@time e|kal sokale|rate}
+{गीजर|पंप|मेन गेट} बंद करने की याद {दिलाना|दिला देना} {रात 10 बजे|सुबह 6 बजे|आधे घंटे में}
+{গিজার|পাম্প|মেন গেট} বন্ধ করতে মনে করিয়ে {দিও|দেবে} {রাত ১০টায়|সকাল ৬টায়|আধ ঘণ্টা পরে}
 
 [remember]
 {remember|keep in mind|note|save|memorize} that {my birthday is on 5 june|i live in @city|i am vegetarian|my name is rohan|i study in @class|my exam is in march|my dog is called bruno|i hate long answers}
@@ -431,6 +498,7 @@ remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorro
 {yaad rakhna|yaad rakho|save kar lo} {ki |}{main @class me padhta hu|mera subject @subject hai|main @city se hu|mujhe @singer ke gaane pasand hai|mera project @topic par hai}
 {মনে রাখবে|মনে রেখো|মনে রাখো|নোট করো} {যে |}{আমি কলকাতায় থাকি|আমার জন্মদিন ৫ জুন|আমার নাম রোহন|আমি নিরামিষ খাই|আমার বাদামে অ্যালার্জি আছে|আমি @class এ পড়ি|আমি @citybn থাকি}
 {এখন থেকে|সব সময়|এরপর থেকে} {বাংলায়|সহজ ভাষায়|সংক্ষেপে|পয়েন্ট করে} উত্তর {দেবে|দিও}
+{remember|note|keep in mind} that {my laptop has a cracked screen|my tablet is five years old|my speaker is a jbl|i use a mac at work|my monitor is 27 inch|i like low light at night|loud sounds give me a headache}
 
 [other]
 {yes|yeah|ok|okay|sure|no|nope|yes do it|go ahead|continue|carry on|do it|please do|not now|leave it|stop|cancel|wait|again|try again|once more}

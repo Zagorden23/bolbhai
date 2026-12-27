@@ -1,4 +1,5 @@
 import { newRunId } from './api.js';
+import { deviceOrder } from './deviceOrder.js';
 import { matchInstant } from './instantCommands.js';
 import { spokenLanguageOf } from './languageId.js';
 
@@ -14,6 +15,7 @@ const MAX_CALLS = 40;
 const MAX_IDLE = 3; // calls in a row that change nothing on the screen
 const QUESTION_MS = 85_000; // the server forgets a held step after 90 seconds
 const WATCH_MS = 10 * 60_000;
+const TWICE_MS = 8000; // the same call again without a new word of the user is a slip of the voice
 
 const set = (words) => new Set(words.split(' '));
 const YES = set('yes yeah yep yup sure ok okay okey alright fine correct confirm confirmed agreed ahead do send haan han hanji ji theek thik bilkul kar karo karna bhej bhejo हाँ हां जी ठीक बिल्कुल बिलकुल कर करो भेज भेजो hyan hyaan হ্যাঁ হাঁ ঠিক কর করো করুন পাঠাও পাঠান sí si claro oui ja sim da はい 是 好 네');
@@ -56,15 +58,8 @@ export function requiresSave(text) {
   const s = String(text || '').trim();
   return Boolean(s && ASKS_TO_SAVE.test(s) && !LEAVES_UNSAVED.test(s));
 }
-const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', move: 'Point at', drag: 'Drag', type: 'Type into', key: 'Press', scroll: 'Scroll', open: 'Open', wait: 'Wait', monitor: 'Look at monitor', controls: 'Read controls', find_ui: 'Find UI element', installed_apps: 'List installed apps', setting: 'Device setting' };
-const describe = ({ action, target, text, setting, value, change }) => {
-  if (action === 'setting' && setting) {
-    if (change) return `${change > 0 ? 'Raise' : 'Lower'} ${setting.replace('_', ' ')} by ${Math.abs(change)}%`;
-    if (value !== undefined) return `Set ${setting.replace('_', ' ')} to ${value}`;
-    return `Check ${setting.replace('_', ' ')}`;
-  }
-  return `${DOES[action] || action || ''} ${(['key', 'open', 'monitor'].includes(action) && text) || target || text || ''}`.trim();
-};
+const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', move: 'Point at', drag: 'Drag', type: 'Type into', key: 'Press', scroll: 'Scroll', open: 'Open', wait: 'Wait', monitor: 'Look at monitor', controls: 'Read controls', find_ui: 'Find UI element', installed_apps: 'List installed apps' };
+const describe = ({ action, target, text }) => `${DOES[action] || action || ''} ${(['key', 'open', 'monitor'].includes(action) && text) || target || text || ''}`.trim();
 const RUNNING = { status: 'Running. The next picture shows the result.' };
 
 /**
@@ -81,9 +76,12 @@ export function liveHands({ screen, say, on }) {
   let nextTurn = null; // Google says late that a turn is over, so the answer to news can be the turn after it
   let frameAt = 0;
   let lookedAt = 0;
-  let order = { run: newRunId(), said: '', did: '', calls: 0, idle: 0 };
+  let order = { run: newRunId(), said: '', did: '', calls: 0, idle: 0, stuck: false };
   let latest = ''; // the user's newest sentence
   let fresh = false; // they said something since the last steps
+  let heeded = true; // the voice did something about it
+  let unheeded = ''; // what it only talked about, until it is clear whether that was a plain order
+  let lastSet = null; // the newest setting that was changed: { what, at, answer }
   let active = false; // the voice is in the middle of an order
   let device = ''; // the name of the one it works on
   let busy = null; // steps are being carried out
@@ -114,13 +112,25 @@ export function liveHands({ screen, say, on }) {
     held = question;
     on.ask(question);
   };
+  const note = (did) => did && (order.did += `${order.did && '; '}${did}`);
+  /** What came of a setting, for the voice: `measured`, or why not. */
+  const outcome = ({ error, stopped, dryRun, wouldDo, held: question, settings, settingsSummary }) => {
+    if (error) return { error: `It did not work: ${error}` };
+    if (stopped) return { error: 'The user has stopped it.' };
+    if (dryRun) return { status: `Nothing was done, because this is a dry run. It would have been: ${wouldDo}. Say so, and ask whether to do it for real.` };
+    if (question) return { status: `Nothing was done yet, because it needs the yes of the user: ${question.title}. Ask them in one short question whether to do it, and wait for their answer.` };
+    if (settings?.some(({ reached }) => reached === false)) return { error: `It did not work. The device measured: ${settingsSummary}. Tell the user so.` };
+    return { measured: settingsSummary };
+  };
+  const inWords = ({ measured, error, status }) => (measured ? `The device measured: ${measured}. Tell the user exactly that in one short sentence, and do nothing more for it.` : error || status);
   const rest = () => {
     active = false;
     on.work(null);
   };
 
-  const report = ({ did, error, failed, left, held: question, stopped, rejected, dryRun, wouldDo, matches, apps, controls, settings, settingsSummary, hits, hitSummary, unmoved }, cloud) => {
-    if (did) order.did += `${order.did && '; '}${did}`;
+  const report = ({ did, error, failed, left, held: question, stopped, rejected, dryRun, wouldDo, matches, apps, controls, settings, settingsSummary, hitSummary, unmoved }, cloud) => {
+    note(did);
+    order.stuck = Boolean(unmoved);
     if (stopped) rest();
     else if (dryRun) tell(`Nothing was done, because this is a dry run. You would have done: ${wouldDo || 'the steps'}. Tell the user in one short sentence what would have happened, and ask whether to do it for real.`);
     else if (question) {
@@ -128,17 +138,8 @@ export function liveHands({ screen, say, on }) {
       tell(`This is the screen now. The next step has not happened, because it needs the yes of the user: ${question.title}. Ask them in one short question whether to do it, and wait for their answer.`);
     } else if (rejected) tell('The user said no, so it was not done. Ask in one short sentence what they want instead.');
     else if (error) tell(`${failed ? `"${failed}" did not work, and nothing after it was done` : 'It did not work'}: ${error} This is the screen now.${wish()} Try another way, or tell the user.`);
-    else if (Array.isArray(settings) && settings.length && !left) {
-      const failedSetting = settings.find((s) => s.reached === false);
-      const summary = settingsSummary || settings.map((s) => `${s.setting}: ${s.before ?? '?'} -> ${s.now ?? s.wanted}`).join('; ');
-      if (failedSetting) {
-        order.idle += 1;
-        tell(`Measured directly on the device: ${summary}. That setting did NOT reach what was asked. Tell the user honestly and do NOT claim it worked and do NOT randomly click the screen.${wish()}`, { steps: false });
-      } else {
-        order.idle = 0;
-        tell(`Verified directly on the device: ${summary}. Tell the user this exact measured result in one short sentence and call finish.${wish()}`, { steps: false });
-      }
-    } else if (Array.isArray(apps)) {
+    else if (settings?.length) tell(`${inWords(outcome({ settings, settingsSummary }))}${wish()}`);
+    else if (Array.isArray(apps)) {
       const summary = apps.length
         ? apps.slice(0, 15).map((a) => `${a.name}${a.version ? ` (${a.version})` : ''}`).join(', ')
         : 'NONE FOUND';
@@ -148,19 +149,16 @@ export function liveHands({ screen, say, on }) {
         ? matches.slice(0, 12).map((m) => `[${m.role}] "${m.name}" at (x=${m.cx ?? m.x}, y=${m.cy ?? m.y})`).join('; ')
         : 'NONE VISIBLE ON SCREEN';
       tell(`Verified UI matches in the active window: ${summary}. Use ONLY these exact verified coordinates, or scroll / use the window search box if none matched.${wish()}`);
-    } else if (Array.isArray(controls) && !left && !hitSummary && !hits?.length) {
+    } else if (Array.isArray(controls) && !left && !hitSummary) {
       const summary = controls.length
         ? controls.slice(0, 16).map((c) => `[${c.role}] "${c.name}"${c.state ? ` (${c.state})` : ''} at (x=${Math.round(c.x + c.w / 2)}, y=${Math.round(c.y + c.h / 2)})`).join('; ')
         : 'NONE';
       tell(`Visible controls in the active window: ${summary}.${wish()}`);
     } else {
       const more = { steps: true, delay: cloud ? 600 : 0 }; // the video is a little behind
-      const hitNote = hitSummary ? ` Grounding check: ${hitSummary}.` : '';
-      const stuckHit = Boolean(unmoved) || (Array.isArray(hits) && hits.some((h) => h.before !== undefined && h.now !== undefined && h.before === h.now));
-      if (stuckHit) order.idle += 1;
-      const stuckWarn = stuckHit ? ' WARNING: that control did NOT change — do NOT claim it worked and do NOT click randomly; use device_control for OS settings or try a different verified control.' : '';
-      if (left) tell(`Only the first of your steps are done, and this is the screen now.${hitNote}${stuckWarn}${wish()} Not done yet, because the screen could change before it: ${left}. If it fits this picture, do all of it now, with the places in this picture. Look at each field first: when there is text in it already, type with replace.`, { ...more, left });
-      else tell(`Your steps are done, and this is the screen now.${hitNote}${stuckWarn} Check in it that they did what you wanted.${wish()} Go on, or if it is all done, call finish and say so in one short sentence.`, more);
+      const landed = `${hitSummary ? ` What they landed on: ${hitSummary}.` : ''}${unmoved ? ' So that did not work. Never say that it did, and never click around at random: try one other way, or tell the user.' : ''}`;
+      if (left) tell(`Only the first of your steps are done, and this is the screen now.${landed}${wish()} Not done yet, because the screen could change before it: ${left}. If it fits this picture, do all of it now, with the places in this picture. Look at each field first: when there is text in it already, type with replace.`, { ...more, left });
+      else tell(`Your steps are done, and this is the screen now.${landed} Check in it that they did what you wanted.${wish()} Go on, or if it is all done, call finish and say so in one short sentence.`, more);
     }
   };
 
@@ -208,7 +206,7 @@ export function liveHands({ screen, say, on }) {
     if (held && !held.said) return no('The step before still needs the yes of the user. Wait for their answer.', 'SILENT');
     const target = screen.aim(wanted);
     if (!target) return no(wanted ? `No connected device is called "${wanted}".` : 'No device of the user is connected. Tell them to connect one in Karjak Live, under My Computer.');
-    if (fresh) Object.assign(order, { run: newRunId(), calls: 0, idle: 0 });
+    if (fresh) Object.assign(order, { run: newRunId(), calls: 0, idle: 0, stuck: false });
     fresh = false;
     order.calls += 1;
     if (order.calls > MAX_CALLS) return no('You have been at this for very long. Ask the user whether to go on.');
@@ -225,7 +223,7 @@ export function liveHands({ screen, say, on }) {
     const place = list.find((s) => s?.x != null && s?.y != null);
     return carry({ device, steps: list.map(describe), at: place }, target.cloud, async () => {
       if (withdrawn) await screen.act({ run, token: withdrawn, approved: false }).catch(() => {});
-      if (!target.seen && list.some((s) => !['open', 'wait', 'monitor', 'installed_apps', 'setting', 'controls'].includes(s?.action))) {
+      if (!target.seen && list.some((s) => !['open', 'wait', 'monitor', 'installed_apps', 'controls'].includes(s?.action))) {
         await screen.open(run);
         return { look: `This is the screen of "${device}". Give your steps for this picture.` };
       }
@@ -255,6 +253,11 @@ export function liveHands({ screen, say, on }) {
 
   const finish = (call) => {
     // Goal-completion save guard: if the user explicitly asked to save and no save step was done yet, ask once.
+    if (order.stuck) {
+      order.stuck = false; // only once: then it may tell the user that it cannot be done
+      say.answer(call, { error: 'Not done: the last control you used did not move, so nothing has changed. Do it in another way, or tell the user honestly that it did not work, and then call finish.' }, 'WHEN_IDLE');
+      return;
+    }
     if (active && !nudged && requiresSave(order.said) && !SAVE_DONE.test(order.did)) {
       nudged = true;
       say.answer(call, { error: 'Not finished yet: the user asked to save, and no save step has been carried out yet. Save first, check the screen, then call finish.' }, 'WHEN_IDLE');
@@ -264,10 +267,51 @@ export function liveHands({ screen, say, on }) {
     if (!busy && !news && !held) halt();
   };
 
-  const deviceControl = (call) => {
-    const { setting, value, change, device: wanted } = call.args || {};
-    const step = { action: 'setting', setting, ...(value !== undefined ? { value } : {}), ...(change !== undefined ? { change } : {}), target: setting || 'device setting' };
-    return computer({ ...call, args: { steps: [step], ...(wanted ? { device: wanted } : {}) } });
+  /** Sets or reads something of a device itself, such as its volume, also while steps run. Gives what came of it. */
+  const setDevice = ({ device: wanted = '', ...args }) => {
+    const what = JSON.stringify([wanted, args]);
+    if (args.change && !fresh && lastSet?.what === what && now - lastSet.at < TWICE_MS) return lastSet.answer;
+    const job = { what, at: Infinity }; // Infinity: it still runs
+    lastSet = job;
+    job.answer = sendSetting(wanted, args).finally(() => (job.at = now));
+    return job.answer;
+  };
+
+  const sendSetting = async (wanted, args) => {
+    if (fresh && !busy) Object.assign(order, { run: newRunId(), calls: 0, idle: 0, stuck: false });
+    fresh = false;
+    const { run } = order;
+    const withdrawn = held?.token; // they said something else than yes or no, and this is what came of it
+    if (held) ask(null);
+    if (withdrawn) await screen.act({ run, token: withdrawn, approved: false }).catch(() => {});
+    const res = await screen.set({ run, device: wanted, steps: [{ action: 'setting', ...args }], ...(dryRunOn() ? { dryRun: true } : {}) }).catch((err) => ({ error: err.message }));
+    note(res.did);
+    if (res.held) ask({ ...res.held, cloud: false, expiresAt: now + QUESTION_MS, said: '' });
+    return outcome(res);
+  };
+
+  /** The voice waits for this answer, so it cannot say that something is done before the device has measured it. */
+  const deviceControl = async (call) => {
+    if (held && saidYes(held.said)) {
+      say.answer(call, { status: 'The user has said yes, so it happens now. You will hear how it went.' });
+      return answer(true);
+    }
+    if (held && !held.said) return say.answer(call, { error: 'Nothing was done. The step before still needs the yes of the user. Wait for their answer.' });
+    say.answer(call, await setDevice(call.args || {}));
+    if (held) held.told = true;
+  };
+
+  /**
+   * A plain order to the device itself ("volume full") needs no AI: it is done, and the voice hears what was measured.
+   * False when it is none, or when it is meant for another device than the one in use, whose name the voice knows.
+   */
+  const plainOrder = (text) => {
+    if (busy || news) return false;
+    const { kind, ...args } = deviceOrder(text) || {};
+    if (!args.setting || (kind && kind !== screen.kind())) return false;
+    heeded = true;
+    setDevice(args).then((res) => tell(`${inWords(res)}${wish()}`));
+    return true;
   };
 
   const TOOLS = { computer, device_control: deviceControl, look_closer: lookCloser, wait_for: watch, finish };
@@ -300,8 +344,8 @@ export function liveHands({ screen, say, on }) {
     const itsTurn = loudAt > news.at && voiceAt < loudAt && now - loudAt < ITS_TURN_MS;
     if (talking || itsTurn || (making && now - voiceAt < 1500) || now - news.at < (news.delay || 0)) return;
     const { text, picture, watched, steps, left } = news;
-    const same = steps && !screen.news() ? ' [Hardly anything has changed on it. If something is still opening, use a wait step. Never repeat a click that may have worked.]' : '';
-    if (steps) order.idle = same ? order.idle + 1 : 0;
+    const same = steps && !order.stuck && !screen.news() ? ' [Hardly anything has changed on it. If something is still opening, use a wait step. Never repeat a click that may have worked.]' : '';
+    if (steps) order.idle = same || order.stuck ? order.idle + 1 : 0;
     news = null;
     const answers = { watched, steps, left, told: true };
     if (turn.open) nextTurn = answers;
@@ -324,7 +368,7 @@ export function liveHands({ screen, say, on }) {
     if (!target) return false;
     const hit = matchInstant(text, { lastScroll: lastInstant, now });
     if (!hit) return false;
-    if (fresh) Object.assign(order, { run: newRunId(), calls: 0, idle: 0 });
+    if (fresh) Object.assign(order, { run: newRunId(), calls: 0, idle: 0, stuck: false });
     fresh = false;
     order.calls += 1;
     device = target.name;
@@ -332,7 +376,7 @@ export function liveHands({ screen, say, on }) {
     if (scrolled) lastInstant = { direction: scrolled.direction, amount: scrolled.amount, at: now };
     const dry = dryRunOn();
     carry({ device, steps: hit.steps.map(describe) }, target.cloud, async () => {
-      if (!target.seen && hit.steps.some((s) => !['open', 'wait', 'monitor', 'setting'].includes(s.action))) {
+      if (!target.seen && hit.steps.some((s) => !['open', 'wait', 'monitor'].includes(s.action))) {
         await screen.open(order.run);
         return { look: `This is the screen of "${device}". Nothing was done yet, because nobody had seen it. The wish can be said or typed again now.` };
       }
@@ -349,6 +393,8 @@ export function liveHands({ screen, say, on }) {
     else order.said += `${isNew && order.said ? ' … ' : ''}${piece}`;
     wordsAt = now;
     fresh = true;
+    heeded = false;
+    unheeded = '';
     if (isNew) redirectArmed = Boolean(busy) && !held;
     if (working() && !held && saidStop(latest)) {
       halt();
@@ -377,12 +423,18 @@ export function liveHands({ screen, say, on }) {
       }
       if (held && !busy) checkQuestion();
       if (watching && !busy && !news) checkWatch();
+      if (unheeded && !held && now - Math.max(loudAt, wordsAt, voiceAt) > DONE_TALKING_MS) {
+        const sentence = unheeded.split(/[.?!।]+/).findLast((s) => s.trim());
+        unheeded = '';
+        plainOrder(sentence);
+      }
       if (news) deliver();
     },
     /** A tool call of the voice. False when it is not for the hands. */
     call(call) {
       voiceAt = now;
       making = true;
+      if (call.name !== 'note_mood') [heeded, unheeded] = [true, ''];
       if (!Object.hasOwn(TOOLS, call.name)) return false;
       Object.assign(turn, { open: true, used: true });
       TOOLS[call.name](call);
@@ -406,7 +458,7 @@ export function liveHands({ screen, say, on }) {
       voiceAt = now; // typing is always a sentence of its own
       heard(text);
       if (held) held.said += ` ${text}`;
-      if (instant(text)) return;
+      if (plainOrder(text) || instant(text)) return;
       write(text);
     },
     write,
@@ -425,6 +477,7 @@ export function liveHands({ screen, say, on }) {
       turn = nextTurn || {};
       nextTurn = null;
       if (watched && spoke) watching = null; // it told the user
+      if (spoke && !heeded && voiceAt >= wordsAt) unheeded = latest; // now and then it says that it did something, and did nothing
       if (used || busy || news || held || watching || !active) return;
       if (told && !nudged && (steps || !spoke)) {
         nudged = true;

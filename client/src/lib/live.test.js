@@ -3,11 +3,18 @@ import assert from 'node:assert/strict';
 import { languageOf, liveHands, requiresSave, saidNo, saidRedirect, saidStop, saidYes } from './liveHands.js';
 import { difference, pickScreen } from './liveScreen.js';
 
+/** What a device answers when its volume was at `before`, should go to 100 and is at `now`. */
+const volume = (before, now) => ({
+  did: 'Set volume to 100%',
+  settings: [{ setting: 'volume', before, now, wanted: 100, reached: now === 100 }],
+  settingsSummary: now === 100 ? `volume: ${before}% -> 100% (verified)` : `volume: NOT REACHED, wanted 100%, but it is still ${now}%`,
+});
+
 /** A talk with a fake screen and a fake voice. `run(ms, loud)` lets time pass, 40 ms at a time. */
 function talk({ seen = true, act = async () => ({}) } = {}) {
   const log = [];
   let now = 1_000_000;
-  const it = { log, covered: false, news: false, moved: false, playing: false, dry: false, target: { name: 'Laptop', cloud: false, seen }, act, asked: null, work: null, stops: 0 };
+  const it = { log, covered: false, news: false, moved: false, playing: false, dry: false, target: { name: 'Laptop', cloud: false, seen }, act, set: async () => volume(40, 100), asked: null, answered: null, work: null, stops: 0 };
   const screen = {
     tick() {},
     covered: () => it.covered,
@@ -21,13 +28,21 @@ function talk({ seen = true, act = async () => ({}) } = {}) {
       log.push(['act', body]);
       return it.act(body);
     },
+    set: async (body) => {
+      log.push(['set', body]);
+      return it.set(body);
+    },
+    kind: () => 'computer',
     zoom: async () => 'SHARP',
     mark: async (marks) => ({ annotations: marks, onScreen: true }),
   };
   const say = {
     turn: (picture, text) => log.push(['turn', picture, text]),
     frame: () => log.push(['frame']),
-    answer: (call, response, scheduling) => log.push(['answer', response.error || 'ok', scheduling]),
+    answer: (call, response, scheduling) => {
+      it.answered = response;
+      log.push(['answer', response.error || 'ok', scheduling]);
+    },
     playing: () => it.playing,
   };
   const hands = liveHands({ screen, say, on: { work: (w) => (it.work = w), ask: (q) => (it.asked = q), marks() {}, stop: () => (it.stops += 1), dryRun: () => it.dry } });
@@ -49,6 +64,12 @@ function talk({ seen = true, act = async () => ({}) } = {}) {
     hands.voice('made');
     hands.voice('over');
   };
+  it.control = async (args) => {
+    hands.call({ id: '9', name: 'device_control', args });
+    await it.run(40);
+    return it.answered;
+  };
+  it.sets = () => log.filter(([what]) => what === 'set').map(([, body]) => body.steps[0]);
   it.acts = () => log.filter(([what]) => what === 'act').map(([, body]) => body);
   it.turns = () => log.filter(([what]) => what === 'turn').map(([, , text]) => text);
   it.last = () => log.at(-1);
@@ -447,35 +468,135 @@ test('languageOf recognizes Banglish distinctly from Hindi and resists Spanish/C
   assert.equal(languageOf('谢谢观看', 'Bengali'), 'Bengali');
 });
 
-test('device_control tool and instant typed volume command report verified OS measurements without false screen-unchanged noise', async () => {
-  const t = talk({
-    act: async ({ steps }) => ({
-      did: 'Set volume to 100%',
-      settings: [{ setting: steps[0].setting, before: 40, now: 100, wanted: 100, reached: true }],
-      settingsSummary: 'volume: 40% -> 100% (verified)',
-    }),
-  });
-  await t.says('increase the device sound fully');
-  t.hands.call({ id: 'd1', name: 'device_control', args: { setting: 'volume', value: 100 } });
-  t.turn();
-  await t.run(1200);
-  assert.equal(t.acts()[0].steps[0].action, 'setting');
-  assert.equal(t.acts()[0].steps[0].setting, 'volume');
-  assert.equal(t.acts()[0].steps[0].value, 100);
-  assert.match(t.turns().at(-1), /Verified directly on the device: volume: 40% -> 100% \(verified\)/);
-  assert.doesNotMatch(t.turns().at(-1), /Hardly anything has changed/);
+test('the voice waits for what the device measured, and what was not reached is no success', async () => {
+  const t = talk({ seen: false });
+  t.covered = true; // no picture is needed for it
+  await t.says('Increase the device sound fully');
+  assert.deepEqual(await t.control({ setting: 'volume', value: '100', device: 'Laptop' }), { measured: 'volume: 40% -> 100% (verified)' });
+  assert.equal(t.last()[2], undefined, 'the answer itself, not news for later');
+  const [{ device, steps }] = t.log.filter(([what]) => what === 'set').map(([, body]) => body);
+  assert.deepEqual([device, steps], ['Laptop', [{ action: 'setting', setting: 'volume', value: '100' }]]);
+  t.set = async () => volume(45, 45);
+  await t.says('It is not done');
+  assert.match((await t.control({ setting: 'volume', value: '100' })).error, /did not work.*NOT REACHED, wanted 100%, but it is still 45%/);
+  t.set = async () => ({ error: 'No connected device is called "Phone".' });
+  assert.match((await t.control({ setting: 'volume', value: '100', device: 'Phone' })).error, /did not work: No connected device/);
+  assert.deepEqual([t.acts(), t.turns()], [[], []], 'nothing is clicked, and nothing more is told');
+});
 
-  // Unreached setting explicitly warns the voice never to claim success
-  const stuck = talk({
-    act: async () => ({
-      did: 'Set volume to 100%',
-      settings: [{ setting: 'volume', before: 40, now: 40, wanted: 100, reached: false }],
-      settingsSummary: 'volume: 40% -> 40% (NOT REACHED)',
-    }),
-  });
-  await stuck.says('full volume');
-  stuck.hands.call({ id: 'd2', name: 'device_control', args: { setting: 'volume', value: 100 } });
-  stuck.turn();
-  await stuck.run(1200);
-  assert.match(stuck.turns().at(-1), /did NOT reach what was asked.*do NOT claim it worked/i);
+test('one wish for "louder" counts once, also when the voice asks for it twice', async () => {
+  const t = talk();
+  await t.says('Louder please');
+  const louder = { setting: 'volume', change: 15 };
+  const first = await t.control(louder);
+  assert.deepEqual(await t.control(louder), first);
+  assert.equal(t.sets().length, 1);
+  await t.says('More');
+  await t.control(louder);
+  assert.equal(t.sets().length, 2, 'a new wish');
+});
+
+test('it counts once also while a slow device is still busy with it, and both get the same answer', async () => {
+  let done;
+  const t = talk();
+  t.set = () => new Promise((resolve) => (done = resolve));
+  await t.says('Louder please');
+  for (const wait of [0, 9000]) {
+    t.hands.call({ id: '9', name: 'device_control', args: { setting: 'volume', change: 15 } });
+    await t.run(wait);
+  }
+  done(volume(40, 100));
+  await t.run(40);
+  assert.equal(t.sets().length, 1);
+  assert.deepEqual(t.log.filter(([what]) => what === 'answer').map(([, error]) => error), ['ok', 'ok']);
+});
+
+test('a setting does not wait for running steps, and does not end them either', async () => {
+  let done;
+  const t = talk({ act: () => new Promise((resolve) => (done = resolve)) });
+  await t.says('Add Asha');
+  t.computer();
+  await t.run(40);
+  await t.says('and make it louder');
+  await t.control({ setting: 'volume', change: 15 });
+  const runs = t.log.filter(([what]) => what === 'act' || what === 'set').map(([, body]) => body.run);
+  assert.deepEqual([runs.length, runs[0]], [2, runs[1]], 'another run would end the first one');
+  done({});
+  t.turn(true);
+  await t.run(2000);
+  assert.match(t.turns().at(-1), /steps are done/);
+});
+
+test('a device is cut off only after a clear yes of the user', async () => {
+  const t = talk({ act: async (body) => (body.approved ? { settings: [{ setting: 'wifi', wanted: 'off' }], settingsSummary: 'Wi-Fi: on -> off (verified)' } : { rejected: true }) });
+  t.set = async () => ({ held: { token: 'T', title: 'Turn Wi-Fi off' } });
+  await t.says('Turn off the wifi');
+  assert.match((await t.control({ setting: 'wifi', value: 'off' })).status, /Nothing was done yet.*Turn Wi-Fi off/);
+  assert.equal(t.asked.title, 'Turn Wi-Fi off');
+  assert.match((await t.control({ setting: 'wifi', value: 'off' })).error, /needs the yes/, 'the voice cannot agree for them');
+  t.turn(true);
+  await t.says('Yes, do it');
+  await t.run(1000);
+  assert.deepEqual([answers(t), t.asked], [[true], null]);
+  assert.match(t.turns().at(-1), /device measured: Wi-Fi: on -> off \(verified\)/);
+});
+
+test('a plain typed order to the device is done at once, without a picture and without the AI', async () => {
+  const t = talk({ seen: false });
+  t.covered = true;
+  t.hands.typed('increse thr sevice sound fully');
+  await t.run(400);
+  assert.deepEqual(t.sets(), [{ action: 'setting', setting: 'volume', value: 100 }]);
+  assert.match(t.turns()[0], /device measured: volume: 40% -> 100% \(verified\)/);
+  t.hands.typed('mute my phone');
+  assert.equal(t.sets().length, 1, 'another device than the one in use: the voice knows their names');
+  assert.match(t.turns().at(-1), /mute my phone/);
+});
+
+test('when the voice only says that it did a plain order, it is really done, once', async () => {
+  const t = talk();
+  await t.says('না। সাউন্ড ফুল করে দাও।');
+  t.turn(true);
+  await t.run(1500);
+  assert.deepEqual(t.sets(), [{ action: 'setting', setting: 'volume', value: 100 }]);
+  assert.match(t.turns()[0], /device measured: volume: 40% -> 100%/);
+  t.turn(true);
+  await t.run(3000);
+  assert.deepEqual([t.sets().length, t.turns().length], [1, 1]);
+
+  const good = talk();
+  await good.says('Full volume');
+  await good.control({ setting: 'volume', value: '100' });
+  good.turn(true);
+  await good.run(1500);
+  assert.equal(good.sets().length, 1, 'it did it itself');
+
+  const other = talk();
+  await other.says('Find papers about sound pollution');
+  other.turn(true);
+  await other.run(1500);
+  assert.equal(other.sets().length, 0);
+});
+
+test('a slider that did not move is not done, whatever else has changed on the screen', async () => {
+  const t = talk({ act: async () => ({ hitSummary: 'step 1 landed on the slider "Seek", state UNCHANGED at 45%', unmoved: true }) });
+  t.news = true; // the picture of the screen in BolBhai's own page changes all the time
+  await t.says('Go to the end of the video');
+  const step = async () => {
+    t.computer([{ action: 'drag', target: 'Seek' }]);
+    t.turn(false);
+    await t.run(1000);
+  };
+  await step();
+  assert.match(t.turns()[0], /UNCHANGED at 45%.*did not work/);
+  const finish = () => t.hands.call({ id: '2', name: 'finish' });
+  finish();
+  assert.match(t.last()[1], /did not move/);
+  assert.equal(t.hands.working(), true);
+  finish();
+  assert.deepEqual([t.last()[1], t.hands.working()], ['ok', false], 'then it may tell the user that it cannot do it');
+  await t.says('Try again');
+  for (let i = 0; i < 4; i += 1) await step();
+  assert.equal(t.acts().length, 4, 'three tries that move nothing are enough');
+  assert.match(t.log.findLast(([what]) => what === 'answer')[1], /changed nothing/);
 });

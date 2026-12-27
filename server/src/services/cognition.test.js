@@ -152,20 +152,15 @@ test('repeated joining words are cleaned out of split parts', () => {
   assert.equal(interpretRequest('open my resume and send it to my friend').intents.length, 2);
 });
 
-test('extracts typo-tolerant device control slots and recognizes action-failure pushbacks as corrections', () => {
-  const vol = interpretRequest('increse thr sevice sound fully');
-  assert.deepEqual(vol.deviceControl, { setting: 'volume', value: 100 });
-  assert.match(describeInterpretation(vol), /device_control/);
-
-  const bright = interpretRequest('set brigtness to 65%');
-  assert.deepEqual(bright.deviceControl, { setting: 'brightness', value: 65 });
-
+test('a request that only mentions sound or dark mode is no order to a device, and "it is not done" is a correction', () => {
+  for (const said of ['find 10 research papers about sound pollution', 'best bluetooth speaker under 2000 rupees', 'make a poster about dark mode design']) {
+    assert.doesNotMatch(describeInterpretation(interpretRequest(said)), /setting|device_control/i, said);
+  }
   const history = [
     { role: 'user', content: 'increase the device sound fully' },
     { role: 'assistant', content: 'I dragged the slider.' },
   ];
   const pushback = interpretRequest('no it is not done, nothing happened', { history });
   assert.equal(pushback.reference?.type, 'correction');
-  assert.deepEqual(pushback.deviceControl, { setting: 'volume', value: 100 });
-  assert.match(describeInterpretation(pushback), /Verify actual state first/);
+  assert.match(describeInterpretation(pushback), /Correction of the earlier request "increase the device sound fully".*Verify actual state first/);
 });

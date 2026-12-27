@@ -104,24 +104,3 @@ test('regression guards prevent cross-domain rule hijacks (air-quality papers, D
     assert.equal(r.top, kind, `${text} -> got ${r.top} (${r.cues.map((c) => c.name).join(',')})`);
   }
 });
-
-test('device rules recognize native OS settings across typos, English, Hindi, and Bengali', () => {
-  for (const text of [
-    'increse thr sevice sound fully',
-    'set volume to 80%',
-    'mute my pc',
-    'unmute speakers',
-    'brigtness kam karo',
-    'turn on dark mode',
-    'check battery percentage',
-    'pause the music',
-    'lock my computer',
-    'সাউন্ড ফুল করে দাও',
-    'आवाज़ फुल कर दो',
-  ]) {
-    const r = rulePosterior(text);
-    assert.equal(r.active, true, text);
-    assert.equal(r.top, 'device', `${text} -> ${r.top}`);
-    assert.equal(r.strong, true, text);
-  }
-});

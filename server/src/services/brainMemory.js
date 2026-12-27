@@ -152,7 +152,6 @@ export function sensoryDrive(queryText, { interpretation = null, screenContext =
     (interpretation?.years ? 1 : 0) +
     (interpretation?.sites?.length ? 1 : 0) +
     (interpretation?.format ? 1 : 0) +
-    (interpretation?.deviceControl ? 1 : 0) +
     (interpretation?.exclusions?.length ? 1 : 0);
   if (constraintCount > 0) left += Math.min(0.14, constraintCount * 0.05);
 

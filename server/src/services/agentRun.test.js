@@ -10,6 +10,7 @@ const { Memory } = await import('../models/Memory.js');
 const { runAgent } = await import('./agent.js');
 const { keepLesson, lessonIn, soundsLikeCorrection, soundsUnhappy } = await import('./lessons.js');
 const { MODEL_CATALOG } = await import('./providers.js');
+const { resolveApproval } = await import('./safetyGate.js');
 for (const m of MODEL_CATALOG) m.released = '2099-01-01'; // these tests are not about the age of a model
 
 const realFetch = globalThis.fetch;
@@ -62,6 +63,23 @@ test('the AI gets a first guess of what is wanted, which never names a computer 
   assert.equal(sent, 'open notepad and type hello');
   await run('every morning send me a summary of the news', { unattended: true });
   assert.doesNotMatch(sent, /first guess/);
+});
+
+test('before a device is cut off, the user is asked in plain words', async (t) => {
+  t.mock.method(AiAccount, 'find', () => chain([]));
+  const orders = [{ setting: 'Wi-Fi', value: 'disable', device: 'Laptop' }];
+  globalThis.fetch = async () => {
+    const args = orders.shift();
+    return words(args ? { tool_calls: [{ index: 0, id: 'c1', function: { name: 'device_control', arguments: JSON.stringify(args) } }] } : { content: 'OK.' });
+  };
+  let asked;
+  const emit = (event) => {
+    if (event.type !== 'approval_required') return;
+    asked = event;
+    setImmediate(() => resolveApproval(event.token, user._id, false));
+  };
+  await runAgent({ user, conversationId: new mongoose.Types.ObjectId(), mode: 'act', userText: 'turn off the wifi of my laptop', effort: 'low', emit });
+  assert.deepEqual([asked?.title, asked?.detail], ['Turn Wi-Fi off', 'On Laptop']);
 });
 
 test('a link that the AI made up is opened first, and a dead one is put right before the run ends', async (t) => {

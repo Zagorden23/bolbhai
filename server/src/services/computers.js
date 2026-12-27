@@ -82,16 +82,15 @@ const SYSTEM_NAMES = { win32: 'Windows PC', darwin: 'Mac', linux: 'Linux compute
 /** The connected devices in words, for an AI. */
 export const deviceList = (online) =>
   online
-    .map((d) => `"${d.name}" (${SYSTEM_NAMES[d.platform] || d.platform || 'computer'}, screen ${d.screen || 'unknown'}${d.monitors > 1 ? `, ${d.monitors} monitors` : ''}${d.settings?.length ? `, direct settings: ${d.settings.join('/')}` : ''}${d.active ? ', the selected one' : ''})`)
+    .map((d) => `"${d.name}" (${SYSTEM_NAMES[d.platform] || d.platform || 'computer'}, screen ${d.screen || 'unknown'}${d.monitors > 1 ? `, ${d.monitors} monitors` : ''}${d.active ? ', the selected one' : ''})`)
     .join('; ');
 
 /** What an AI has to know to use the kinds of devices that are connected. */
 export function deviceNotes(online) {
   const has = (platform) => online.some((d) => d.platform === platform);
-  const hasSettings = online.some((d) => d.settings?.length);
   return [
-    hasSettings &&
-      '- Direct OS settings are available on the connected device (`device_control` / action `setting`): use them directly for volume, mute, brightness, dark mode, Wi-Fi, Bluetooth, battery, media playback, Settings pages, and locking. NEVER drag taskbar sliders or click Quick Settings icons for these, and NEVER claim a change worked unless the returned measurement shows `reached: true` with the verified `now` value.',
+    online.some((d) => d.platform !== 'chromeos') &&
+      '- Volume, mute, brightness, dark mode, Wi-Fi, Bluetooth, the battery, the music player, a Settings page or the screen lock: always `device_control`, never the mouse. Say only what it measured. NOT REACHED means that it did not work: say so.',
     has('android') &&
       '- On an Android device: "click" is a tap, "right_click" is press and hold, "scroll" swipes, and the keys "back", "home" and "recents" move around. "open" takes an app name or a URL. Typing works in plain English letters only. It has no `files` tool.',
     has('chromeos') &&

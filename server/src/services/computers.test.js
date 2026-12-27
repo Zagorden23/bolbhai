@@ -4,7 +4,7 @@ import { AZURE } from '../config.js';
 import { limitReached } from './cloudComputer.js';
 import { seal, unseal } from './cloudIdentity.js';
 import { actionRecords, encodeRecords } from './cloudInput.js';
-import { activeDevice, computerMode } from './computers.js';
+import { activeDevice, computerMode, deviceNotes } from './computers.js';
 
 test('cloud is the starting choice only where it is set up, and the user can always pick their own computer', () => {
   const before = { ...AZURE };
@@ -16,6 +16,13 @@ test('cloud is the starting choice only where it is set up, and the user can alw
   assert.equal(computerMode({ prefs: { computerMode: 'physical' } }), 'physical');
   Object.assign(AZURE, before);
   assert.equal(activeDevice({ prefs: { deviceId: '' } }), 'none');
+});
+
+test('an AI is told once to set a device without the mouse, and never for a Chrome browser, which has no settings', () => {
+  const rules = (...platforms) => deviceNotes(platforms.map((platform) => ({ name: 'X', platform }))).filter((line) => line.includes('device_control'));
+  assert.equal(rules('win32', 'android', 'darwin').length, 1);
+  assert.match(rules('win32')[0], /never the mouse.*NOT REACHED/);
+  assert.deepEqual([rules('chromeos'), rules()], [[], []]);
 });
 
 test('cloud time stops at the daily and the monthly limit', () => {

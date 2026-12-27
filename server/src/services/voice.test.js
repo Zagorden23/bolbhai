@@ -136,6 +136,11 @@ test('Live Voice exposes identify_song, get_weather, find_ui/installed_apps guid
   const actionEnum = computerDecl.parameters.properties.steps.items.properties.action.enum;
   assert.ok(actionEnum.includes('find_ui'));
   assert.ok(actionEnum.includes('installed_apps'));
+  const { setting, value, change } = computerDecl.parameters.properties.steps.items.properties;
+  assert.deepEqual([actionEnum.includes('setting'), setting, value, change], [false, undefined, undefined, undefined], 'one way to set the volume, not two');
+  const control = decls.find((f) => f.name === 'device_control');
+  assert.equal(control.behavior, undefined, 'the voice waits for what the device measured before it says anything about it');
+  assert.ok(control.parameters.properties.setting.enum.includes('volume'));
   assert.equal(setup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 850);
   assert.match(setup.systemInstruction.parts[0].text, /NEVER drift into Spanish, Chinese/i);
 });

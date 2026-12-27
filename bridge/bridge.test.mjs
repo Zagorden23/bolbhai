@@ -1023,6 +1023,9 @@ test('Linux: settings go through the programs that a desktop has, and a missing 
     'xdotool key XF86AudioPlay',
   ]);
   await assert.rejects(async () => settings.brightness.set(50), /brightnessctl/);
+  writeFileSync(path.join(dir, 'brightnessctl'), '', { mode: 0o755 });
+  await settings.brightness.set(0);
+  assert.equal(log.at(-1), 'brightnessctl set 1%', 'at 0 the screen of many laptops is black');
 });
 
 test('Android: sound in its own steps, brightness, battery and switches', async (t) => {

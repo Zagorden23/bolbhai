@@ -72,16 +72,11 @@ const CUES = [
   ['screen', 'bn-screen', 3.6, /(?:স্ক্রিনশট|নোটপ্যাড|ক্লিক\s*করো|টাইপ\s*করো|কীবোর্ড|মাউস)|(?:কম্পিউটার|ল্যাপটপ|পিসি).{0,24}(?:খোলো|বন্ধ\s+করো|চালু\s+করো|রিস্টার্ট)/u],
   ['screen', 'camera-capture', 4.6, /\b(?:webcam|web\s?cam|take\s+a\s+(?:photo|picture|selfie)(?:\s+(?:with|from|on|using))?\s+(?:my\s+|the\s+)?(?:webcam|camera)|open\s+(?:the\s+)?camera(?:\s+app)?)\b/iu],
 
-  // ---------- device (native OS / hardware controls: volume, mute, brightness, dark mode, Wi-Fi, Bluetooth, battery, media, lock, settings pages) ----------
-  ['device', 'device-volume', 7.4, /\b(?:volume|volum|volme|valume|sound|soud|soung|audio|speakers?|awaz|aawaz|awaaz)\b.{0,30}\b(?:full|fuly|fully|max|maximum|100\s*%|0\s*%|min|minimum|half|\d{1,3}\s*%|up|down|badhao|badao|barao|bariye|komao|komiye|kam|kar\s+do|kore\s+dao|karo|koro|raise|lower|incre+s[ei]?d?|incrase|decre+s[ei]?d?|decrase|boost|turn\s+(?:up|down)|check|level|koto|kitna)\b|\b(?:incre+s[ei]?d?|incrase|decre+s[ei]?d?|decrase|raise|lower|boost|turn\s+(?:up|down)|set|crank\s+up|check|full|fuly|fully|max|maximum)\b.{0,30}\b(?:volume|volum|volme|sound|soud|soung|audio|speakers?|awaz|aawaz|awaaz)\b/iu],
-  ['device', 'device-mute', 7.4, /\b(?:unmute|unmut|mute(?:\s+(?:the\s+|my\s+)?(?:device|sevice|pc|laptop|computer|system|sound|volume|audio|speakers?))?|silence\s+(?:the\s+|my\s+)?(?:device|pc|laptop|sound|volume))\b|^\s*mute\s*$|মিউট|আনমিউট|म्यूट|अनम्यूट/iu],
-  ['device', 'device-brightness', 7.4, /\b(?:brightness|brightnes|brigtness|backlight)\b.{0,28}\b(?:full|fuly|fully|max|maximum|min|dim|\d{1,3}\s*%|up|down|badhao|badao|barao|bariye|komao|komiye|kam|kar\s+do|kore\s+dao|karo|koro|raise|lower|incre+s[ei]?d?|incrase|decre+s[ei]?d?|decrase|set|check|level|koto|kitna)\b|\b(?:incre+s[ei]?d?|incrase|decre+s[ei]?d?|decrase|raise|lower|dim|set|check|full|max)\b.{0,26}\b(?:brightness|brightnes|brigtness|screen\s+brightness|display\s+brightness|the\s+screen|my\s+screen)\b/iu],
-  ['device', 'device-switch', 7.0, /\b(?:wi-?fi|bluetooth|blutooth|dark\s*mode|light\s*mode|night\s+light|airplane\s+mode)\b.{0,24}\b(?:on(?!\s+(?:\d|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|my|the|this))|off|enable|disable|toggle|turn|switch|chalu|band|bondho|karo|koro|kar\s+do|kore\s+dao|status|check)\b|\b(?:turn\s+(?:on|off)|switch\s+(?:on|off)|enable|disable|toggle|set)\b.{0,24}\b(?:wi-?fi|bluetooth|blutooth|dark\s*mode|light\s*mode|night\s+light|airplane\s+mode)\b|^\s*(?:dark|light)\s+mode\s*$/iu],
-  ['device', 'device-battery', 7.0, /\b(?:battery|batery|battary)\b.{0,24}\b(?:percent|percentage|level|status|check|left|remaining|charging|how\s+much|koto|kitna|kitni)\b|\b(?:check|how\s+much|what(?:'s|\s+is))\b.{0,20}\b(?:battery|batery|battary)\b/iu],
-  ['device', 'device-media', 7.0, /\b(?:(?:pause|resume|play\s*\/?\s*pause)\s+(?:the\s+)?(?:music|song|video|media|audio|playback|track)|(?:next|skip|previous|prev)\s+(?:the\s+)?(?:song|track|music|video))\b/iu],
-  ['device', 'device-lock-settings', 6.8, /\b(?:lock\s+(?:the\s+|my\s+)?(?:pc|laptop|computer|screen|device|system)|(?:pc|laptop|computer|screen)\s+lock\s*(?:karo?|koro?|kar\s*do|kore\s*dao)?|open\s+(?:the\s+|my\s+)?(?:wi-?fi|bluetooth|sound|audio|display|battery|power|storage|notifications?|update|network|touchpad|mouse|language)\s+settings?)\b/iu],
-  ['device', 'device-hi', 7.2, /(?:आवाज़|आवाज|साउंड|वॉल्यूम|ब्राइटनेस|डार्क\s*मोड|वाईफाई|ब्लूटूथ|बैटरी).{0,24}(?:फुल|पूरा|बढ़ाओ|बढ़ा\s*दो|कम|घटाओ|म्यूट|बंद|ऑन|ऑफ|चालू|कितन|चेक|करो|कर\s*दो)|(?:बढ़ाओ|कम\s*करो|फुल\s*करो|ऑन\s*करो|ऑफ\s*करो).{0,20}(?:आवाज़|साउंड|वॉल्यूम|ब्राइटनेस|डार्क\s*मोड|वाईफाई|ब्लूटूथ)/u],
-  ['device', 'device-bn', 7.2, /(?:সাউন্ড|ভলিউম|আওয়াজ|ব্রাইটনেস|ডার্ক\s*মোড|ওয়াইফাই|ব্লুটুথ|ব্যাটারি).{0,24}(?:ফুল|বাড়াও|বাড়িয়ে|কমাও|কমিয়ে|মিউট|বন্ধ|চালু|অন|অফ|কত|চেক|করো|করে\s*দাও)|(?:বাড়াও|কমাও|ফুল\s*করো|চালু\s*করো|বন্ধ\s*করো).{0,20}(?:সাউন্ড|ভলিউম|আওয়াজ|ব্রাইটনেস|ডার্ক\s*মোড|ওয়াইফাই|ব্লুটুথ)/u],
+  // ---------- device ----------
+  // The network knows these orders by itself. Loose words for them did harm: "what is a battery made of" is no order.
+  // Only when the sentence is nothing but the order ("ideas for my next video" is none), and more than the two cues for play together ("agla gaana lagao").
+  ['device', 'device-media', 10, /^\W*(?:(?:please|pls|hey|ok(?:ay)?|now|just|abhi|zara|ekhon|karjak|bolbhai|(?:can|could)\s+you)\W+)*(?:(?:play\s*\/?\s*pause|pause|resume|stop|(?:(?:play|skip\s+to|go\s+to)\s+)?(?:the\s+)?(?:next|previous|prev)|skip)\s+(?:(?:the|this|my)\s+)?(?:music|songs?|video|track|playback|media|audio)|(?:music|song|video|gaana|gana|gaan)(?:\s*ta)?\s+(?:ko\s+)?(?:roko|rok\s+do|(?:band|pause|stop)\s+(?:karo|kar\s+do)|bondho\s+(?:koro|kore\s+dao)|thamao|thamiye\s+dao)|(?:agla|agle|pichla|pichle|porer|ager)\s+(?:gaana|gana|gaan|song|video)(?:\s*ta)?(?:\s+(?:chalao|chala\s+do|lagao|laga\s+do|bajao|chaliye\s+dao|dao|do))?)(?:\W+(?:please|pls|now|abhi|ekhon|bhai|(?:on|in)\s+(?:my|the)\s+\w+))*\W*$/iu],
+  ['device', 'device-media', 10, /^(?:(?:अगला|पिछला)\s+(?:गाना|वीडियो)(?:\s+(?:चला|लगा|बजा)\S*(?:\s+(?:दो|दीजिए))?)?|(?:गाना|गाने|म्यूजिक|वीडियो)\s+(?:को\s+)?(?:रोको|रोक\s+(?:दो|दीजिए)|बंद\s+(?:करो|कर\s+(?:दो|दीजिए)))|(?:পরের|আগের)\s+(?:গান|ভিডিও)(?:টা)?(?:\s+(?:চাল|লাগ|বাজ|দাও)\S*(?:\s+দাও)?)?|(?:গান|মিউজিক|ভিডিও)(?:টা)?\s+(?:থাম\S*(?:\s+দাও)?|বন্ধ\s*কর\S*(?:\s+দাও)?))[\s.!।]*$/u],
 
   // ---------- myfiles ----------
   ['myfiles', 'local-files', 5.0, /\b(?:my\s+files|files?\s+on\s+(?:my|the)\s+(?:computer|pc|laptop|phone)|[cde]:\\|[cde]\s+drive|hard\s+disk|usb\s+drive|downloads?\s+folder|documents?\s+folder|pictures?\s+folder|videos?\s+folder|recycle\s+bin|local\s+files?|saved\s+on\s+(?:the|my)\s+(?:computer|pc|laptop)|(?:from|to|into|in|on)\s+(?:the\s+|my\s+)?(?:desktop|downloads|documents|pictures|videos|hard\s+disk)\b)\b/iu],
@@ -215,15 +210,7 @@ export function rulePosterior(text) {
     names.has('song-id-bn') ||
     names.has('uninstall-app') ||
     names.has('camera-capture') ||
-    names.has('device-volume') ||
-    names.has('device-mute') ||
-    names.has('device-brightness') ||
-    names.has('device-switch') ||
-    names.has('device-battery') ||
     names.has('device-media') ||
-    names.has('device-lock-settings') ||
-    names.has('device-hi') ||
-    names.has('device-bn') ||
     ((names.has('weather-explicit') || names.has('weather-hi') || names.has('weather-bn')) && !weatherBlocked) ||
     (names.has('build-request') && names.has('build-verb'));
   const vals = cachedKinds.map((k) => raw[k] || 0);

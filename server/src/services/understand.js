@@ -710,8 +710,7 @@ const HINTS = {
   song_id: [['identify_song', 'wants to identify a song from lyrics or a sung line: call `identify_song` first (never guess from memory), then offer/open the verified YouTube link']],
   weather: [['get_weather', 'wants current weather, forecast, rain, temperature, AQI or local time: call `get_weather` directly (never web-scrape weather or guess location)']],
   device: [
-    ['device_control', 'wants to read or change a native device/OS setting (volume, mute, brightness, dark mode, Wi-Fi, Bluetooth, battery, media playback, Settings page, or lock): call `device_control` directly and report the exact verified before -> now reading — NEVER drag sliders or click taskbar icons'],
-    ['desktop', 'wants to read or change a native device setting: call `desktop` with action "setting" directly — NEVER drag sliders or click taskbar icons'],
+    ['device_control', 'wants to read or set something of their computer or phone itself, such as its volume: call `device_control`, not the mouse'],
   ],
   web: [['web_search', 'needs something from the live web: call `web_search`']],
   screen: [['desktop', 'wants something done on their computer: use `desktop`, beginning with "open" or "screenshot"']],
