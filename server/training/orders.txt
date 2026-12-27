@@ -82,6 +82,7 @@ amar {thesis|project|assignment} er jonno @topic er {paper|research paper} lagbe
 @class এর @subjectbn {বই|নোট|প্রশ্নপত্র|সাজেশন} {পিডিএফ দাও|ডাউনলোড করো|লাগবে|দাও}
 @topicbn নিয়ে একটা {পিপিটি|পিডিএফ|প্রেজেন্টেশন} {দাও|ডাউনলোড করে দাও|লাগবে}
 {গল্পের বই|উপন্যাস|ফর্ম|সিলেবাস} এর পিডিএফ {নামিয়ে দাও|দাও|চাই}
+{এই বইটার|গল্পের বইটার|উপন্যাসটার|বইয়ের|কবিতার বইটার} পিডিএফ {দাও|নামিয়ে দাও|লাগবে|চাই}
 
 [play]
 {play|put on|start|can you play|please play|i want to hear} {the song |}@song{ on youtube| song| by @singer| for me|}
@@ -103,7 +104,8 @@ youtube {pe|par} @song {chalao|laga do|play karo|kholo}
 {ekta |}{bhalo |romantic |purono |dukkher |}{gaan|gan|video|cinema|cartoon} {chalao|shonao|dekhao|lagao|shunte chai|dekhbo}
 youtube e @song {chalao|dekhao|khulo|play koro}
 {একটা |}{ভালো |পুরনো |রোমান্টিক |}{গান|ভিডিও|সিনেমা|কার্টুন} {চালাও|শোনাও|বাজাও|দেখাও|চালিয়ে দাও}
-{অরিজিৎ সিং|হেমন্ত মুখোপাধ্যায়|অনুপম রায়|লতা মঙ্গেশকর} এর {গান|একটা গান} {চালাও|শোনাও|বাজাও}
+{অরিজিৎ সিং|হেমন্ত মুখোপাধ্যায়|অনুপম রায়|লতা মঙ্গেশকর|কিশোর কুমার|মান্না দে|শ্রেয়া ঘোষাল} এর {@song |}{গান|গানটা|একটা গান} {চালাও|শোনাও|বাজাও|চালিয়ে দাও}
+{হেমন্ত|কিশোর কুমার|অরিজিৎ সিং|অনুপম রায়|লতা মঙ্গেশকর} এর {পুরনো |সেরা |বিখ্যাত |}{রবীন্দ্রসঙ্গীত|আধুনিক গান|সিনেমার গান|গানটা} {চালাও|বাজাও|শোনাও}
 ইউটিউবে {গান|রবীন্দ্রসঙ্গীত|নাটক|একটা ভিডিও} {চালাও|দেখাও}
 
 [web]
@@ -126,9 +128,10 @@ aaj {ka|ki} {news|khabar|match|petrol price|gold rate|taaza khabar} {batao|kya h
 {परीक्षा|रिजल्ट|फॉर्म} कब {आएगा|होगी|निकलेगा}
 ajker {khobor|news|khela|petrol er dam} {ki|bolo|dao|dekhao|koto}
 @product er {dam|price|daam} {koto|bolo|koto ekhon}
-{ssc|madhyamik|jee|neet|uchcho madhyamik} er {result|form|date|routine} {kobe|kobe berobe|kobe debe}
+{ssc|madhyamik|jee|neet|uchcho madhyamik|gate|cat|clat|wbcs} er {result|form|date|routine|exam date} {kobe|kobe berobe|kobe debe|ki ghoshona hoyeche|kobe hobe}
+{when is|what date is} {diwali|holi|eid|durga puja|christmas|the next eclipse|the @year ssc exam|cuet @year|gate @year} {this year|in @year|coming up|}
 @book er {official website|link|site} {ta dao|dao|ki}
-আজকের {খবর|খেলার ফল|পেট্রোলের দাম|ডলারের দাম} {কী|বলো|দাও|কেমন}
+আজকের {খবর|খেলার ফল|পেট্রোলের দাম|ডলারের দাম|রুপোর দাম|বাজারদর} {কী|কত|বলো|দাও|কেমন}
 {মাধ্যমিকের|নিটের|চাকরির পরীক্ষার} {রেজাল্ট|ফর্ম|তারিখ} কবে {বেরোবে|দেবে}
 {আধার|পাসপোর্ট|প্যান কার্ড} এর {সরকারি ওয়েবসাইট|লিংক} {দাও|কী}
 {@city|sealdah|new delhi|mumbai} {theke|se|to} {@city|puri|goa|digha} {train|bus|flight} {er time|timings|schedule|ka time} {ki|kya hai|batao|bolo}
@@ -203,7 +206,7 @@ in @app {make a new file|bold the first line|insert a table|draw a circle|open a
 {pc|laptop|computer} {ka|ki} {volume|brightness|wifi|bluetooth} {badhao|kam karo|band karo|on karo|full kar do}
 {laptop|computer|pc} {band kar do|restart karo|lock kar do|shutdown karo}
 {screen pe|computer par} {jo khula hai use band karo|kya dikh raha hai batao|next dabao|ok pe click karo}
-{लैपटॉप|कंप्यूटर|पीसी} {पर|में} {नोटपैड|क्रोम|वर्ड|एक्सेल|पेंट|सेटिंग्स} {खोलो|बंद करो|चालू करो}
+{मेरे |}{लैपटॉप|कंप्यूटर|पीसी} {पर|में} {नोटपैड|क्रोम|वर्ड|एक्सेल|पेंट|सेटिंग्स|कैलकुलेटर|ब्राउज़र|फ़ाइल एक्सप्लोरर} {खोलो|बंद करो|चालू करो|ओपन करो}
 {कंप्यूटर|लैपटॉप} की {आवाज़|ब्राइटनेस} {बढ़ाओ|कम करो}
 {कंप्यूटर|लैपटॉप} {बंद करो|रीस्टार्ट करो|लॉक करो}
 {amar |}{laptop|pc|computer} {e|te|er} @app {kholo|khule dao|bondho koro|chalu koro|open koro}
@@ -217,6 +220,7 @@ in @app {make a new file|bold the first line|insert a table|draw a circle|open a
 {it is too bright|too dark} on @pc, {lower|raise|reduce|increase} it
 {switch to|go to|focus} {the next window|the browser|@app} on @pc
 {open|launch} @app and {open a new tab|start a terminal|make a new document|check settings}
+{open|launch} {the |my |}{camera app|webcam} {on @pc|and snap a picture|and click a selfie|}
 
 [myfiles]
 {find|locate|search for|look for|where is|where are} my @file {in|on} {@folder|@pc|my hard disk}
@@ -309,10 +313,12 @@ amar {dokan|school|project|channel|biye} er jonno {website|poster|card|app|page}
 {translate|say} {this sentence|good morning|i love you|how are you|where is the station} {in|to|into} {hindi|bengali|french|tamil|english}
 {correct|rewrite|improve|shorten|summarize} {this sentence|my paragraph|the text above|this email}: i goes to school daily
 {hi|hello|hey|good morning|good night|thanks|thank you|bye|how are you|whats up|who are you|who made you|what can you do}
-{i am|im|i feel} {sad|bored|stressed about exams|so happy today|lonely|tired|angry|scared of the result}
+{i am|im|i feel|feeling} {sad|bored|stressed about exams|so happy today|lonely|tired|angry|scared of the result|very down today|exhausted today|anxious today|overwhelmed right now|really upset today}
 {tell me a joke|give me advice|motivate me|give me ideas for a birthday party|suggest a name for my dog|help me make a decision|what should i eat today|how do i study better}
 {how do i|how can i} {learn coding|lose weight|make tea|talk to a girl|prepare for an interview|wake up early}
 @concept {kya hai|kya hota hai|samjhao|simple bhasha me samjhao|ke baare me batao|matlab}
+{ओम का नियम|आर्किमिडीज का सिद्धांत|गैस का नियम|गति का पहला नियम|गति का तीसरा नियम|ऊर्जा संरक्षण का नियम|प्रकाश संश्लेषण|सापेक्षता का सिद्धांत} {समझाओ|क्या है|आसान भाषा में समझाओ}
+{ওহমের সূত্র|নিউটনের প্রথম সূত্র|নিউটনের তৃতীয় সূত্র|আর্কিমিডিসের নীতি|শক্তির সংরক্ষণ সূত্র|সালোকসংশ্লেষ|অভিস্রবণ} {বোঝাও|সহজ ভাষায় বোঝাও|কী}
 {ek |}{joke|kahani|shayari|kavita|essay|application|paheli} {sunao|likho|likh do|likh ke do}
 {kaise ho|kya haal hai|tum kaun ho|tum kya kar sakte ho|namaste|shukriya|bore ho raha hu|mood kharab hai|mujhe neend nahi aa rahi|kya karu yaar|exam ki tension hai}
 {isko|is line ko} {english|hindi|bengali} me {translate karo|likho}: aaj mausam accha hai
@@ -385,21 +391,30 @@ remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorro
 {mujhe boss bulana|mera naam rohan hai yaad rakhna|mera blood group b positive hai save karo|mera birthday save kar lo 5 june}
 {याद रखना|याद रखो|ध्यान रखना|नोट कर लो} कि {मैं दिल्ली में रहता हूँ|मेरा जन्मदिन ५ जून को है|मुझे मीठा पसंद है|मेरा नाम रोहन है|मुझे मूंगफली से एलर्जी है}
 {अब से|हमेशा|आगे से} {हिंदी में|छोटा|आसान भाषा में} जवाब {देना|दो}
-{mone rakhbe|mone rekho|mone rakho|note koro} {je |}{ami @city te thaki|amar jonmodin 5 june|amar jhal bhalo lage|ami @class e pori|amar naam rohan|amar priyo rong nil}
-{ekhon theke|sob somoy|er por theke} {bangla te|chhoto kore|sohoj bhashay|table e} {uttor dio|uttor debe|likhbe|bolbe}
-{amar jonmodin 5 june|amar blood group b positive|amar bhaier naam rony}, {mone rakhbe|save koro|eta mone rekho}
-{মনে রাখবে|মনে রেখো|মনে রাখো|নোট করো} {যে |}{আমি কলকাতায় থাকি|আমার জন্মদিন ৫ জুন|আমার নাম রোহন|আমি নিরামিষ খাই|আমার বাদামে অ্যালার্জি আছে}
-{এখন থেকে|সব সময়|এরপর থেকে} {বাংলায়|সহজ ভাষায়|সংক্ষেপে} উত্তর {দেবে|দিও}
+{mone rakhbe|mone rekho|mone rakho|note koro} {je |}{ami @city te thaki|amar jonmodin 5 june|amar jhal bhalo lage|ami @class e pori|amar naam rohan|amar priyo rong nil|amar subject @subject|amar exam next month}
+{ekhon theke|sob somoy|er por theke} {bangla te|chhoto kore|sohoj bhashay|table e|english e} {uttor dio|uttor debe|likhbe|bolbe|reply korbe}
+{amar jonmodin 5 june|amar blood group b positive|amar bhaier naam rony|ami @class e pori|ami @city te thaki|amar priyo gaan @song}, {mone rakhbe|save koro|eta mone rekho|note kore rakho}
+{remember|keep in mind|save|store} {my |this |}{preference|detail|fact|info}: {i live in @city|i study @subject in @class|i prefer @subject notes in bullet points|i work in @city|my favourite song is @song|call me @friend}
+{remember|keep in mind} {that |}{i am in @class|i study @subject|i work on @topic|i live near @city|i prefer concise answers|i use windows and vscode}
+{yaad rakhna|yaad rakho|save kar lo} {ki |}{main @class me padhta hu|mera subject @subject hai|main @city se hu|mujhe @singer ke gaane pasand hai|mera project @topic par hai}
+{মনে রাখবে|মনে রেখো|মনে রাখো|নোট করো} {যে |}{আমি কলকাতায় থাকি|আমার জন্মদিন ৫ জুন|আমার নাম রোহন|আমি নিরামিষ খাই|আমার বাদামে অ্যালার্জি আছে|আমি @class এ পড়ি|আমি @citybn থাকি}
+{এখন থেকে|সব সময়|এরপর থেকে} {বাংলায়|সহজ ভাষায়|সংক্ষেপে|পয়েন্ট করে} উত্তর {দেবে|দিও}
 
 [other]
 {yes|yeah|ok|okay|sure|no|nope|yes do it|go ahead|continue|carry on|do it|please do|not now|leave it|stop|cancel|wait|again|try again|once more}
-{the second one|the first link|that one|both|all of them|the last one|not this one|something else|another one|more|show more|5 more|next}
-{this is wrong|thats not what i asked|it does not work|the link is broken|you gave old ones|wrong answer|this is not correct|you did not do it|why did you stop}
-{what|why|how|really|are you sure|what do you mean|what happened|is it done|done|finished|and then|so what now}
-{make it shorter|make it bigger|change the colour to blue|add my name|in hindi please|explain the second point|what about page 3|and in 2025}
-{haan|ha|nahi|theek hai|thik hai|kar do|karo|aur|aur do|aage badho|ruko|rehne do|phir se karo|doosra wala|pehla wala|ye nahi|sab}
-{galat hai|ye galat hai|kaam nahi kar raha|link nahi khul raha|maine ye nahi manga|kya hua|kyu|kaise|pakka|ho gaya kya|isko chhota karo}
-{हाँ|नहीं|ठीक है|कर दो|और दो|रुको|फिर से करो|दूसरा वाला|यह गलत है|क्या हुआ|क्यों|हो गया क्या}
-{hyan|ha|na|thik ache|koro|kore dao|aro|aro dao|thamo|thak|abar koro|ditiyo ta|prothom ta|eta na|sob gulo}
-{bhul hoyeche|eta bhul|kaj korche na|link khulche na|ami eta chaini|ki holo|keno|kibhabe|hoye geche|eta chhoto koro}
-{হ্যাঁ|না|ঠিক আছে|করো|করে দাও|আরো দাও|থামো|আবার করো|দ্বিতীয়টা|এটা ভুল|কী হলো|কেন|হয়ে গেছে}
+{the second one|the first link|that one|both|all of them|the last one|not this one|something else|another one|more|show more|@n more|next|skip this|previous one}
+{this is wrong|thats not what i asked|it does not work|the link is broken|you gave old ones|wrong answer|this is not correct|you did not do it|why did you stop|check again|fix this}
+{what|why|how|really|are you sure|what do you mean|what happened|is it done|done|finished|and then|so what now|anything else|go on}
+{make it|change it to|do it} {shorter|longer|bigger|simpler|cleaner|darker|lighter|in blue|in hindi|in bengali|in english|step by step|as a table|with bullet points}
+{only|just} {the first @n|the top @n|from @year|since @year|from @pub|without ads|with links|the summary|part 2|page 3|the second point}
+{only|just} {between @year and @year|from @year to @year|after @year|before @year}{, with sources|, with citations|, with links|, with pdf| please|}
+{no|not that|instead} {give me|show me|try} {another one|@n more|the @year ones|only @pub|something shorter|the other option|a simpler version}
+{explain|expand|shorten|redo|retry|repeat} {the first point|the second point|the last step|that part|step 2|number 3|this section|the previous answer}
+{haan|ha|nahi|theek hai|thik hai|kar do|karo|aur|aur do|aage badho|ruko|rehne do|phir se karo|doosra wala|pehla wala|ye nahi|sab|bas itna hi|aage bolo}
+{galat hai|ye galat hai|kaam nahi kar raha|link nahi khul raha|maine ye nahi manga|kya hua|kyu|kaise|pakka|ho gaya kya|isko chhota karo|dobara dekho|phir se try karo}
+{sirf|bas} {@n aur do|@year ke baad wala|chhota karke do|table me do|point wise do|doosra wala dikhao|pehle wala chahiye}
+{हाँ|नहीं|ठीक है|कर दो|और दो|रुको|फिर से करो|दूसरा वाला|यह गलत है|क्या हुआ|क्यों|हो गया क्या|आगे बढ़ो|छोटा करो|दोबारा कोशिश करो}
+{hyan|ha|na|thik ache|koro|kore dao|aro|aro dao|thamo|thak|abar koro|ditiyo ta|prothom ta|eta na|sob gulo|ar kichu|egie jao|chhoto koro}
+{bhul hoyeche|eta bhul|kaj korche na|link khulche na|ami eta chaini|ki holo|keno|kibhabe|hoye geche|eta chhoto koro|abar dekho|onno ta dao}
+{sudhu|khali} {@n ta dao|@year er porer gulo|chhoto kore dao|point kore dao|ditiyo ta bolo|prothom ta dao}
+{হ্যাঁ|না|ঠিক আছে|করো|করে দাও|আরো দাও|থামো|আবার করো|দ্বিতীয়টা|এটা ভুল|কী হলো|কেন|হয়ে গেছে|ছোট করো|আবার চেষ্টা করো|অন্যটা দাও}

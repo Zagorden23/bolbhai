@@ -451,7 +451,8 @@ export function stimulateMemoryNetwork(
         let delta = 0;
         if (syn.kind === 'inhibitory') {
           delta = -0.68 * syn.weight * aSrc * hopDecay;
-          if (aSrc >= 0.35 && syn.weight >= 0.45) inhibited.add(dst.id);
+          const inhibitFloor = src.category === 'instruction' ? 0.22 : 0.35;
+          if (aSrc >= inhibitFloor && syn.weight >= 0.45) inhibited.add(dst.id);
         } else if (syn.kind === 'callosal') {
           delta = drive.callosalGain * syn.weight * aSrc * hopDecay;
           if (delta >= 0.06) {

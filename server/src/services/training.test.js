@@ -5,9 +5,11 @@ import {
   calibrateTemperature,
   createNet,
   evaluateNet,
+  evaluateOod,
   evaluateRuntime,
   loadData,
   pack,
+  soupNets,
   unpack,
   upgradeToV3,
 } from '../../training/engine.mjs';
@@ -98,4 +100,17 @@ test('the data loader keeps held-out tests out of training and guards against le
   assert.equal(data.givesAway(data.tests[0].text), true);
   assert.ok(data.learn.every((item) => !data.givesAway(item.text)));
   assert.ok(data.check.every((item) => !data.givesAway(item.text)));
+});
+
+test('soupNets averages weights cleanly and evaluateOod reports bounded confidence', () => {
+  const a = createNet({ seed: 13 });
+  const b = createNet({ seed: 29 });
+  const s = soupNets([a, b]);
+  assert.equal(s.version, 3);
+  assert.equal(s.w1.length, a.w1.length);
+  assert.ok(Math.abs(s.w1[0] - (a.w1[0] + b.w1[0]) / 2) < 1e-6);
+  assert.ok(Math.abs(s.proto[0] - (a.proto[0] + b.proto[0]) / 2) < 1e-6);
+  const ood = evaluateOod(s);
+  assert.ok(ood.maxSure >= 0 && ood.maxSure <= 1);
+  assert.ok(ood.details.length >= 4);
 });

@@ -4,7 +4,7 @@ import { rulePosterior } from './intentRules.js';
 // BolBhai's deep residual neural intent & semantic embedding network (UnderstandNet v3).
 // Architecture: Sparse subword + bigram + skip-bigram + structural-logic features (16,384 buckets)
 //   -> 48-dim embedding aggregation -> Two Residual SiLU blocks (48x48 each)
-//   -> 13-class logits (linear head + cosine prototype head, calibrated temperature)
+//   -> 15-class logits (linear head + cosine prototype head, calibrated temperature)
 //   -> Softmax intent posterior + Shannon entropy + L2-normalized 48-dim dense embedding.
 // Trained via AdamW + Focal Label-Smoothed Cross-Entropy + Cosine Annealing + hard-example mining
 // (server/training/engine.mjs) and continuously adapted per-user via EWC-anchored online updates.

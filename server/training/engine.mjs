@@ -265,9 +265,22 @@ export function unpackFromJson(obj) {
   };
 }
 
-function adamW(param, grad, m, v, lr, wd, b1Corr, b2Corr, invBatch, anchor = null, ewc = 0) {
+function clipDenseGrads(grads, invBatch, maxNorm) {
+  if (!(maxNorm > 0)) return 1;
+  let sq = 0;
+  for (const g of grads) {
+    for (let i = 0; i < g.length; i += 1) {
+      const v = g[i] * invBatch;
+      sq += v * v;
+    }
+  }
+  const norm = Math.sqrt(sq);
+  return norm > maxNorm ? maxNorm / norm : 1;
+}
+
+function adamW(param, grad, m, v, lr, wd, b1Corr, b2Corr, gradScale, anchor = null, ewc = 0) {
   for (let i = 0; i < param.length; i += 1) {
-    const g = grad[i] * invBatch;
+    const g = grad[i] * gradScale;
     m[i] = 0.9 * m[i] + 0.1 * g;
     v[i] = 0.999 * v[i] + 0.001 * g * g;
     const mHat = m[i] / b1Corr;
@@ -280,8 +293,9 @@ function adamW(param, grad, m, v, lr, wd, b1Corr, b2Corr, invBatch, anchor = nul
 }
 
 /**
- * Trains a network with mini-batch AdamW + cosine LR + focal label-smoothed CE + feature dropout
- * + hard-example mining. Returns { net, history, elapsedMs }.
+ * Trains a network with mini-batch AdamW + cosine LR + global gradient clipping + focal
+ * label-smoothed CE + CosFace additive prototype margin + feature dropout + Polyak/EMA
+ * dense weight averaging + hard-example curriculum replay. Returns { net, history, elapsedMs }.
  */
 export function trainNet(net, learn, {
   rounds = Number(process.env.ROUNDS || 5),
@@ -297,6 +311,9 @@ export function trainNet(net, learn, {
   hardMine = 0.08,
   dropEarly = 0.45,
   dropLate = 0.18,
+  protoMargin = 0.08,
+  maxGradNorm = 5.0,
+  emaDecay = 0.992,
   ewcAnchor = null,
   ewc = 0,
   onEpoch = null,
@@ -310,7 +327,33 @@ export function trainNet(net, learn, {
     .filter((r) => r.c >= 0);
   const counts = new Array(n).fill(0);
   for (const r of rows) counts[r.c] += 1;
-  const classWeight = counts.map((cnt) => (rows.length / n / Math.max(1, cnt)) ** 0.75);
+  const otherIdx = KINDS.indexOf('other');
+  const classWeight = counts.map((cnt, ci) => {
+    const w = Math.min(2.6, Math.max(0.55, (rows.length / n / Math.max(1, cnt)) ** 0.5));
+    // Never over-weight `other` or unknown phrases collapse into it instead of staying high-entropy.
+    return ci === otherIdx ? Math.min(0.95, w) : w;
+  });
+
+  // Outlier Exposure (Hendrycks et al., ICLR 2019): synthetic unseen pseudo-word sequences trained
+  // toward a uniform 1/K target so out-of-distribution / unknown-language inputs stay humble & high-entropy.
+  const oodSyllables = [
+    'zqx', 'kpt', 'vnb', 'wry', 'fgl', 'qmv', 'pxk', 'bzt', 'jvk', 'lqw',
+    'xtr', 'gpf', 'dzk', 'vch', 'mfx', 'qbl', 'tzk', 'nvw', 'kzx', 'plq',
+    'vru', 'klo', 'zpa', 'qti', 'fnu', 'bvo', 'jxa', 'wzu', 'rqi', 'dvo',
+  ];
+  const makeOodRow = (id) => {
+    const wc = 2 + Math.floor(random() * 5);
+    const words = [];
+    for (let wi = 0; wi < wc; wi += 1) {
+      const syls = 1 + Math.floor(random() * 3);
+      let w = '';
+      for (let si = 0; si < syls; si += 1) w += oodSyllables[Math.floor(random() * oodSyllables.length)];
+      words.push(w);
+    }
+    return { id: -1 - id, c: -1, found: pieces(words.join(' ')) };
+  };
+  const oodCount = Math.min(1200, Math.max(24, Math.floor(rows.length * 0.035)));
+  const oodRows = Array.from({ length: oodCount }, (_, i) => makeOodRow(i));
 
   // Ensure v3 fields exist
   if (!net.w2) net.w2 = new Float32Array(dim * dim);
@@ -334,9 +377,15 @@ export function trainNet(net, learn, {
   const gOut = new Float32Array(dim * n), gBias = new Float32Array(n);
   const gProto = new Float32Array(n * dim);
   const gAbout = new Float32Array(BUCKETS * dim);
+  const denseGrads = [gW1, gB1, gW2, gB2, gOut, gBias, gProto];
   const touchedFlag = new Int32Array(BUCKETS);
   const touchedList = [];
   let stepMark = 0;
+
+  // Polyak / EMA shadow copies for smooth generalization on dense layers + prototypes.
+  const useEma = emaDecay > 0 && emaDecay < 1;
+  let emaActive = false;
+  let emaW1 = null, emaB1 = null, emaW2 = null, emaB2 = null, emaOut = null, emaBias = null, emaProto = null;
 
   // Reusable per-sample buffers
   const sum = new Float32Array(dim);
@@ -354,12 +403,15 @@ export function trainNet(net, learn, {
 
   const totalSteps = Math.ceil(rows.length / batch) * rounds;
   const warmupSteps = Math.max(1, Math.floor(totalSteps * warmupFrac));
+  const emaStartStep = Math.floor(totalSteps * 0.45);
   let stepNum = 0;
   let prevHard = new Float32Array(rows.length);
   const history = [];
 
   for (let round = 0; round < rounds; round += 1) {
     const ordered = rows.slice();
+    // Inject Outlier Exposure uniform-target rows each epoch for calibrated OOD uncertainty.
+    for (let i = 0; i < oodRows.length; i += 1) ordered.push(oodRows[i]);
     for (let i = ordered.length - 1; i > 0; i -= 1) {
       const j = Math.floor(random() * (i + 1));
       [ordered[i], ordered[j]] = [ordered[j], ordered[i]];
@@ -406,7 +458,8 @@ export function trainNet(net, learn, {
       for (let idx = start; idx < end; idx += 1) {
         const row = ordered[idx];
         const right = row.c;
-        let seen = row.found.filter(() => random() > drop);
+        const isOod = right < 0;
+        let seen = isOod ? row.found : row.found.filter(() => random() > drop);
         if (!seen.length) seen = row.found;
 
         sum.fill(0);
@@ -438,7 +491,7 @@ export function trainNet(net, learn, {
         const invNorm = 1 / normH;
         for (let j = 0; j < dim; j += 1) z[j] = h2[j] * invNorm;
 
-        // Logits: bias + linear head + cosine prototype head; temperature = 1 during training
+        // Logits: bias + linear head + CosFace additive-margin cosine prototype head; temperature = 1 during training
         let maxLog = -Infinity;
         for (let c = 0; c < n; c += 1) {
           let score = net.bias[c];
@@ -447,7 +500,7 @@ export function trainNet(net, learn, {
           let cos = 0;
           for (let j = 0; j < dim; j += 1) cos += z[j] * pHat[off + j];
           cosC[c] = cos;
-          score += cos;
+          score += !isOod && c === right ? cos - protoMargin : cos;
           logits[c] = score;
           if (score > maxLog) maxLog = score;
         }
@@ -459,17 +512,23 @@ export function trainNet(net, learn, {
         }
         for (let c = 0; c < n; c += 1) probs[c] /= all;
 
-        const pt = Math.max(1e-6, Math.min(1, probs[right]));
-        if (1 - pt > epochHard[row.id]) epochHard[row.id] = 1 - pt;
-        epochLoss -= Math.log(pt);
-        seenCount += 1;
-        const focal = gamma > 0 ? (1 - pt) ** gamma * classWeight[right] : classWeight[right];
+        const pt = isOod ? 1 / n : Math.max(1e-6, Math.min(1, probs[right]));
+        if (!isOod) {
+          if (1 - pt > epochHard[row.id]) epochHard[row.id] = 1 - pt;
+          epochLoss -= Math.log(pt);
+          seenCount += 1;
+        }
+        const focal = isOod
+          ? 0.55
+          : gamma > 0
+            ? (1 - pt) ** gamma * classWeight[right]
+            : classWeight[right];
 
         // Backward through heads
         dH2.fill(0);
         dZ.fill(0);
         for (let c = 0; c < n; c += 1) {
-          const target = c === right ? 1 - smooth : smooth / (n - 1);
+          const target = isOod ? 1 / n : c === right ? 1 - smooth : smooth / (n - 1);
           const gradC = (probs[c] - target) * focal;
           gBias[c] += gradC;
           for (let j = 0; j < dim; j += 1) {
@@ -528,15 +587,42 @@ export function trainNet(net, learn, {
       }
 
       const invBatch = 1 / batchSize;
+      const clipScale = clipDenseGrads(denseGrads, invBatch, maxGradNorm);
+      const denseScale = invBatch * clipScale;
       const b1Corr = 1 - 0.9 ** stepNum;
       const b2Corr = 1 - 0.999 ** stepNum;
-      adamW(net.w1, gW1, mW1, vW1, lrDense, weightDecay, b1Corr, b2Corr, invBatch, anchorFor('w1'), ewc);
-      adamW(net.b1, gB1, mB1, vB1, lrDense, 0, b1Corr, b2Corr, invBatch, anchorFor('b1'), ewc);
-      adamW(net.w2, gW2, mW2, vW2, lrDense, weightDecay, b1Corr, b2Corr, invBatch, anchorFor('w2'), ewc);
-      adamW(net.b2, gB2, mB2, vB2, lrDense, 0, b1Corr, b2Corr, invBatch, anchorFor('b2'), ewc);
-      adamW(net.out, gOut, mOut, vOut, lrDense, weightDecay, b1Corr, b2Corr, invBatch, anchorFor('out'), ewc);
-      adamW(net.bias, gBias, mBias, vBias, lrDense, 0, b1Corr, b2Corr, invBatch, anchorFor('bias'), ewc);
-      adamW(net.proto, gProto, mProto, vProto, lrDense, weightDecay * 0.5, b1Corr, b2Corr, invBatch, anchorFor('proto'), ewc);
+      adamW(net.w1, gW1, mW1, vW1, lrDense, weightDecay, b1Corr, b2Corr, denseScale, anchorFor('w1'), ewc);
+      adamW(net.b1, gB1, mB1, vB1, lrDense, 0, b1Corr, b2Corr, denseScale, anchorFor('b1'), ewc);
+      adamW(net.w2, gW2, mW2, vW2, lrDense, weightDecay, b1Corr, b2Corr, denseScale, anchorFor('w2'), ewc);
+      adamW(net.b2, gB2, mB2, vB2, lrDense, 0, b1Corr, b2Corr, denseScale, anchorFor('b2'), ewc);
+      adamW(net.out, gOut, mOut, vOut, lrDense, weightDecay, b1Corr, b2Corr, denseScale, anchorFor('out'), ewc);
+      adamW(net.bias, gBias, mBias, vBias, lrDense, 0, b1Corr, b2Corr, denseScale, anchorFor('bias'), ewc);
+      adamW(net.proto, gProto, mProto, vProto, lrDense, weightDecay * 0.5, b1Corr, b2Corr, denseScale, anchorFor('proto'), ewc);
+
+      if (useEma && stepNum >= emaStartStep) {
+        if (!emaActive) {
+          emaActive = true;
+          emaW1 = net.w1.slice();
+          emaB1 = net.b1.slice();
+          emaW2 = net.w2.slice();
+          emaB2 = net.b2.slice();
+          emaOut = net.out.slice();
+          emaBias = net.bias.slice();
+          emaProto = net.proto.slice();
+        } else {
+          const k = 1 - emaDecay;
+          const blend = (dst, src) => {
+            for (let i = 0; i < dst.length; i += 1) dst[i] = dst[i] * emaDecay + src[i] * k;
+          };
+          blend(emaW1, net.w1);
+          blend(emaB1, net.b1);
+          blend(emaW2, net.w2);
+          blend(emaB2, net.b2);
+          blend(emaOut, net.out);
+          blend(emaBias, net.bias);
+          blend(emaProto, net.proto);
+        }
+      }
 
       const decay = 1 - lrEmb * weightDecay * 0.25;
       for (let ti = 0; ti < touchedList.length; ti += 1) {
@@ -569,7 +655,74 @@ export function trainNet(net, learn, {
     history.push(info);
     if (onEpoch) onEpoch(info);
   }
+  if (emaActive) {
+    net.w1 = emaW1;
+    net.b1 = emaB1;
+    net.w2 = emaW2;
+    net.b2 = emaB2;
+    net.out = emaOut;
+    net.bias = emaBias;
+    net.proto = emaProto;
+  }
   return { net, history, elapsedMs: Math.round(performance.now() - started) };
+}
+
+/**
+ * Model Soup (Wortsman et al., ICML 2022): averages weights of multiple fine-tuned networks
+ * sharing the same parent loss basin. Strictly reduces variance and improves calibration at zero runtime cost.
+ */
+export function soupNets(nets, weights = null) {
+  if (!nets?.length) throw new Error('soupNets requires at least one network');
+  const w = weights?.length === nets.length ? weights : nets.map(() => 1 / nets.length);
+  const wSum = w.reduce((a, b) => a + b, 0) || 1;
+  const normW = w.map((v) => v / wSum);
+  const out = cloneNet(nets[0]);
+  const keys = ['about', 'w1', 'b1', 'w2', 'b2', 'out', 'bias', 'proto'];
+  for (const key of keys) {
+    if (!out[key]) continue;
+    const acc = new Float32Array(out[key].length);
+    for (let m = 0; m < nets.length; m += 1) {
+      const src = nets[m][key];
+      const wm = normW[m];
+      for (let i = 0; i < acc.length; i += 1) acc[i] += src[i] * wm;
+    }
+    out[key] = acc;
+  }
+  out.temperature = 1;
+  return out;
+}
+
+export const OOD_SAMPLES = [
+  'Ilaiyaraaja paattu podu',
+  'oru nalla paattu podu',
+  'naalai mazhai varuma chennai la',
+  'konnichiwa genki desu ka',
+  'bonjour comment allez vous',
+  'zqxj kptv mnbw rtyf',
+];
+
+/** Measures out-of-distribution humility on unseen languages/gibberish (lower maxSure = safer OOD behavior). */
+export function evaluateOod(net, samples = OOD_SAMPLES) {
+  let maxSure = 0;
+  let sumSure = 0;
+  let worst = '';
+  const details = [];
+  for (const text of samples) {
+    const g = understandWith(text, net);
+    const sure = g?.sure ?? 0;
+    sumSure += sure;
+    if (sure > maxSure) {
+      maxSure = sure;
+      worst = `${text} -> ${g?.kind} (${sure.toFixed(3)})`;
+    }
+    details.push({ text, kind: g?.kind || '', sure: Number(sure.toFixed(3)) });
+  }
+  return {
+    maxSure: Number(maxSure.toFixed(4)),
+    meanSure: Number((sumSure / Math.max(1, samples.length)).toFixed(4)),
+    worst,
+    details,
+  };
 }
 
 /** Finds the softmax temperature >= 1 minimizing NLL on a held-out calibration set. */

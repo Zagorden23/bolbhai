@@ -6,6 +6,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import {
   calibrateTemperature,
   evaluateNet,
+  evaluateOod,
   evaluateRuntime,
   loadData,
   pack,
@@ -57,6 +58,9 @@ try {
     embLrMult: cfg.embLrMult ?? 2,
     dropEarly: cfg.dropEarly ?? 0.45,
     dropLate: cfg.dropLate ?? 0.18,
+    protoMargin: cfg.protoMargin ?? 0.08,
+    maxGradNorm: cfg.maxGradNorm ?? 5.0,
+    emaDecay: cfg.emaDecay ?? 0.992,
     seed: cfg.seed,
     hardMine: cfg.hardMine ?? 0.08,
     ewcAnchor: ewc > 0 && warm ? prepareNet({ parentFile: cfg.parentFile, seed: cfg.seed, noise: 0 }) : null,
@@ -72,6 +76,7 @@ try {
   const check = summarize(data.check.length ? evaluateNet(qnet, data.check) : null);
   const theirs = summarize(data.theirs.length ? evaluateNet(qnet, data.theirs) : null);
   const tests = summarize(evaluateNet(qnet, data.tests));
+  const ood = evaluateOod(qnet);
   const runtime = {
     check: summarize(data.check.length ? evaluateRuntime(qnet, data.check) : null),
     theirs: summarize(data.theirs.length ? evaluateRuntime(qnet, data.theirs) : null),
@@ -88,7 +93,7 @@ try {
     elapsedMs,
     dataCounts: { learn: data.learn.length, check: data.check.length, tests: data.tests.length, theirs: data.theirs.length },
     history: history.map((h) => ({ round: h.round, loss: Number(h.loss.toFixed(4)), hard: h.hard })),
-    metrics: { check, tests, theirs, runtime },
+    metrics: { check, tests, theirs, runtime, ood },
     config: {
       seed: cfg.seed,
       rounds: cfg.rounds,
@@ -97,6 +102,8 @@ try {
       embLrMult: cfg.embLrMult ?? 2,
       dropEarly: cfg.dropEarly ?? 0.45,
       dropLate: cfg.dropLate ?? 0.18,
+      protoMargin: cfg.protoMargin ?? 0.08,
+      emaDecay: cfg.emaDecay ?? 0.992,
       noise: cfg.noise,
       hardMine: cfg.hardMine ?? 0.08,
       ewc,

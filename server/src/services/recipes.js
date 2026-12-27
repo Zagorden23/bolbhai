@@ -66,7 +66,7 @@ function wayOf(run) {
 function complains(order, text) {
   if (order.answer.rating === 1) return false;
   const next = order.answer.rating === -1 && understand(text);
-  return soundsUnhappy(text) || Boolean(next && (next.sure < 0.6 || next.kind === understand(order.text)?.kind));
+  return soundsUnhappy(text) || Boolean(next && (next.sure < 0.6 || next.kind === 'other' || next.kind === understand(order.text)?.kind));
 }
 
 /**

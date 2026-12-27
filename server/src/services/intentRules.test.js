@@ -86,3 +86,21 @@ test('structural cues separate similar-looking intents instead of firing on sing
   assert.equal(rulePosterior('make a 10 slide ppt on air pollution in hindi').strong, true);
   assert.equal(rulePosterior('find the pdf I downloaded yesterday on my laptop').strong, true);
 });
+
+test('regression guards prevent cross-domain rule hijacks (air-quality papers, Devanagari substring, Banglish remind/remember)', () => {
+  for (const [text, kind] of [
+    ['what does the literature say about air quality, with papers', 'papers'],
+    ['amar project er jonno air quality er paper lagbe', 'papers'],
+    ['मेरे प्रोजेक्ट के लिए पोस्टर बना दो', 'build'],
+    ['protidin news pathio', 'remind'],
+    ['proti robibar amake abohawa dio', 'remind'],
+    ['mone rekho ami class 12 e pori', 'remember'],
+    ['locate my excel sheet in my hard disk', 'myfiles'],
+    ['search for my setup files on pictures', 'myfiles'],
+    ['i must not forget to recharge the wifi on 26 january', 'remind'],
+  ]) {
+    const r = rulePosterior(text);
+    assert.equal(r.active, true, text);
+    assert.equal(r.top, kind, `${text} -> got ${r.top} (${r.cues.map((c) => c.name).join(',')})`);
+  }
+});
