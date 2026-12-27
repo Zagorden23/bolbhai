@@ -17,6 +17,7 @@ export const MASSIVE = {
   remind: ['calendar_set', 'alarm_set'],
   account: ['email_query', 'email_sendemail', 'social_post', 'social_query', 'takeaway_order', 'transport_ticket', 'transport_taxi'],
   talk: ['general_joke', 'general_greet', 'qa_definition', 'cooking_recipe'],
+  device: ['audio_volume_up', 'audio_volume_down', 'audio_volume_mute', 'audio_volume_other'],
 };
 
 export function rng(seed = 7) {
