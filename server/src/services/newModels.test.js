@@ -5,13 +5,21 @@ process.env.GEMINI_API_KEY = 'test-key';
 process.env.OPENROUTER_API_KEY = '';
 process.env.KILO_API_KEY = '';
 const { ModelRecord } = await import('../models/ModelRecord.js');
-const { loadRecords, noteModel, recordOf, standing } = await import('./modelRecords.js');
-const { tryNewModels } = await import('./newModels.js');
+const { _setRecords, loadRecords, noteModel, recordOf, standing } = await import('./modelRecords.js');
+const { readRatings } = await import('./modelRatings.js');
+const {
+  EXAM_BACKOFF_BASE_MS,
+  EXAM_BACKOFF_MAX_MS,
+  examBackoffMs,
+  examCandidates,
+  tryNewModels,
+} = await import('./newModels.js');
 const { allCatalogModels, findModel, modelChain, refreshFreeModels } = await import('./providers.js');
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
+  _setRecords(new Map());
 });
 const rowsOf = (rows) => ({ lean: async () => rows });
 const NEW = Date.parse('2099-01-01') / 1000;
@@ -95,4 +103,93 @@ test('BolBhai finds a new free Gemini model, and gives a new model work once it 
   probed.length = 0;
   await tryNewModels(await refreshFreeModels());
   assert.deepEqual(probed, [], 'it remembers what it found out');
+});
+
+test('failed auto-exams back off exponentially from six hours to seven days', () => {
+  assert.equal(EXAM_BACKOFF_BASE_MS, 6 * 3600_000);
+  assert.equal(EXAM_BACKOFF_MAX_MS, 7 * 24 * 3600_000);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 20].map(examBackoffMs), [
+    EXAM_BACKOFF_BASE_MS,
+    EXAM_BACKOFF_BASE_MS,
+    EXAM_BACKOFF_BASE_MS * 2,
+    EXAM_BACKOFF_BASE_MS * 4,
+    EXAM_BACKOFF_BASE_MS * 8,
+    EXAM_BACKOFF_BASE_MS * 16,
+    EXAM_BACKOFF_MAX_MS,
+    EXAM_BACKOFF_MAX_MS,
+  ]);
+  assert.deepEqual([undefined, null, -2, 'nope', 2.9].map(examBackoffMs), [
+    EXAM_BACKOFF_BASE_MS,
+    EXAM_BACKOFF_BASE_MS,
+    EXAM_BACKOFF_BASE_MS,
+    EXAM_BACKOFF_BASE_MS,
+    EXAM_BACKOFF_BASE_MS * 2,
+  ]);
+});
+
+test('examCandidates filters rated, examined and cooling models and orders them fairly', () => {
+  readRatings([model('lab/rated:free', 50)]);
+  const now = Date.parse('2026-12-28T12:00:00Z');
+  _setRecords({
+    bravo: { _id: 'bravo', examAttempt: { failures: 1, lastAt: '2026-12-26T12:00:00Z', nextAt: '2026-12-28T12:00:00Z' } },
+    zeta: { _id: 'zeta', examAttempt: { failures: 1, lastAt: '2026-12-27T12:00:00Z', nextAt: '2026-12-27T18:00:00Z' } },
+    hold: { _id: 'hold', examAttempt: { failures: 1, lastAt: '2026-12-27T12:00:00Z', nextAt: '2026-12-28T12:00:01Z' } },
+    done: { _id: 'done', exam: { right: 8, of: 8 } },
+  });
+  const catalog = [
+    { id: 'kilo:lab/zeta:free', provider: 'kilo' },
+    { id: 'kilo:lab/alpha:free', provider: 'kilo' },
+    { id: 'kilo:lab/bravo:free', provider: 'kilo' },
+    { id: 'kilo:lab/omega:free', provider: 'kilo' },
+    { id: 'kilo:lab/hold:free', provider: 'kilo' },
+    { id: 'kilo:lab/done:free', provider: 'kilo' },
+    { id: 'kilo:lab/rated:free', provider: 'kilo' },
+    { id: 'openrouter:lab/open:free', provider: 'openrouter' },
+  ];
+  assert.deepEqual(
+    examCandidates(catalog, now).map((m) => m.id),
+    ['kilo:lab/alpha:free', 'kilo:lab/omega:free', 'kilo:lab/bravo:free', 'kilo:lab/zeta:free'],
+    'zero failures first by id, then one failure ordered by oldest attempt; boundary nextAt is eligible',
+  );
+});
+
+test('a failed auto-exam is persisted, backed off and retried once its wait is over', async (t) => {
+  t.mock.method(ModelRecord, 'find', () => rowsOf([]));
+  await loadRecords();
+  const saved = [];
+  t.mock.method(ModelRecord, 'updateOne', async (where, what) => {
+    saved.push([where._id, what.$set]);
+  });
+  let mode = 'fail';
+  let examRequests = 0;
+  globalThis.fetch = async (url, init) => {
+    if (!init?.body) return Response.json({ data: String(url).includes('kilo') ? KILO : LIST });
+    examRequests += 1;
+    if (mode === 'fail') return new Response('unauthorized', { status: 401 });
+    const { messages } = JSON.parse(init.body);
+    return Response.json({ choices: [{ message: knowsAll(messages) }] });
+  };
+  await refreshFreeModels();
+  const now = Date.parse('2026-12-28T00:00:00Z');
+
+  assert.equal(await tryNewModels([], { now }), null);
+  const failed = recordOf('lab/newcomer').examAttempt;
+  assert.equal(failed.failures, 1);
+  assert.equal(failed.lastAt.getTime(), now);
+  assert.equal(failed.nextAt.getTime(), now + EXAM_BACKOFF_BASE_MS);
+  assert.match(failed.error, /did not let this server in/i);
+  assert.ok(examRequests >= 1);
+  assert.deepEqual(saved.at(-1), ['newcomer', { examAttempt: failed }]);
+
+  const attemptsAfterFailure = examRequests;
+  assert.equal(await tryNewModels([], { now: now + EXAM_BACKOFF_BASE_MS - 1 }), null, 'still cooling down');
+  assert.equal(examRequests, attemptsAfterFailure);
+  assert.equal(saved.length, 1);
+
+  mode = 'ok';
+  const exam = await tryNewModels([], { now: now + EXAM_BACKOFF_BASE_MS });
+  assert.deepEqual([exam.right, exam.of], [8, 8]);
+  assert.ok(examRequests > attemptsAfterFailure);
+  assert.deepEqual(saved.at(-1), ['newcomer', { exam }]);
+  assert.equal(recordOf('lab/newcomer').exam.right, 8);
 });

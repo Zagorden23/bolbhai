@@ -1,6 +1,8 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { bm25Scores, fuseMarkovPrior, markovPrior, rankMemories, summarizeCognition } from './semanticMemory.js';
+import mongoose from 'mongoose';
+import { bm25Scores, fuseMarkovPrior, markovPrior, rankMemories, recordCognitionOutcome, summarizeCognition } from './semanticMemory.js';
+import { UserCognition } from '../models/UserCognition.js';
 import { _setRecords, banditLeaders, standing } from './modelRecords.js';
 import { KINDS } from './understand.js';
 
@@ -104,4 +106,106 @@ test('summarizeCognition extracts top intents and recurring transitions cleanly'
     { from: 'papers', to: 'build', count: 5 },
     { from: 'web', to: 'talk', count: 3 },
   ]);
+  assert.deepEqual(s.weakIntents, []);
+  assert.deepEqual(summarizeCognition(null), { adaptations: 0, topTransitions: [], topIntents: [], weakIntents: [] });
+});
+
+test('summarizeCognition reports unreliable intents with their diagnostic signals', () => {
+  const s = summarizeCognition({
+    kindStats: {
+      papers: { ok: 1, bad: 5 },
+      build: { ok: 10, bad: 1 },
+      screen: { ok: 0, bad: 4 },
+      talk: { ok: 2, bad: 8 },
+    },
+    kindDiag: {
+      papers: { dead_link: 2, tool_failure: 1, loop: 0 },
+      build: { slipped: 1 },
+      talk: { user_reject: 3 },
+      weather: { user_reject: 4 },
+    },
+    transitions: {},
+  });
+  assert.deepEqual(s.weakIntents, [
+    { kind: 'screen', reliability: 0.167, ok: 0, bad: 4, diag: {} },
+    { kind: 'talk', reliability: 0.18, ok: 2, bad: 8, diag: { user_reject: 3 } },
+    { kind: 'papers', reliability: 0.194, ok: 1, bad: 5, diag: { tool_failure: 1, dead_link: 2 } },
+    { kind: 'weather', reliability: 0.267, ok: 0, bad: 0, diag: { user_reject: 4 } },
+  ]);
+  assert.ok(!s.weakIntents.some((w) => w.kind === 'build'), 'strong kind is not listed');
+});
+
+test('recordCognitionOutcome persists outcomes, transitions and capped whitelisted diagnostics once', async (t) => {
+  const previousReady = mongoose.connection.readyState;
+  mongoose.connection.readyState = 1;
+  t.after(() => {
+    mongoose.connection.readyState = previousReady;
+  });
+  const calls = [];
+  t.mock.method(UserCognition, 'updateOne', async (where, update, options) => {
+    calls.push({ where, update, options });
+    return {};
+  });
+
+  await recordCognitionOutcome('user-1', {
+    kind: 'papers',
+    prevKind: 'build',
+    ok: true,
+    diag: { tool_failure: 2, dead_link: 9, loop: 0, user_reject: -2, arbitrary: 4 },
+  });
+  assert.deepEqual(calls[0], {
+    where: { userId: 'user-1' },
+    update: {
+      $inc: {
+        adaptations: 1,
+        'kindStats.papers.ok': 1,
+        'transitions.build.papers': 1,
+        'kindDiag.papers.tool_failure': 2,
+        'kindDiag.papers.dead_link': 5,
+      },
+      $set: { lastKind: 'papers' },
+    },
+    options: { upsert: true },
+  });
+
+  await recordCognitionOutcome('user-1', { kind: 'papers', prevKind: 'build', diag: { slipped: 1 } });
+  assert.deepEqual(calls[1], {
+    where: { userId: 'user-1' },
+    update: { $inc: { adaptations: 1, 'kindDiag.papers.slipped': 1 } },
+    options: { upsert: true },
+  });
+  assert.equal('$set' in calls[1].update, false, 'diag-only feedback must not change lastKind');
+  assert.equal('kindStats.papers.ok' in calls[1].update.$inc, false, 'diag-only feedback must not double-count outcomes');
+
+  await recordCognitionOutcome('user-2', { kind: 'build', ok: false, diag: {} });
+  assert.deepEqual(calls[2], {
+    where: { userId: 'user-2' },
+    update: { $inc: { adaptations: 1, 'kindStats.build.bad': 1 }, $set: { lastKind: 'build' } },
+    options: { upsert: true },
+  });
+  assert.equal(calls.length, 3);
+});
+
+test('recordCognitionOutcome ignores invalid or empty feedback and does nothing without a database', async (t) => {
+  const previousReady = mongoose.connection.readyState;
+  mongoose.connection.readyState = 1;
+  t.after(() => {
+    mongoose.connection.readyState = previousReady;
+  });
+  let calls = 0;
+  t.mock.method(UserCognition, 'updateOne', async () => {
+    calls += 1;
+    return {};
+  });
+
+  await recordCognitionOutcome('', { kind: 'papers', ok: true });
+  await recordCognitionOutcome('user-1', { kind: 'not_a_kind', ok: true });
+  await recordCognitionOutcome('user-1', { kind: 'papers' });
+  await recordCognitionOutcome('user-1', { kind: 'papers', diag: { unknown_signal: 5, loop: 0 } });
+  await recordCognitionOutcome('user-1', { kind: 'papers', ok: 'yes' });
+  assert.equal(calls, 0);
+
+  mongoose.connection.readyState = 0;
+  await recordCognitionOutcome('user-1', { kind: 'papers', ok: true, diag: { dead_link: 1 } });
+  assert.equal(calls, 0);
 });

@@ -26,7 +26,7 @@ function change(id, update, here) {
   return ModelRecord.updateOne({ _id }, update, { upsert: true }).catch((err) => log.warn(`The record of ${_id} was not saved: ${err?.message}`));
 }
 
-/** Saves the result of an exam or of a test: { exam } or { free }. */
+/** Saves the result of an exam, an exam retry plan, or of a test: { exam }, { examAttempt } or { free }. */
 export const saveRecord = (id, what) => change(id, { $set: what }, (r) => ({ ...r, ...what }));
 
 const month = (ago) => {

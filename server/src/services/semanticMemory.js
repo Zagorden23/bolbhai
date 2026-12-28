@@ -1,5 +1,6 @@
 import { isDbReady } from '../db.js';
 import { UserCognition } from '../models/UserCognition.js';
+import { DIAG_SIGNALS, isWeakKind, reliabilityOf } from './adaptive.js';
 import { keyWords } from './habits.js';
 import { KINDS, cosineSim, embed } from './understand.js';
 
@@ -164,22 +165,42 @@ export async function loadUserCognition(userId) {
  * Records a completed turn's intent transition and outcome into persistent UserCognition
  * (runs fire-and-forget after response so it adds zero user latency).
  */
-export async function recordCognitionOutcome(userId, { kind, prevKind = '', ok = true } = {}) {
+export async function recordCognitionOutcome(userId, { kind, prevKind = '', ok, diag = null } = {}) {
   if (!userId || !isDbReady() || !kind || !KINDS.includes(kind)) return;
-  const inc = {
-    adaptations: 1,
-    [`kindStats.${kind}.${ok ? 'ok' : 'bad'}`]: 1,
-  };
-  if (prevKind && KINDS.includes(prevKind)) {
-    inc[`transitions.${prevKind}.${kind}`] = 1;
+  const cleanDiag = {};
+  if (diag && typeof diag === 'object') {
+    for (const signal of DIAG_SIGNALS) {
+      const n = Math.floor(Number(diag[signal]) || 0);
+      if (n > 0) cleanDiag[signal] = Math.min(5, n);
+    }
   }
-  await UserCognition.updateOne({ userId }, { $inc: inc, $set: { lastKind: kind } }, { upsert: true }).catch(() => {});
+  const hasDiag = Object.keys(cleanDiag).length > 0;
+  const hasOutcome = typeof ok === 'boolean';
+  if (!hasOutcome && !hasDiag) return;
+
+  const inc = { adaptations: 1 };
+  const set = {};
+  if (hasOutcome) {
+    inc[`kindStats.${kind}.${ok ? 'ok' : 'bad'}`] = 1;
+    if (prevKind && KINDS.includes(prevKind)) {
+      inc[`transitions.${prevKind}.${kind}`] = 1;
+    }
+    set.lastKind = kind;
+  }
+  for (const [signal, n] of Object.entries(cleanDiag)) {
+    inc[`kindDiag.${kind}.${signal}`] = n;
+  }
+  const update = { $inc: inc };
+  if (Object.keys(set).length) update.$set = set;
+  await UserCognition.updateOne({ userId }, update, { upsert: true }).catch(() => {});
 }
 
 /** Summarizes a user's persistent cognitive profile for Insights telemetry. */
 export function summarizeCognition(profile) {
-  if (!profile) return { adaptations: 0, topTransitions: [], topIntents: [] };
-  const topIntents = Object.entries(profile.kindStats || {})
+  if (!profile) return { adaptations: 0, topTransitions: [], topIntents: [], weakIntents: [] };
+  const kindStats = profile.kindStats || {};
+  const kindDiag = profile.kindDiag || {};
+  const topIntents = Object.entries(kindStats)
     .map(([kind, s]) => ({
       kind,
       ok: Number(s?.ok) || 0,
@@ -188,6 +209,24 @@ export function summarizeCognition(profile) {
     }))
     .filter((r) => r.total > 0)
     .sort((a, b) => b.total - a.total)
+    .slice(0, 5);
+
+  const weakIntents = [...new Set([...Object.keys(kindStats), ...Object.keys(kindDiag)])]
+    .map((kind) => {
+      const stats = kindStats[kind] || {};
+      const diag = kindDiag[kind] || {};
+      if (!isWeakKind(stats, diag)) return null;
+      const signals = Object.fromEntries(DIAG_SIGNALS.filter((s) => Number(diag[s]) > 0).map((s) => [s, Number(diag[s])]));
+      return {
+        kind,
+        reliability: Number(reliabilityOf(stats, diag).toFixed(3)),
+        ok: Number(stats.ok) || 0,
+        bad: Number(stats.bad) || 0,
+        diag: signals,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.reliability - b.reliability || b.bad + b.ok - (a.bad + a.ok))
     .slice(0, 5);
 
   const pairs = [];
@@ -204,6 +243,7 @@ export function summarizeCognition(profile) {
     adaptations: Number(profile.adaptations) || 0,
     lastKind: profile.lastKind || '',
     topIntents,
+    weakIntents,
     topTransitions: pairs.slice(0, 4),
   };
 }

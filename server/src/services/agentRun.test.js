@@ -7,9 +7,17 @@ process.env.GEMINI_API_KEY = 'test-key';
 mongoose.set('bufferCommands', false); // no database here: what is only nice to have fails at once
 const { AiAccount } = await import('../models/AiAccount.js');
 const { Artifact } = await import('../models/Artifact.js');
+const { AuditEvent } = await import('../models/AuditEvent.js');
+const { Device } = await import('../models/Device.js');
 const { Memory } = await import('../models/Memory.js');
+const { Message } = await import('../models/Message.js');
+const { ModelRecord } = await import('../models/ModelRecord.js');
+const { Routine } = await import('../models/Routine.js');
+const { Schedule } = await import('../models/Schedule.js');
+const { UserCognition } = await import('../models/UserCognition.js');
 const { runAgent } = await import('./agent.js');
 const { keepLesson, lessonIn, soundsLikeCorrection, soundsUnhappy } = await import('./lessons.js');
+const { _setRecords, recordOf } = await import('./modelRecords.js');
 const { MODEL_CATALOG } = await import('./providers.js');
 const { resolveApproval } = await import('./safetyGate.js');
 for (const m of MODEL_CATALOG) m.released = '2099-01-01'; // these tests are not about the age of a model
@@ -244,4 +252,162 @@ test('a correction becomes one short rule, made only from the words of the user'
   await keepLesson(user._id, '');
   await keepLesson(user._id, 'Give working links only.');
   assert.deepEqual(saved.map((m) => [m.content, m.category, m.source]), [['Give working links only.', 'instruction', 'agent']]);
+});
+
+/** Runs a test against a mocked ready database so adaptive cognition and model stats are exercised. */
+async function readyDb(t, profile = null) {
+  const previousReady = mongoose.connection.readyState;
+  mongoose.connection.readyState = 1;
+  const writes = { cognition: [], records: [] };
+  t.after(() => {
+    mongoose.connection.readyState = previousReady;
+    _setRecords(new Map());
+  });
+  t.mock.method(AiAccount, 'find', () => chain([]));
+  t.mock.method(Device, 'find', () => chain([]));
+  t.mock.method(Message, 'find', () => chain([]));
+  t.mock.method(Message, 'findOne', () => chain(null));
+  t.mock.method(Schedule, 'find', () => chain([]));
+  t.mock.method(Memory, 'find', () => chain([]));
+  t.mock.method(Artifact, 'find', () => chain([]));
+  t.mock.method(Routine, 'find', () => chain([]));
+  t.mock.method(AuditEvent, 'create', async () => ({}));
+  t.mock.method(ModelRecord, 'updateOne', async (where, what) => {
+    writes.records.push([where._id, what]);
+    return {};
+  });
+  t.mock.method(UserCognition, 'findOne', () => chain(profile));
+  t.mock.method(UserCognition, 'updateOne', async (where, what, options) => {
+    writes.cognition.push([where, what, options]);
+    return {};
+  });
+  return writes;
+}
+
+const weakPapersProfile = () => ({
+  lastKind: 'build',
+  kindStats: { papers: { ok: 1, bad: 4 } },
+  kindDiag: { papers: { tool_failure: 1, dead_link: 2 } },
+  transitions: {},
+});
+const PAPERS_ASK = 'Give me 5 IEEE papers on crop disease detection from 2024 to 2026';
+
+test('a weak task kind auto-escalates effort, forces a self-check and injects learned hints', async (t) => {
+  const writes = await readyDb(t, weakPapersProfile());
+  const bodies = [];
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return bodies.length === 1 ? words({ content: 'Here are five IEEE papers.' }) : words({ content: 'OK' });
+  };
+  const out = await runAgent({
+    user,
+    conversationId: new mongoose.Types.ObjectId(),
+    mode: 'chat',
+    userText: PAPERS_ASK,
+    effort: 'auto',
+  });
+
+  assert.equal(out.status, 'done');
+  assert.equal(out.kind, 'papers');
+  assert.equal(out.effort, 'high');
+  assert.equal(out.steps, 2);
+  assert.deepEqual(out.blocks.filter((b) => b.type === 'text').map((b) => b.text), ['Here are five IEEE papers.']);
+  assert.equal(bodies.length, 2);
+  const system = bodies[0].messages[0].content;
+  assert.match(system, /Effort: high/);
+  assert.match(system, /## Learned adjustments for this task/);
+  assert.match(system, /has been unreliable before/);
+  assert.match(system, /Tool calls on this task kind failed before/);
+  assert.match(system, /dead links/);
+  assert.match(bodies[1].messages.at(-1).content, /Before this goes out, check your last answer/);
+
+  assert.equal(writes.cognition.length, 1);
+  const [cogWhere, cogUpdate, cogOptions] = writes.cognition[0];
+  assert.equal(cogWhere.userId, user._id);
+  assert.deepEqual(cogOptions, { upsert: true });
+  assert.deepEqual(cogUpdate, {
+    $inc: { adaptations: 1, 'kindStats.papers.ok': 1, 'transitions.build.papers': 1 },
+    $set: { lastKind: 'papers' },
+  });
+
+  const month = new Date().toISOString().slice(0, 7);
+  assert.deepEqual(recordOf(out.model).byKind?.papers?.[month], { asked: 2, runs: 1 });
+  assert.equal(writes.records.length, 3);
+  const merged = {};
+  for (const [, what] of writes.records) for (const [key, n] of Object.entries(what.$inc)) merged[key] = (merged[key] || 0) + n;
+  assert.equal(merged[`counts.${month}.asked`], 2);
+  assert.equal(merged[`counts.${month}.runs`], 1);
+  assert.equal(merged[`byKind.papers.${month}.asked`], 2);
+  assert.equal(merged[`byKind.papers.${month}.runs`], 1);
+});
+
+test('an explicit effort is never escalated or forced to self-check, while learned hints still apply', async (t) => {
+  const writes = await readyDb(t, weakPapersProfile());
+  const bodies = [];
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return words({ content: 'A direct answer.' });
+  };
+  const out = await runAgent({
+    user,
+    conversationId: new mongoose.Types.ObjectId(),
+    mode: 'chat',
+    userText: PAPERS_ASK,
+    effort: 'low',
+  });
+
+  assert.equal(out.status, 'done');
+  assert.equal(out.kind, 'papers');
+  assert.equal(out.effort, 'low');
+  assert.equal(out.steps, 1);
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].messages.some((m) => /Before this goes out, check your last answer/.test(String(m.content))), false);
+  const system = bodies[0].messages[0].content;
+  assert.match(system, /Effort: low/);
+  assert.match(system, /## Learned adjustments for this task/);
+  assert.match(system, /has been unreliable before/);
+  assert.deepEqual(out.blocks.filter((b) => b.type === 'text').map((b) => b.text), ['A direct answer.']);
+  assert.equal(writes.cognition.length, 1);
+  assert.equal(writes.cognition[0][1].$inc['kindStats.papers.ok'], 1);
+});
+
+test('run reflection records tool_failure and slipped signals and per-kind model stats', async (t) => {
+  const writes = await readyDb(t, null);
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return calls === 1 ? use('not_a_tool', {}) : words({ content: 'The tool was not available, so here is the answer.' });
+  };
+  const out = await runAgent({
+    user,
+    conversationId: new mongoose.Types.ObjectId(),
+    mode: 'chat',
+    userText: PAPERS_ASK,
+    effort: 'low',
+  });
+
+  assert.equal(out.status, 'done');
+  assert.equal(out.kind, 'papers');
+  assert.equal(out.effort, 'low');
+  assert.equal(calls, 2);
+  const toolBlock = out.blocks.find((b) => b.name === 'not_a_tool');
+  assert.equal(toolBlock?.status, 'error');
+  assert.match(toolBlock?.error || '', /Unknown tool/);
+
+  assert.equal(writes.cognition.length, 1);
+  const cogUpdate = writes.cognition[0][1];
+  assert.equal(cogUpdate.$inc.adaptations, 1);
+  assert.equal(cogUpdate.$inc['kindStats.papers.ok'], 1);
+  assert.equal(cogUpdate.$inc['kindDiag.papers.tool_failure'], 1);
+  assert.equal(cogUpdate.$inc['kindDiag.papers.slipped'], 1);
+  assert.equal(cogUpdate.$set.lastKind, 'papers');
+
+  const month = new Date().toISOString().slice(0, 7);
+  const merged = Object.assign({}, ...writes.records.map(([, what]) => what.$inc));
+  assert.equal(merged[`counts.${month}.calls`], 1);
+  assert.equal(merged[`counts.${month}.slips`], 1);
+  assert.equal(merged[`counts.${month}.runs`], 1);
+  assert.equal(merged[`byKind.papers.${month}.calls`], 1);
+  assert.equal(merged[`byKind.papers.${month}.slips`], 1);
+  assert.equal(merged[`byKind.papers.${month}.runs`], 1);
 });

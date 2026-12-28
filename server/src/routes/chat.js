@@ -13,6 +13,7 @@ import { ownModels } from '../services/ownAi.js';
 import { autoEffort, cleanEffort, wantsFetching } from '../services/effort.js';
 import { keepLesson, lessonIn, soundsUnhappy } from '../services/lessons.js';
 import { noteModel } from '../services/modelRecords.js';
+import { recordCognitionOutcome } from '../services/semanticMemory.js';
 import { ratingOf } from '../services/modelRatings.js';
 import { runAgent, extractFinalText, deriveTitle, pastTurns } from '../services/agent.js';
 import { freePcModel, runPcAgent, pcModelName, pcReady, pcResting } from '../services/pcAgent.js';
@@ -158,10 +159,15 @@ async function answer(req, res, run) {
       .cursor();
     [history, last] = await Promise.all([
       pastTurns(newestFirst, HISTORY_CHARS),
-      Message.findOne({ conversationId: convo._id, userId: req.user._id, role: 'assistant' }).sort({ createdAt: -1 }).select('model status rating').lean(),
+      Message.findOne({ conversationId: convo._id, userId: req.user._id, role: 'assistant' }).sort({ createdAt: -1 }).select('model status rating kind').lean(),
     ]);
     // One more unhappy user for the model that gave it, unless they have marked it already.
-    if (last?.status === 'done' && !last.rating && soundsUnhappy(message)) noteModel(last.model, { bad: 1 });
+    if (last?.status === 'done' && !last.rating && soundsUnhappy(message)) {
+      noteModel(last.model, { bad: 1 }, { kind: last.kind || '' });
+      if (last.kind && req.user.prefs?.memoryEnabled !== false) {
+        recordCognitionOutcome(req.user._id, { kind: last.kind, diag: { user_reject: 1 } }).catch(() => {});
+      }
+    }
   }
 
   if (!convo) {
@@ -323,6 +329,7 @@ async function answer(req, res, run) {
         content: finalText,
         blocks,
         mode,
+        kind: result.kind || '',
         model: result.model || selected.id,
         usage: result.usage || {},
         durationMs: result.durationMs || 0,

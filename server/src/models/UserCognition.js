@@ -10,6 +10,7 @@ const userCognitionSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
     transitions: { type: mongoose.Schema.Types.Mixed, default: {} }, // fromKind -> { toKind: count }
     kindStats: { type: mongoose.Schema.Types.Mixed, default: {} }, // kind -> { ok, bad }
+    kindDiag: { type: mongoose.Schema.Types.Mixed, default: {} }, // kind -> { tool_failure, dead_link, loop, incomplete, user_reject, slipped, escalated, corrected }
     lastKind: { type: String, default: '' },
     adaptations: { type: Number, default: 0 },
     neural: {

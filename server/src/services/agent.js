@@ -12,6 +12,7 @@ import { fileQuestion } from './pcFiles.js';
 import { openRouterKey } from './openRouter.js';
 import { ownModels } from './ownAi.js';
 import { autoEffort, checksItself, cleanEffort, stepLimit } from './effort.js';
+import { policyFor, reflectRun } from './adaptive.js';
 import { describeHabits, habitsOf } from './habits.js';
 import { deadLinks, newLinks } from './links.js';
 import { noteModel } from './modelRecords.js';
@@ -205,6 +206,7 @@ export async function buildSystemPrompt({
   interpretation = null,
   episodes = [],
   brainOut = null,
+  strategyHints = [],
 }) {
   const now = DateTime.now().setZone(timezone);
   const memoryEnabled = user.prefs?.memoryEnabled !== false;
@@ -348,6 +350,9 @@ export async function buildSystemPrompt({
   if (readRequest) lines.push('', readRequest);
   const pastExperience = describeEpisodes(episodes);
   if (pastExperience) lines.push('', pastExperience);
+  if (Array.isArray(strategyHints) && strategyHints.length) {
+    lines.push('', '## Learned adjustments for this task', ...strategyHints.map((hint) => `- ${hint}`));
+  }
 
   return lines.join('\n');
 }
@@ -553,17 +558,23 @@ export async function runAgent({
   const fusedGuess = fuseMarkovPrior(rawGuess, cognitionProfile?.transitions, cognitionProfile?.lastKind);
   const taskKind = interpretation?.kind || fusedGuess?.kind || '';
 
-  let effort =
-    cleanEffort(askedEffort) === 'auto'
-      ? autoEffort({ mode, text: userText, attachments: assets.length })
-      : askedEffort;
+  const requestedEffort = cleanEffort(askedEffort);
+  let effort = requestedEffort === 'auto' ? autoEffort({ mode, text: userText, attachments: assets.length }) : requestedEffort;
   if (
-    cleanEffort(askedEffort) === 'auto' &&
+    requestedEffort === 'auto' &&
     effort === 'low' &&
     (interpretation?.intents?.length >= 2 || interpretation?.reference?.type === 'correction')
   ) {
     effort = 'medium';
   }
+  const policy = policyFor({
+    kind: taskKind,
+    cognition: cognitionProfile,
+    effort,
+    askedEffort: requestedEffort,
+    mode,
+  });
+  effort = policy.effort;
 
   const eyes = Boolean(inlineFrame?.dataUrl) || assets.some((a) => /^image\//.test(a.mime));
   const selected = resolveModel(model, effort, { key, own, eyes, kind: taskKind });
@@ -576,6 +587,8 @@ export async function runAgent({
       error: NO_MODEL,
       steps: 0,
       durationMs: 0,
+      kind: taskKind,
+      effort,
     };
   }
 
@@ -605,6 +618,7 @@ export async function runAgent({
       interpretation,
       episodes,
       brainOut,
+      strategyHints: policy.hints,
     });
   } catch {
     systemPrompt = 'You are BolBhai, a real-time screen-aware autonomous AI agent.';
@@ -688,6 +702,11 @@ export async function runAgent({
   let checkPasses = 0; // bounded to max 2 recursive verification passes
   const constraintChecklist = buildConstraintChecklist(interpretation);
   let dead = []; // links in the answer that lead nowhere
+  let deadSeen = false; // a dead link was found during self-check, even if later fixed
+  let loopTripped = false; // the repeated-tool guard fired
+  let escalated = false; // Auto switched to a stronger model mid-run
+  let corrected = false; // self-check found something to correct
+  let hitLimit = false; // the run reached the last step without a final answer
   let push = effort; // how strong a model Auto asks for; goes up when a lighter one gets stuck
   let failures = 0; // tool steps that failed one after another
   let lastFrameIndex = -1; // providerMessages index of the newest desktop screenshot
@@ -715,6 +734,7 @@ export async function runAgent({
   const askSmarter = () => {
     if (model || !['low', 'medium'].includes(push)) return;
     push = 'high';
+    escalated = true;
     emit({ type: 'status', message: 'This is harder than it looked. A smarter model takes over…' });
   };
 
@@ -814,6 +834,7 @@ export async function runAgent({
 
     if (!toolCalls.length) {
       if (last && !stepText.trim()) {
+        hitLimit = true;
         const note = 'I reached the step limit for this run. Ask me to continue if you want me to keep going.';
         blocks.push({ type: 'text', text: note });
         emit({ type: 'delta', text: `\n\n${note}` });
@@ -821,6 +842,7 @@ export async function runAgent({
       if (checking) {
         if (stepText.trim() && !/^\W*ok\W*$/i.test(stepText)) {
           correct(stepText.trim());
+          corrected = true;
           dead = [];
         }
         break;
@@ -828,12 +850,14 @@ export async function runAgent({
       if (!stepText.trim() || step === maxSteps - 1 || checkPasses >= 2) break;
       const unsure = newLinks(stepText, providerMessages);
       const complexVerify = effort !== 'low' && (constraintChecklist.length >= 2 || (interpretation?.intents?.length || 0) >= 2);
-      const check = checksItself(effort, level) || complexVerify;
+      const check = policy.forceCheck || checksItself(effort, level) || complexVerify;
       if (!check && !unsure.length) break;
       emit({ type: 'status', message: 'Checking the answer…' });
       dead = await deadLinks(unsure, signal);
-      if (dead.length) noteModel(modelUsed, { bad: 1 }, { kind: taskKind }); // it made them up
-      else if (!check) break;
+      if (dead.length) {
+        deadSeen = true;
+        noteModel(modelUsed, { bad: 1 }, { kind: taskKind }); // it made them up
+      } else if (!check) break;
       checking = true;
       checkPasses += 1;
       const found = dead.length ? `These links in your last answer do not open: ${dead.join(' ')} . Find working ones with your tools, or take them back.\n\n` : '';
@@ -871,6 +895,7 @@ export async function runAgent({
       if (sig === lastToolSig) {
         repeatCount += 1;
         if (repeatCount >= 3) {
+          loopTripped = true;
           askSmarter();
           recordAudit(user._id, {
             conversationId,
@@ -1101,15 +1126,30 @@ export async function runAgent({
     }
   }
 
+  const toolErrorCount = blocks.filter((b) => b.type === 'tool' && b.status === 'error').length;
+  const slipCount = [...calls.values()].reduce((total, made) => total + (Number(made.slips) || 0), 0);
+  const reflection = reflectRun({
+    status,
+    dead: dead.length,
+    deadSeen,
+    toolErrors: toolErrorCount,
+    slips: slipCount,
+    loops: loopTripped,
+    escalated,
+    corrected,
+    hitLimit,
+  });
+
   for (const [id, made] of calls) noteModel(id, made, { kind: taskKind });
   if (status === 'done') noteModel(modelUsed, { runs: 1 }, { kind: taskKind });
   if (!unattended && user.prefs?.memoryEnabled !== false) {
-    const goodOutcome = status === 'done' && !dead.length;
+    const goodOutcome = reflection.ok;
     if (taskKind) {
       recordCognitionOutcome(user._id, {
         kind: taskKind,
         prevKind: cognitionProfile?.lastKind || '',
         ok: goodOutcome,
+        diag: reflection.diag,
       }).catch(() => {});
     }
     if (brainOut.network?.stimulatedIds?.length) {
@@ -1130,7 +1170,7 @@ export async function runAgent({
     detail: `${steps} step${steps === 1 ? '' : 's'} · ${totalUsage.totalTokens || 0} tokens · ${durationMs}ms`,
     status: status === 'done' ? 'ok' : status === 'stopped' ? 'stopped' : 'error',
     durationMs,
-    meta: { model: modelUsed, effort, steps, tokens: totalUsage.totalTokens || 0 },
+    meta: { model: modelUsed, effort, steps, tokens: totalUsage.totalTokens || 0, kind: taskKind },
   });
 
   return {
@@ -1142,6 +1182,8 @@ export async function runAgent({
     limited,
     steps,
     durationMs,
+    kind: taskKind,
+    effort,
   };
 }
 

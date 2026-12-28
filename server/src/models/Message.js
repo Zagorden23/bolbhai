@@ -32,6 +32,7 @@ const messageSchema = new mongoose.Schema(
     attachments: { type: [attachmentSchema], default: [] },
     model: { type: String, default: '' },
     mode: { type: String, default: 'agent' },
+    kind: { type: String, default: '' }, // task kind inferred for this run (papers, build, screen, ...)
     usage: { type: usageSchema, default: () => ({}) },
     durationMs: { type: Number, default: 0 },
     status: { type: String, enum: ['done', 'stopped', 'error'], default: 'done' },
@@ -63,6 +64,7 @@ messageSchema.methods.toPublic = function toPublic() {
     })),
     model: this.model,
     mode: this.mode,
+    kind: this.kind || '',
     usage: this.usage || {},
     durationMs: this.durationMs,
     status: this.status,

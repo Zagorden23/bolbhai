@@ -10,6 +10,7 @@ import { asyncHandler, cleanString, escapeRegex, HttpError } from '../utils/vali
 import { reinforceStimulatedMemories } from '../services/brainMemory.js';
 import { modelChoice } from '../services/providers.js';
 import { noteModel } from '../services/modelRecords.js';
+import { recordCognitionOutcome } from '../services/semanticMemory.js';
 import { cleanEffort, EFFORTS } from '../services/effort.js';
 import { abortConversation, abortUserRuns } from '../services/runs.js';
 import { stopRuns } from '../services/desktopBridge.js';
@@ -107,9 +108,12 @@ conversationsRouter.patch(
   asyncHandler(async (req, res) => {
     const { rating } = req.body || {};
     if (![-1, 0, 1].includes(rating)) throw new HttpError(400, 'An answer can be good (1), bad (-1) or neither (0).');
-    const before = oid(req.params.id) && (await Message.findOneAndUpdate({ _id: req.params.id, userId: req.user._id, role: 'assistant' }, { rating }).select('rating model').lean());
+    const before = oid(req.params.id) && (await Message.findOneAndUpdate({ _id: req.params.id, userId: req.user._id, role: 'assistant' }, { rating }).select('rating model kind').lean());
     if (!before) throw new HttpError(404, 'This answer is not saved any more.');
-    noteModel(before.model, { bad: (rating === -1) - (before.rating === -1) });
+    noteModel(before.model, { bad: (rating === -1) - (before.rating === -1) }, { kind: before.kind || '' });
+    if (rating === -1 && before.rating !== -1 && before.kind && req.user.prefs?.memoryEnabled !== false) {
+      recordCognitionOutcome(req.user._id, { kind: before.kind, diag: { user_reject: 1 } }).catch(() => {});
+    }
     // Neuromodulatory reward/penalty pulse on recently stimulated memories (Dopamine LTP / Noradrenaline LTD).
     if (rating !== 0 && rating !== before.rating && req.user.prefs?.memoryEnabled !== false) {
       Memory.find({ userId: req.user._id, lastStimulatedAt: { $ne: null } })

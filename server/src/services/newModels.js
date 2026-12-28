@@ -115,17 +115,61 @@ async function findGemini(list) {
   }
 }
 
+export const EXAM_BACKOFF_BASE_MS = 6 * 3600_000;
+export const EXAM_BACKOFF_MAX_MS = 7 * 24 * 3600_000;
+
+/** Wait before retrying a failed auto-exam: 6h, doubling per failure, capped at 7 days. */
+export function examBackoffMs(failures) {
+  const n = Math.max(1, Math.floor(Number(failures) || 1));
+  return Math.min(EXAM_BACKOFF_MAX_MS, EXAM_BACKOFF_BASE_MS * 2 ** (n - 1));
+}
+
+/**
+ * Kilo models still waiting for their first exam, with failed ones whose backoff has
+ * elapsed. Deterministic and fair: fewest failures first, then oldest attempt, then id.
+ */
+export function examCandidates(catalog = allCatalogModels(), now = Date.now()) {
+  return catalog
+    .filter((m) => m.provider === 'kilo' && !ratingOf(m.id).score && !recordOf(m.id).exam)
+    .filter((m) => {
+      const nextAt = recordOf(m.id).examAttempt?.nextAt;
+      const wait = nextAt ? new Date(nextAt).getTime() : 0;
+      return !(wait > now);
+    })
+    .map((m) => {
+      const attempt = recordOf(m.id).examAttempt || {};
+      return {
+        model: m,
+        failures: Math.max(0, Math.floor(Number(attempt.failures) || 0)),
+        lastAt: attempt.lastAt ? new Date(attempt.lastAt).getTime() || 0 : 0,
+        id: String(m.id || ''),
+      };
+    })
+    .sort((a, b) => a.failures - b.failures || a.lastAt - b.lastAt || a.id.localeCompare(b.id))
+    .map((entry) => entry.model);
+}
+
 /** Looks for new models in OpenRouter's list and in the free ones on offer. One exam each time: the free requests are for the users. */
-export async function tryNewModels(list) {
+export async function tryNewModels(list, { now = Date.now() } = {}) {
   await findGemini(list);
-  const left = allCatalogModels().filter((m) => m.provider === 'kilo' && !ratingOf(m.id).score && !recordOf(m.id).exam);
-  const model = left[Math.floor(Math.random() * left.length)]; // any of them, so that one that is always busy does not hold up the rest
-  if (!model) return;
+  const model = examCandidates(allCatalogModels(), now)[0];
+  if (!model) return null;
   try {
     const exam = await examine(model);
     log.info(`New AI model ${model.id}: ${exam.right} of ${exam.of} right in the exam`);
     await saveRecord(model.id, { exam });
+    return exam;
   } catch (err) {
+    const previous = recordOf(model.id).examAttempt;
+    const failures = Math.max(0, Math.floor(Number(previous?.failures) || 0)) + 1;
+    const examAttempt = {
+      failures,
+      lastAt: new Date(now),
+      nextAt: new Date(now + examBackoffMs(failures)),
+      error: String(err?.message || err).slice(0, 200),
+    };
     log.warn(`The exam of ${model.id} has to wait: ${err?.message}`);
+    await saveRecord(model.id, { examAttempt });
+    return null;
   }
 }
