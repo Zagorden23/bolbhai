@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { inflateSync } from 'node:zlib';
 import { androidBackend, androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, parseControlsTsv, parseInstalledAppsTsv, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
-  changeablePath, connectionStore, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
+  changeablePath, connectionStore, isPrivateHostIp, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
 
 test('an old command that the server refuses leaves the good saved connection alone', (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'bb-link-'));
@@ -973,7 +973,8 @@ test('Mac: sound, dark mode and battery are read from the system and set there',
   const { settings } = await macBackend(async (file, args) => {
     if (file === 'pmset') return "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t85%; charging; 0:45 remaining present: true\n";
     if (args.includes('JavaScript')) return '1440 900';
-    const [body, value] = [args[3], args[6]];
+    const dash = args.indexOf('--');
+    const [body, value] = [args[3], dash >= 0 ? args[dash + 1] : args[6]];
     if (/key code 12 using \{control down, command down\}/.test(body)) locked = true;
     const name = Object.keys(mac).find((key) => body.includes(key));
     if (!name) return '';
@@ -1025,7 +1026,7 @@ test('Linux: settings go through the programs that a desktop has, and a missing 
   await assert.rejects(async () => settings.brightness.set(50), /brightnessctl/);
   writeFileSync(path.join(dir, 'brightnessctl'), '', { mode: 0o755 });
   await settings.brightness.set(0);
-  assert.equal(log.at(-1), 'brightnessctl set 1%', 'at 0 the screen of many laptops is black');
+  assert.equal(log.at(-1), 'brightnessctl -c backlight set 1%', 'at 0 the screen of many laptops is black');
 });
 
 test('Android: sound in its own steps, brightness, battery and switches', async (t) => {
@@ -1093,5 +1094,101 @@ test('live talk: looking for controls works among other steps, and a device that
   const seen = await run({ id: 'a', runId: 'talk', pace: 'fast', steps: [{ action: 'find_ui', query: 'save' }, { action: 'controls' }, { action: 'click', x: 440, y: 315 }] });
   assert.deepEqual([seen.done, seen.error, seen.matches[0].name, seen.controls[0].state], [3, '', 'Save', '45%']);
   const phone = createRunner({ screen: { width: 10, height: 10 }, cursor: async () => null, screenshot: async () => ({ image: 'PICTURE' }) }, () => {});
-  for (const action of ['find_ui', 'controls', 'installed_apps']) await assert.rejects(phone({ action, query: 'x' }), /cannot list/, action);
+  for (const action of ['find_ui', 'controls', 'installed_apps', 'taskbar']) await assert.rejects(phone({ action, query: 'x' }), /cannot list/, action);
+});
+
+test('taskbar & app launch: matchApp strips filler words, prefers real apps over .url bookmarks, and taskbar fallback clicks exact icon center', async () => {
+  const apps = [
+    { name: 'YouTube', id: 'C:\\Users\\A\\Desktop\\YouTube.url' },
+    { name: 'YouTube', id: 'C:\\Users\\A\\Start Menu\\Brave Apps\\YouTube.lnk' },
+    { name: 'YouTube Music', id: 'shell:AppsFolder\\YTMusic' },
+    { name: 'WhatsApp', id: 'shell:AppsFolder\\5319275A.WhatsAppDesktop!App' },
+    { name: 'Google Chrome', id: 'shell:AppsFolder\\Chrome' },
+    { name: 'BolBhai — The autonomous AI workspace', id: 'shell:AppsFolder\\Chrome._crx_bolbhai' },
+  ];
+  for (const q of ['YouTube', 'youtube app', 'YouTube windows app', 'YouTube app from the taskbar', 'open YouTube icon on taskbar']) {
+    const m = matchApp(q, apps);
+    assert.equal(m?.id, 'C:\\Users\\A\\Start Menu\\Brave Apps\\YouTube.lnk', `query="${q}"`);
+  }
+  assert.equal(matchApp('WhatsApp desktop app', apps)?.name, 'WhatsApp');
+  assert.equal(matchApp('Google Chrome', apps)?.name, 'Google Chrome');
+
+  // Taskbar fallback when an app is pinned on taskbar even if not in Start Menu / AppsFolder
+  const clicks = [];
+  const tbTsv = [
+    'Button\tWhatsApp pinned\t382\t950\t29\t50\t\ttaskbar',
+    'Button\tYouTube pinned\t411\t950\t29\t50\t\ttaskbar',
+    'Button\tGoogle Chrome pinned\t440\t950\t29\t50\t\ttaskbar',
+  ].join('\n');
+  const native = {
+    async call(line) {
+      if (line.startsWith('open ')) throw new Error('not found');
+      if (line === 'apps') return Buffer.from('').toString('base64');
+      if (line === 'taskbar') return Buffer.from(tbTsv).toString('base64');
+      if (line === 'focus') return `brave\t${Buffer.from('YouTube').toString('base64')}`;
+      if (line === 'pos') return '426 975';
+      if (line.startsWith('shot')) return '1280 800 /9j/';
+      if (line.startsWith('click ')) { clicks.push(line); return '426 975'; }
+      return '';
+    },
+  };
+  const pc = windowsBackend(native, { width: 1000, height: 1000, monitors: 1 });
+  const run = createRunner(pc, () => {});
+  const tbRes = await run({ id: 'tb1', action: 'taskbar' });
+  assert.deepEqual(tbRes.taskbar.map((b) => [b.name, b.scope, b.cx, b.cy]), [
+    ['WhatsApp pinned', 'taskbar', 397, 975],
+    ['YouTube pinned', 'taskbar', 426, 975],
+    ['Google Chrome pinned', 'taskbar', 455, 975],
+  ]);
+  assert.equal(tbRes.frontmostApp, 'brave');
+  assert.equal(tbRes.frontmostTitle, 'YouTube');
+  const openRes = await run({ id: 'op1', action: 'open', target: 'YouTube app from taskbar', runId: 'r1' });
+  assert.equal(openRes.openedApp, 'YouTube');
+  assert.deepEqual(clicks, ['click 426 975 left 1 0']);
+});
+
+test('bridge hardening: IPv6 SSRF parser, macOS -- separator, Android leading minus, fresh setting after stop, and quantized volume tolerance', async (t) => {
+  for (const bad of ['::ffff:7f00:1', '0:0:0:0:0:0:0:1', '::ffff:0:7f00:1', '64:ff9b::7f00:1', '2002:7f00:1::', '169.254.169.254']) {
+    assert.equal(isPrivateHostIp(bad), true, bad);
+  }
+  assert.equal(isPrivateHostIp('1.1.1.1'), false);
+  assert.equal(isPrivateHostIp('2606:4700:4700::1111'), false);
+
+  const macCalls = [];
+  const mac = await macBackend(async (file, args) => {
+    if (args.includes('JavaScript')) return '1440 900';
+    macCalls.push(args);
+    return '';
+  });
+  await mac.type('-e evil');
+  assert.equal(macCalls[0][macCalls[0].length - 2], '--');
+  assert.equal(macCalls[0].at(-1), '-e evil');
+
+  const { BOLBHAI_ADB } = process.env;
+  process.env.BOLBHAI_ADB = 'adb';
+  t.after(() => (BOLBHAI_ADB === undefined ? delete process.env.BOLBHAI_ADB : (process.env.BOLBHAI_ADB = BOLBHAI_ADB)));
+  const adbLog = [];
+  const raw = Buffer.alloc(16 + 4);
+  raw.writeUInt32LE(1, 0);
+  raw.writeUInt32LE(1, 4);
+  const phone = await androidBackend('', async (_file, args) => {
+    if (args[0] === 'devices') return 'List of devices attached\nphone1\tdevice\n';
+    if (args.includes('screencap')) return raw;
+    adbLog.push(args.at(-1));
+    return '';
+  });
+  await phone.type('--flag');
+  assert.deepEqual(adbLog.slice(-3), ['input keyevent 69', 'input keyevent 69', "input text 'flag'"]);
+
+  // Approved setting with fresh:true clears prior stop, and quantized absolute step (47 vs 45) counts as reached.
+  let vol = 47;
+  const run = createRunner({
+    screen: { width: 10, height: 10 },
+    cursor: async () => [0, 0],
+    screenshot: async () => ({ image: 'P' }),
+    settings: { volume: { get: async () => vol, set: async () => { vol = 47; } } },
+  }, () => {});
+  run.stop();
+  const res = await run({ id: 's1', runId: 'r1', fresh: true, action: 'setting', setting: 'volume', value: 45 });
+  assert.equal(res.settings[0].reached, true);
 });

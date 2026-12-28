@@ -27,21 +27,33 @@ export const SENSITIVE_TOOLS = new Set([
 /* ---- 1. Hard-deny destructive shell payloads (always refused) ---- */
 
 const UNIX_DENY_RE =
-  /(?:rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|curl[^|]*\|\s*(?:ba|z)?sh\b|wget[^|]*\|\s*(?:ba|z)?sh\b|\bdiskutil\s+erase|\bcsrutil\s+disable)/i;
+  /(?:rm\s+(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|(?:-r|--recursive)\s+(?:-\S+\s+)*(?:-f|--force)|(?:-f|--force)\s+(?:-\S+\s+)*(?:-r|--recursive))|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|curl[^|]*\|\s*(?:ba|z)?sh\b|wget[^|]*\|\s*(?:ba|z)?sh\b|\bdiskutil\s+erase|\bcsrutil\s+disable)/i;
 
 const WIN_DENY_RE =
-  /(?:^|[;&|({'\r\n"]|\b(?:cmd|powershell|pwsh)(?:\.exe)?\s+(?:[/-]\w+\s+)*)\s*@?(?:(?:[a-z]:)?[\\/\w.-]*[\\/])?(?:(?:del|erase|rd|rmdir|deltree|diskpart|shutdown|taskkill|bcdedit|cipher\s+\/w|remove-item|clear-disk|initialize-disk|format-volume|remove-partition|remove-volume|stop-computer|restart-computer|stop-process|invoke-expression|iex)(?:\.exe)?(?=[\s/;"']|$)|format(?:\.com|\.exe)?\s+(?:[a-z]:|\/)|sc(?:\.exe)?\s+delete\b|reg(?:\.exe)?\s+(?:delete|import|restore)\b|vssadmin(?:\.exe)?\s+delete\b|(?:powershell|pwsh)(?:\.exe)?\s+(?:-\w+\s+)*-e(?:nc(?:odedcommand)?)?\s)/i;
+  /(?:^|[;&|({'\r\n"]|\b(?:cmd|powershell|pwsh)(?:\.exe)?\s+(?:[/-]\w+\s+)*)\s*@?(?:(?:[a-z]:)?[\\/\w.-]*[\\/])?(?:(?:del|erase|rd|rmdir|deltree|diskpart|shutdown|taskkill|bcdedit|cipher\s+\/w|remove-item|clear-disk|initialize-disk|format-volume|remove-partition|remove-volume|stop-computer|restart-computer|stop-process|invoke-expression|iex)(?:\.exe)?(?=[\s/;"']|$)|format(?:\.com|\.exe)?\s+(?:[a-z]:|\/)|sc(?:\.exe)?\s+delete\b|reg(?:\.exe)?\s+(?:delete|import|restore)\b|vssadmin(?:\.exe)?\s+delete\b|(?:powershell|pwsh)(?:\.exe)?\s+(?:-\w+\s+)*-e(?:n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?|c)?(?=[\s:]))/i;
 
-/** Undo shell obfuscation ($IFS, backslash-escaped letters) for the deny check only. */
+const OPEN_DENY_RE = /^(?:shutdown|diskpart|format|bcdedit|cipher|vssadmin|taskkill|deltree)(?:\.(?:exe|com|bat|cmd))?$/i;
+
+/** Undo shell obfuscation ($IFS, backslash/backtick/caret/empty-quote escapes) for the deny check only. */
 export function normalizeForDeny(text) {
   return String(text || '')
     .replace(/\$\{IFS\}|\$IFS/g, ' ')
+    .replace(/''|""/g, '')
+    .replace(/[`^](?=[A-Za-z0-9])/g, '')
     .replace(/\\(?=[A-Za-z0-9])/g, '');
 }
 
 /** Returns a human-readable refusal reason if a desktop action carries a hard-denied destructive command, else ''. */
 export function deniedShellReason(action, text) {
-  if (action !== 'type' || typeof text !== 'string' || !text.trim()) return '';
+  if (typeof text !== 'string' || !text.trim()) return '';
+  if (action === 'open') {
+    const clean = text.trim().replace(/^["']|["']$/g, '');
+    if (OPEN_DENY_RE.test(clean)) {
+      return `Refused: launching destructive system binary "${clean}" is never allowed automatically.`;
+    }
+    return '';
+  }
+  if (action !== 'type') return '';
   const norm = normalizeForDeny(text);
   // Test raw text too so Windows full paths (e.g. C:\Windows\System32\shutdown.exe) keep their backslashes.
   if (UNIX_DENY_RE.test(norm) || WIN_DENY_RE.test(text) || WIN_DENY_RE.test(norm)) {
@@ -55,13 +67,14 @@ export function deniedShellReason(action, text) {
 const TERMINAL_EXACT = new Set([
   'terminal', 'terminal.app', 'iterm', 'iterm2', 'warp', 'ghostty', 'wezterm', 'wezterm-gui',
   'alacritty', 'kitty', 'hyper', 'tabby', 'cmd', 'cmd.exe', 'command prompt',
-  'powershell', 'powershell.exe', 'windows powershell', 'pwsh', 'pwsh.exe',
-  'windows terminal', 'windowsterminal', 'wt', 'wt.exe', 'conemu', 'cmder',
-  'mintty', 'git bash', 'wsl', 'gnome-terminal', 'konsole', 'xterm', 'tilix',
+  'powershell', 'powershell.exe', 'windows powershell', 'powershell_ise', 'powershell_ise.exe',
+  'pwsh', 'pwsh.exe', 'windows terminal', 'windowsterminal', 'wt', 'wt.exe',
+  'conemu', 'cmder', 'mintty', 'git bash', 'bash', 'bash.exe', 'wsl', 'wsl.exe',
+  'gnome-terminal', 'konsole', 'xterm', 'tilix',
 ]);
 
 const TERMINAL_RE =
-  /(?:^|[\s./\\_-])(?:terminal(?:\.app)?|iterm2?|warp|ghostty|wezterm|alacritty|kitty|gnome-terminal|konsole|xterm|powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd\.exe|command\s+prompt|windows\s+terminal|git\s+bash)(?:$|[\s._-])/i;
+  /(?:^|[\s./\\_-])(?:terminal(?:\.app)?|iterm2?|warp|ghostty|wezterm|alacritty|kitty|gnome-terminal|konsole|xterm|powershell(?:_ise)?(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?|command\s+prompt|windows\s+terminal|git\s+bash|bash(?:\.exe)?|wsl(?:\.exe)?)(?:$|[\s._-])/i;
 
 export function isTerminalApp(name) {
   if (typeof name !== 'string') return false;
@@ -70,14 +83,28 @@ export function isTerminalApp(name) {
 }
 
 export const DANGEROUS_KEYS = new Set([
-  'shift+delete', 'shift+del', 'ctrl+shift+delete', 'ctrl+shift+del',
+  'shift+delete', 'ctrl+shift+delete', 'alt+ctrl+delete',
   'cmd+delete', 'cmd+backspace', 'cmd+shift+delete', 'cmd+shift+backspace',
-  'alt+f4', 'ctrl+enter', 'cmd+enter', 'meta+enter',
+  'alt+f4', 'ctrl+enter', 'cmd+enter', 'cmd+ctrl+q',
 ]);
+
+const KEY_ALIAS = {
+  control: 'ctrl', command: 'cmd', meta: 'cmd', win: 'cmd', windows: 'cmd', super: 'cmd',
+  option: 'alt', return: 'enter', del: 'delete',
+};
+const KEY_MODS = new Set(['alt', 'cmd', 'ctrl', 'shift']);
 
 export function isDangerousKey(keys) {
   if (typeof keys !== 'string') return false;
-  const norm = keys.toLowerCase().replace(/\s+/g, '').replace(/control/g, 'ctrl').replace(/return/g, 'enter');
+  const raw = keys.toLowerCase().split('+').map((p) => p.trim()).filter(Boolean);
+  if (!raw.length) return false;
+  // Windows lock shortcut win+l (never block macOS cmd+l address bar)
+  if (raw.length === 2 && raw.some((k) => k === 'win' || k === 'windows') && raw.includes('l')) return true;
+  const mapped = raw.map((k) => KEY_ALIAS[k] || k);
+  const mods = [...new Set(mapped.filter((k) => KEY_MODS.has(k)))].sort();
+  const rest = mapped.filter((k) => !KEY_MODS.has(k));
+  if (rest.length !== 1) return false;
+  const norm = [...mods, rest[0]].join('+');
   return DANGEROUS_KEYS.has(norm);
 }
 
@@ -99,7 +126,7 @@ export const looksLikeSecretText = (text) => typeof text === 'string' && SECRET_
 // Strict word boundaries so "Display"/"Replay" never match "pay" and "Order history" never matches "order now".
 const RISKY =
   /\b(send|submit|publish|pay|buy|purchase|check ?out|delete|erase|uninstall|remove|discard|transfer|unsubscribe|deactivate|factory reset|place (the |your |my |an )?order|order now|empty (the )?(trash|bin|recycle bin)|wire transfer|authorize|revoke|format|wipe|destroy|deploy|push)\b|^(the )?(post|order|confirm|tweet|share)( now| button| it)?$|भेज(?:ो|ना|ें)?|डिलीट|हटा(?:ओ|एं)|भुगतान|खरीद(?:ें|ो)|পাঠা(?:ও|ন)|মুছ(?:ে|ুন)|পেমেন্ট|কিনুন/i;
-const LOOKS_ONLY = ['screenshot', 'controls', 'find_ui', 'installed_apps', 'clear_marks', 'type', 'move', 'hover', 'scroll', 'wait', 'monitor'];
+const LOOKS_ONLY = ['screenshot', 'controls', 'taskbar', 'find_ui', 'installed_apps', 'clear_marks', 'type', 'move', 'hover', 'scroll', 'wait', 'monitor'];
 const CHAT_COMPOSER_RE = /^(?:send\s+(?:a\s+)?message\s+to|message)\s+(.+)$/i;
 const RISKY_RECIPIENT_RE = /\b(?:everyone|all|channel|here|money|funds|payment|transfer)\b/i;
 
@@ -129,7 +156,7 @@ export function isRisky(action, target, { keys = '', text = '', frontmostApp = '
   if (action === 'open' && (isTerminalApp(cleanTarget) || isTerminalApp(text))) return true;
   if (action === 'key' && isDangerousKey(keys)) return true;
   if (action === 'type' && hasMultilineText(text)) return true;
-  if ((action === 'type' || (action === 'key' && /\benter\b/i.test(String(keys)))) && isTerminalApp(frontmostApp)) return true;
+  if ((action === 'type' || (action === 'key' && /\b(enter|return)\b/i.test(String(keys)))) && isTerminalApp(frontmostApp)) return true;
   if (LOOKS_ONLY.includes(action)) return false;
   if (action === 'click' && isChatComposerPlaceholder(cleanTarget)) return false;
   return RISKY.test(cleanTarget);
@@ -153,12 +180,12 @@ export function needsApproval(toolName, args, guardMode, ctx = {}) {
   // Unwaivable secret floor: never type credentials/card numbers or interact with password/OTP fields without asking.
   if (toolName === 'karjak_cursor_action' || toolName === 'desktop') {
     if (args?.action === 'type' && looksLikeSecretText(typedText)) return true;
-    if (!['screenshot', 'controls', 'find_ui', 'installed_apps'].includes(args?.action) && isSensitiveLabel(target)) return true;
+    if (!['screenshot', 'controls', 'taskbar', 'find_ui', 'installed_apps'].includes(args?.action) && (isSensitiveLabel(target) || isSensitiveLabel(args?.selector))) return true;
   }
   if (!guardMode) return false;
   if (SENSITIVE_TOOLS.has(toolName)) return true;
   if (toolName === 'device_control') return isRiskySetting(args);
-  if ((toolName === 'karjak_cursor_action' || toolName === 'desktop') && !['screenshot', 'controls', 'find_ui', 'installed_apps', 'clear_marks'].includes(args?.action)) {
+  if ((toolName === 'karjak_cursor_action' || toolName === 'desktop') && !['screenshot', 'controls', 'taskbar', 'find_ui', 'installed_apps', 'clear_marks'].includes(args?.action)) {
     if (args?.action === 'setting') return isRiskySetting(args);
     const openTarget = args?.action === 'open' ? String(args?.target || args?.text || '').trim() : '';
     if (

@@ -29,9 +29,12 @@ test('works in Hindi and keeps names as they are written', () => {
   assert.deepEqual(predict(model, 'in'), ['India']);
 });
 
-test('a chosen word replaces only the unfinished one', () => {
+test('a chosen word replaces only the unfinished one, and replaces typos cleanly without garbling', () => {
   assert.equal(complete('latest Cri', 'cricket'), 'latest Cricket ');
   assert.equal(complete('cricket ', 'score'), 'cricket score ');
+  assert.equal(complete('check wether', 'weather'), 'check weather ');
+  assert.equal(complete('Wether', 'weather'), 'Weather ');
+  assert.equal(complete('ajker abohwa', 'abohawa'), 'ajker abohawa ');
 });
 
 test('predicts Bengali, Banglish, and English via trigram context and 1-edit typo fallback', () => {

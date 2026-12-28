@@ -13,7 +13,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, lstat, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import readline from 'node:readline';
@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.4.0';
+const VERSION = '2.5.0';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -146,6 +146,9 @@ public static class BB {
   static bool Extended(int vk) { return (vk >= 0x21 && vk <= 0x2E) || vk == 0x5B || vk == 0x5C; }
 
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int maxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
   static readonly Regex Games = new Regex(@"^(VALORANT|cs2|csgo|League of Legends|Fortnite|r5apex|TslGame|RainbowSix|cod\d*$|FC ?\d\d|FIFA ?\d\d|Overwatch|RustClient|EscapeFromTarkov|destiny2|GenshinImpact|RobloxPlayer)", RegexOptions.IgnoreCase);
@@ -159,6 +162,28 @@ public static class BB {
     } catch { return ""; }
   }
 
+  static string FocusInfo() {
+    string app = FocusApp();
+    string title = FocusTitle();
+    return title != "" ? app + "\t" + Convert.ToBase64String(Encoding.UTF8.GetBytes(title)) : app;
+  }
+
+  static string FocusTitle() {
+    try {
+      var hwnd = GetForegroundWindow();
+      if (hwnd == IntPtr.Zero) return "";
+      var sb = new StringBuilder(256);
+      if (GetWindowText(hwnd, sb, sb.Capacity) <= 0) return "";
+      return CleanLine(sb.ToString(), 160);
+    } catch { return ""; }
+  }
+
+  static string CleanLine(string s, int max) {
+    if (string.IsNullOrEmpty(s)) return "";
+    string clean = Regex.Replace(s, @"[\t\r\n]+", " ").Trim();
+    return clean.Length > max ? clean.Substring(0, max) : clean;
+  }
+
   // Bounded read-only Windows Location query (returns "lat lon acc" or "" if Location Services is off/unavailable).
   static string Geo() {
     try {
@@ -169,7 +194,7 @@ public static class BB {
           Thread.Sleep(75);
         var c = w.Position.Location;
         if (c.IsUnknown || double.IsNaN(c.Latitude) || double.IsNaN(c.Longitude)) return "";
-        double acc = double.IsNaN(c.HorizontalAccuracy) ? 0 : c.HorizontalAccuracy;
+        double acc = (double.IsNaN(c.HorizontalAccuracy) || c.HorizontalAccuracy <= 0) ? -1 : c.HorizontalAccuracy;
         return string.Format(CultureInfo.InvariantCulture, "{0:F5} {1:F5} {2:F0}", c.Latitude, c.Longitude, acc);
       }
     } catch { return ""; }
@@ -239,7 +264,7 @@ public static class BB {
       for (int i = 0; i < 4 && up != null; i++, up = UIA.TreeWalker.ControlViewWalker.GetParent(up))
         if (InteractiveControlTypes.Contains(up.Current.ControlType.Id)) { el = up; break; }
       var cur = el.Current;
-      was = cur.IsPassword ? "password field\t\t" : (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "") + "\t" + (cur.Name ?? "").Replace('\t', ' ') + "\t" + State(el);
+      was = cur.IsPassword ? "password field\t\t" : (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "") + "\t" + CleanLine(cur.Name ?? "", 120) + "\t" + State(el);
       at = el;
     });
     hit = known ? at : null;
@@ -262,23 +287,61 @@ public static class BB {
     return sb.ToString();
   }
 
-  // Bounded read-only UIA scan of visible interactive controls in the foreground window (300ms cap, max 80).
-  // Includes DataItem & TreeItem so Windows Control Panel / Settings program lists are captured.
-  // Password controls are skipped before reading their Name; what is written in a control is never read, only State().
-  static string Controls() {
-    if (A.Width <= 0 || A.Height <= 0) return "";
-    var hwnd = GetForegroundWindow();
-    if (hwnd == IntPtr.Zero) return "";
-    var sb = new StringBuilder();
+  static List<IntPtr> TaskbarHandles() {
+    var list = new List<IntPtr>();
+    var main = FindWindow("Shell_TrayWnd", null);
+    if (main != IntPtr.Zero) list.Add(main);
+    IntPtr sec = IntPtr.Zero;
+    for (int i = 0; i < 6; i++) {
+      sec = FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null);
+      if (sec == IntPtr.Zero) break;
+      list.Add(sec);
+    }
+    return list;
+  }
+
+  static IntPtr DesktopListHandle() {
+    var prog = FindWindow("Progman", null);
+    if (prog != IntPtr.Zero) {
+      var view = FindWindowEx(prog, IntPtr.Zero, "SHELLDLL_DefView", null);
+      if (view != IntPtr.Zero) return FindWindowEx(view, IntPtr.Zero, "SysListView32", null);
+    }
+    IntPtr worker = IntPtr.Zero;
+    for (int i = 0; i < 32; i++) {
+      worker = FindWindowEx(IntPtr.Zero, worker, "WorkerW", null);
+      if (worker == IntPtr.Zero) break;
+      var view = FindWindowEx(worker, IntPtr.Zero, "SHELLDLL_DefView", null);
+      if (view != IntPtr.Zero) return FindWindowEx(view, IntPtr.Zero, "SysListView32", null);
+    }
+    return IntPtr.Zero;
+  }
+
+  static void AppendElement(StringBuilder sb, UIA.AutomationElement el, UIA.AutomationElement.AutomationElementInformation cur, string scope, int maxName, ref int count) {
+    var r = cur.BoundingRectangle;
+    if (r.IsEmpty || double.IsNaN(r.X) || double.IsInfinity(r.X) || r.Width < 2 || r.Height < 2) return;
+    double left = r.Left - A.X, top = r.Top - A.Y;
+    if (left + r.Width <= 0 || top + r.Height <= 0 || left >= A.Width || top >= A.Height) return;
+    int nx = Math.Max(0, Math.Min(1000, (int)Math.Round(left * 1000.0 / A.Width)));
+    int ny = Math.Max(0, Math.Min(1000, (int)Math.Round(top * 1000.0 / A.Height)));
+    int nw = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Width * 1000.0 / A.Width)));
+    int nh = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Height * 1000.0 / A.Height)));
+    string role = (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "");
+    string name = CleanLine(cur.Name ?? "", maxName);
+    sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\t').Append(State(el)).Append('\t').Append(scope).Append('\n');
+    count++;
+  }
+
+  static void ScanControlsRoot(IntPtr hwnd, string scope, StringBuilder sb, int maxCount, int maxVisited, int maxMs, int maxDepth, bool requireName, ref int totalCount) {
+    if (hwnd == IntPtr.Zero) return;
     try {
       var root = UIA.AutomationElement.FromHandle(hwnd);
-      if (root == null) return "";
+      if (root == null) return;
       var walker = UIA.TreeWalker.ControlViewWalker;
       var queue = new Queue<Tuple<UIA.AutomationElement, int>>();
       queue.Enqueue(Tuple.Create(root, 0));
       var sw = Stopwatch.StartNew();
       int count = 0, visited = 0;
-      while (queue.Count > 0 && count < 80 && visited < 1200 && sw.ElapsedMilliseconds < 300) {
+      while (queue.Count > 0 && count < maxCount && visited < maxVisited && sw.ElapsedMilliseconds < maxMs) {
         var item = queue.Dequeue();
         var el = item.Item1;
         int depth = item.Item2;
@@ -287,34 +350,47 @@ public static class BB {
           var cur = el.Current;
           if (cur.IsPassword) continue;
           if (!cur.IsOffscreen && InteractiveControlTypes.Contains(cur.ControlType.Id)) {
-            var r = cur.BoundingRectangle;
-            if (!r.IsEmpty && !double.IsNaN(r.X) && !double.IsInfinity(r.X) && r.Width >= 4 && r.Height >= 4) {
-              double left = r.Left - A.X, top = r.Top - A.Y;
-              if (left + r.Width > 0 && top + r.Height > 0 && left < A.Width && top < A.Height) {
-                int nx = Math.Max(0, Math.Min(1000, (int)Math.Round(left * 1000.0 / A.Width)));
-                int ny = Math.Max(0, Math.Min(1000, (int)Math.Round(top * 1000.0 / A.Height)));
-                int nw = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Width * 1000.0 / A.Width)));
-                int nh = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Height * 1000.0 / A.Height)));
-                string role = (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "");
-                string name = (cur.Name ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
-                if (name.Length > 100) name = name.Substring(0, 100);
-                sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\t').Append(State(el)).Append('\n');
-                count++;
-              }
+            if (!requireName || !string.IsNullOrWhiteSpace(cur.Name)) {
+              AppendElement(sb, el, cur, scope, 110, ref count);
             }
           }
-          if (depth < 14) {
-            for (var child = walker.GetFirstChild(el); child != null && visited < 1200 && sw.ElapsedMilliseconds < 300; child = walker.GetNextSibling(child)) {
+          if (depth < maxDepth) {
+            for (var child = walker.GetFirstChild(el); child != null && visited < maxVisited && sw.ElapsedMilliseconds < maxMs; child = walker.GetNextSibling(child)) {
               queue.Enqueue(Tuple.Create(child, depth + 1));
             }
           }
         } catch { }
       }
+      totalCount += count;
     } catch { }
+  }
+
+  // Exact read-only UIA enumeration of all visible Windows Taskbar icons/buttons on the active monitor.
+  static string Taskbar() {
+    if (A.Width <= 0 || A.Height <= 0) return "";
+    var sb = new StringBuilder();
+    int total = 0;
+    foreach (var tb in TaskbarHandles()) ScanControlsRoot(tb, "taskbar", sb, 45, 700, 260, 12, true, ref total);
     return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
   }
 
-  static readonly HashSet<string> QUERY_NOISE = new HashSet<string>(new[] { "app", "apps", "application", "program", "software", "windows" });
+  // Bounded read-only UIA scan of visible interactive controls in the foreground window + Windows Taskbar.
+  // Password controls are skipped before reading their Name; what is written in a control is never read, only State().
+  static string Controls() {
+    if (A.Width <= 0 || A.Height <= 0) return "";
+    var sb = new StringBuilder();
+    int total = 0;
+    var fg = GetForegroundWindow();
+    var tbs = TaskbarHandles();
+    if (fg != IntPtr.Zero && !tbs.Contains(fg)) ScanControlsRoot(fg, "window", sb, 65, 1100, 280, 14, false, ref total);
+    foreach (var tb in tbs) ScanControlsRoot(tb, "taskbar", sb, 35, 600, 200, 12, true, ref total);
+    return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
+  }
+
+  static readonly HashSet<string> QUERY_NOISE = new HashSet<string>(new[] {
+    "app", "apps", "application", "program", "software", "windows", "window", "taskbar", "icon", "button",
+    "shortcut", "pinned", "desktop", "start", "menu", "open", "launch", "click", "from", "on", "in", "the", "my"
+  });
 
   static string CleanAppQuery(string query) {
     string raw = (query ?? "").Trim().ToLowerInvariant();
@@ -324,26 +400,17 @@ public static class BB {
     return meaningful.Length > 0 ? string.Join(" ", meaningful) : raw;
   }
 
-  // Deep targeted UIA text search in the foreground window (e.g. finding "Grok Bot" inside Control Panel or Settings).
-  // Returns exact matching elements with verified Name, Role, and 0-1000 bounding box so the AI never guesses rows.
-  static string FindUi(string query) {
-    if (A.Width <= 0 || A.Height <= 0) return "";
-    string qLow = CleanAppQuery(query);
-    string qFold = FoldAlphaNum(qLow);
-    if (qFold.Length == 0) return "";
-    string[] qTokens = qLow.Split(new[] { ' ', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
-    var hwnd = GetForegroundWindow();
-    if (hwnd == IntPtr.Zero) return "";
-    var sb = new StringBuilder();
+  static void SearchUiRoot(IntPtr hwnd, string scope, string qLow, string qFold, string[] qTokens, StringBuilder sb, int maxCount, int maxVisited, int maxMs, int maxDepth, ref int totalCount) {
+    if (hwnd == IntPtr.Zero || totalCount >= maxCount) return;
     try {
       var root = UIA.AutomationElement.FromHandle(hwnd);
-      if (root == null) return "";
+      if (root == null) return;
       var walker = UIA.TreeWalker.ControlViewWalker;
       var queue = new Queue<Tuple<UIA.AutomationElement, int>>();
       queue.Enqueue(Tuple.Create(root, 0));
       var sw = Stopwatch.StartNew();
-      int count = 0, visited = 0;
-      while (queue.Count > 0 && count < 40 && visited < 3500 && sw.ElapsedMilliseconds < 650) {
+      int visited = 0;
+      while (queue.Count > 0 && totalCount < maxCount && visited < maxVisited && sw.ElapsedMilliseconds < maxMs) {
         var item = queue.Dequeue();
         var el = item.Item1;
         int depth = item.Item2;
@@ -351,36 +418,41 @@ public static class BB {
         try {
           var cur = el.Current;
           if (cur.IsPassword) continue;
-          string rawName = (cur.Name ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+          string rawName = CleanLine(cur.Name ?? "", 140);
           if (rawName.Length > 0 && !cur.IsOffscreen) {
             string nLow = rawName.ToLowerInvariant();
             string nFold = FoldAlphaNum(nLow);
             bool hit = nLow.Contains(qLow) || nFold.Contains(qFold) || (qTokens.Length > 1 && qTokens.All(tok => nLow.Contains(tok)));
-            if (hit) {
-              var r = cur.BoundingRectangle;
-              if (!r.IsEmpty && !double.IsNaN(r.X) && !double.IsInfinity(r.X) && r.Width >= 2 && r.Height >= 2) {
-                double left = r.Left - A.X, top = r.Top - A.Y;
-                if (left + r.Width > 0 && top + r.Height > 0 && left < A.Width && top < A.Height) {
-                  int nx = Math.Max(0, Math.Min(1000, (int)Math.Round(left * 1000.0 / A.Width)));
-                  int ny = Math.Max(0, Math.Min(1000, (int)Math.Round(top * 1000.0 / A.Height)));
-                  int nw = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Width * 1000.0 / A.Width)));
-                  int nh = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Height * 1000.0 / A.Height)));
-                  string role = (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "");
-                  string name = rawName.Length > 120 ? rawName.Substring(0, 120) : rawName;
-                  sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\t').Append(State(el)).Append('\n');
-                  count++;
-                }
-              }
-            }
+            if (hit) AppendElement(sb, el, cur, scope, 120, ref totalCount);
           }
-          if (depth < 16) {
-            for (var child = walker.GetFirstChild(el); child != null && visited < 3500 && sw.ElapsedMilliseconds < 650; child = walker.GetNextSibling(child)) {
+          if (depth < maxDepth) {
+            for (var child = walker.GetFirstChild(el); child != null && visited < maxVisited && sw.ElapsedMilliseconds < maxMs; child = walker.GetNextSibling(child)) {
               queue.Enqueue(Tuple.Create(child, depth + 1));
             }
           }
         } catch { }
       }
     } catch { }
+  }
+
+  // Deep targeted UIA text search across the foreground window, Windows Taskbar, and Desktop icons.
+  // Returns exact matching elements with verified Name, Role, Scope, and 0-1000 bounding box so the AI never guesses rows or icons.
+  static string FindUi(string query) {
+    if (A.Width <= 0 || A.Height <= 0) return "";
+    string qLow = CleanAppQuery(query);
+    string qFold = FoldAlphaNum(qLow);
+    if (qFold.Length == 0) return "";
+    string[] qTokens = qLow.Split(new[] { ' ', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
+    var sb = new StringBuilder();
+    int total = 0;
+    var fg = GetForegroundWindow();
+    var tbs = TaskbarHandles();
+    foreach (var tb in tbs) SearchUiRoot(tb, "taskbar", qLow, qFold, qTokens, sb, 40, 700, 260, 12, ref total);
+    if (fg != IntPtr.Zero && !tbs.Contains(fg)) SearchUiRoot(fg, "window", qLow, qFold, qTokens, sb, 40, 3000, 500, 16, ref total);
+    if (total < 10) {
+      var desk = DesktopListHandle();
+      if (desk != IntPtr.Zero) SearchUiRoot(desk, "desktop", qLow, qFold, qTokens, sb, 40, 600, 220, 4, ref total);
+    }
     return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
   }
 
@@ -688,12 +760,17 @@ public static class BB {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, string l, uint how, uint ms, out IntPtr result);
 
   static string DarkMode(string value) {
-    using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")) {
-      if (value != "") {
-        foreach (var name in new[] { "AppsUseLightTheme", "SystemUsesLightTheme" }) key.SetValue(name, value == "on" ? 0 : 1, RegistryValueKind.DWord);
-        IntPtr done;
-        SendMessageTimeout((IntPtr)0xffff, 0x001A, IntPtr.Zero, "ImmersiveColorSet", 2, 200, out done); // open windows change with it
+    const string sub = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    if (value == "") {
+      using (var key = Registry.CurrentUser.OpenSubKey(sub, false)) {
+        if (key == null) return "off";
+        return Convert.ToInt32(key.GetValue("AppsUseLightTheme", 1)) == 0 ? "on" : "off";
       }
+    }
+    using (var key = Registry.CurrentUser.CreateSubKey(sub)) {
+      foreach (var name in new[] { "AppsUseLightTheme", "SystemUsesLightTheme" }) key.SetValue(name, value == "on" ? 0 : 1, RegistryValueKind.DWord);
+      IntPtr done;
+      SendMessageTimeout((IntPtr)0xffff, 0x001A, IntPtr.Zero, "ImmersiveColorSet", 2, 200, out done); // open windows change with it
       return Convert.ToInt32(key.GetValue("AppsUseLightTheme", 1)) == 0 ? "on" : "off";
     }
   }
@@ -1002,8 +1079,9 @@ public static class BB {
           case "quiet": Quiet(int.Parse(p[1])); break;
           case "draw": Draw(B64(p[1]), int.Parse(p[2])); break;
           case "clear": ClearMarks(); break;
-          case "focus": res = FocusApp(); break;
+          case "focus": res = FocusInfo(); break;
           case "geo": res = Geo(); break;
+          case "taskbar": res = Taskbar(); break;
           case "controls": res = Controls(); break;
           case "findui": res = FindUi(p.Length > 1 ? B64(p[1]) : ""); break;
           case "installed_apps": res = InstalledApps(p.Length > 1 ? B64(p[1]) : ""); break;
@@ -1187,19 +1265,26 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
   const takenBack = new Set(); // ids of commands that BolBhai does not want any more
   const TAKEN_OVER = 'The user took over this run. Stop and ask how to continue.';
   const px = (n, size) => Math.max(0, Math.min(size - 1, Math.round((Number(n) / 1000) * size)));
-  const NO_PICTURE = ['controls', 'find_ui', 'installed_apps', 'clear_marks', 'setting']; // on their own they need none afterwards
+  const NO_PICTURE = ['controls', 'find_ui', 'installed_apps', 'taskbar', 'clear_marks', 'setting']; // on their own they need none afterwards
   const isActing = ({ action }) => action !== 'screenshot' && action !== 'wait' && !NO_PICTURE.includes(action);
+
+  async function readFocus() {
+    if (backend.focusInfo) return backend.focusInfo().catch(() => ({ app: '', title: '' }));
+    const app = backend.focusApp ? await backend.focusApp().catch(() => '') : '';
+    return { app, title: '' };
+  }
 
   async function screenshot(cmd) {
     const shot = (cmd.remote || cmd.steps) && backend.view ? await backend.view(cmd.have) : await backend.screenshot();
     const at = await backend.cursor();
     if (at && !baseline) baseline = at;
     const { width, height } = backend.screen;
-    const frontmostApp = backend.focusApp ? await backend.focusApp().catch(() => '') : '';
+    const { app: frontmostApp, title: frontmostTitle } = await readFocus();
     return {
       ...shot,
       cursor: at ? { x: Math.round((at[0] / width) * 1000), y: Math.round((at[1] / height) * 1000) } : null,
       ...(frontmostApp ? { frontmostApp } : {}),
+      ...(frontmostTitle ? { frontmostTitle } : {}),
     };
   }
 
@@ -1267,8 +1352,10 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
       note = 'The sound was muted. That is off now.';
     }
     let now = await one.get();
-    // A phone has only 15 steps of sound, so close counts, but not when nothing has moved.
-    const reached = () => now === wanted || (typeof wanted === 'number' && now !== before && Math.abs(now - wanted) <= 4);
+    // Quantized hardware (phones with 15 volume steps, discrete WMI brightness) rounds to the nearest step.
+    const reached = () =>
+      now === wanted ||
+      (typeof wanted === 'number' && Math.abs(now - wanted) <= 4 && (!change || now !== before || wanted === 0 || wanted === 100));
     for (let i = 0; i < 10 && !reached(); i += 1) { // Windows switches Bluetooth a moment after it has agreed to
       await sleep(100);
       now = await one.get();
@@ -1276,11 +1363,11 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
     return { setting: name, before, now, wanted, reached: reached(), ...(note ? { note } : {}) };
   }
 
-  /** What the device itself lists: the controls in front, those with a name, or the installed programs. */
+  /** What the device itself lists: the controls in front, taskbar icons, those with a name, or the installed programs. */
   async function lookUp(step) {
-    const [list, as] = { controls: [backend.controls, 'controls'], find_ui: [backend.findUi, 'matches'], installed_apps: [backend.installedApps, 'apps'] }[step.action];
-    if (!list) throw new Error('This device cannot list its controls or programs. Look at the picture instead.');
-    if (as === 'controls') return { controls: await list() };
+    const [list, as] = { controls: [backend.controls, 'controls'], taskbar: [backend.taskbar, 'taskbar'], find_ui: [backend.findUi, 'matches'], installed_apps: [backend.installedApps, 'apps'] }[step.action];
+    if (!list) throw new Error('This device cannot list its controls, taskbar icons or programs. Look at the picture instead.');
+    if (as === 'controls' || as === 'taskbar') return { [as]: await list() };
     const query = String(step.query || step.text || step.label || '').trim();
     return { query, [as]: await list(query) };
   }
@@ -1296,6 +1383,7 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
       case 'wait':
         break;
       case 'controls':
+      case 'taskbar':
       case 'find_ui':
       case 'installed_apps':
         return lookUp(step);
@@ -1328,10 +1416,11 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
       case 'key':
         await backend.key(step.keys);
         break;
-      case 'open':
+      case 'open': {
         if (!isSafeOpenTarget(String(step.target || ''))) throw new Error('Open only accepts an http(s) URL or a plain app name.');
-        await backend.open(String(step.target));
-        break;
+        const res = await backend.open(String(step.target));
+        return res && typeof res === 'object' && res.openedApp ? { openedApp: res.openedApp } : {};
+      }
       case 'monitor':
         if (!backend.monitor) throw new Error('BolBhai sees only one monitor of this device.');
         await backend.monitor(Number(step.monitor) || 1);
@@ -1351,7 +1440,14 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
     // cmd.remote is the user themselves, from another of their devices: the takeover rules are not for them.
     if (cmd.remote) {
       if (steps.some(isActing)) heldAt = performance.now();
-    } else if ((cmd.runId !== runId || cmd.fresh) && steps.some((step) => step.action !== 'setting')) { // "louder" leaves a running task alone
+    } else if (cmd.fresh) {
+      if (steps.some((step) => step.action !== 'setting')) {
+        runId = cmd.runId;
+        baseline = null;
+        await backend.watch?.();
+      }
+      stoppedRun = null;
+    } else if (cmd.runId !== runId && steps.some((step) => step.action !== 'setting')) { // "louder" leaves a running task alone
       runId = cmd.runId;
       baseline = null;
       stoppedRun = null;
@@ -1372,7 +1468,7 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
       for (const step of steps) {
         const acting = isActing(step);
         await go(acting);
-        if (step.action === 'setting' && stoppedRun === cmd.runId) throw new Error(TAKEN_OVER);
+        if (step.action === 'setting' && stoppedRun && stoppedRun === cmd.runId) throw new Error(TAKEN_OVER);
         const last = step === steps.at(-1);
         if (acting && !cmd.remote) {
           if (cmd.steps && !done && Number.isFinite(step.x)) await checkPlace(px(step.x, backend.screen.width), px(step.y, backend.screen.height));
@@ -1389,7 +1485,7 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
         else if (acting) await sleep(SETTLE_MS[step.action] * pace.wait);
         if (backend.hit && !cmd.remote && ['click', 'double_click', 'right_click', 'drag', 'type'].includes(step.action)) {
           const hit = await backend.hit().catch(() => null); // only a note: the step itself has worked
-          if (hit) gather({ hits: [{ step: done, ...hit }] });
+          if (hit) gather({ hits: [{ step: done, ...(step.label ? { wanted: step.label } : {}), ...hit }] });
         }
       }
     } catch (err) {
@@ -1400,11 +1496,15 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
     }
     if (cmd.steps) return { ok: true, done, error, ...found, ...(await screenshot(cmd).catch((err) => ({ error: error || err.message }))) };
     if (!NO_PICTURE.includes(cmd.action)) return { ok: true, ...found, ...(await screenshot(cmd)) };
-    const frontmostApp = found.controls || found.matches ? await backend.focusApp?.().catch(() => '') : '';
-    return { ok: true, ...found, ...(frontmostApp ? { frontmostApp } : {}) };
+    const wantsFocus = found.controls || found.matches || found.taskbar;
+    const { app: frontmostApp, title: frontmostTitle } = wantsFocus ? await readFocus() : { app: '', title: '' };
+    return { ok: true, ...found, ...(frontmostApp ? { frontmostApp } : {}), ...(frontmostTitle ? { frontmostTitle } : {}) };
   }
   /** Ends the command with this id before its next step. */
-  run.takeBack = (id) => takenBack.add(id);
+  run.takeBack = (id) => {
+    if (takenBack.size > 500) takenBack.clear();
+    takenBack.add(id);
+  };
   /** The user wants the AI to stop: nothing more of this run happens, also when BolBhai cannot be reached now. */
   run.stop = () => {
     stoppedRun = runId;
@@ -1479,16 +1579,30 @@ function pngParts(before, { rgb, width, height }) {
   return changedBoxes(before.rgb, rgb, width).map((box) => ({ image: dataUrl('png', png(rgb, width, box)), x: box.left, y: box.top }));
 }
 
-/** The installed app that a plain name means: that very name, or else the shortest name with all of its words. */
+const APP_NOISE = new Set([
+  'app', 'apps', 'application', 'program', 'software', 'windows', 'desktop', 'icon', 'shortcut',
+  'from', 'on', 'in', 'the', 'my', 'taskbar', 'start', 'menu', 'pinned', 'window', 'open', 'launch',
+]);
+const cleanTaskbarTitle = (name) =>
+  String(name || '')
+    .replace(/\s*-\s*\d+\s+running\s+windows?\b/i, '')
+    .replace(/\s+\bpinned\b$/i, '')
+    .trim();
+
+/** The installed app that a plain name means: strips filler like "app"/"from taskbar", prefers real installed apps over web links. */
 export function matchApp(name, apps) {
   const words = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
-  const want = words(name);
-  if (!want.length) return undefined;
+  const raw = words(name);
+  if (!raw.length) return undefined;
+  const meaningful = raw.filter((w) => !APP_NOISE.has(w));
+  const want = meaningful.length ? meaningful : raw;
   const real = apps.filter((app) => !/uninstall/i.test(app.name));
-  return (
-    real.find((app) => words(app.name).join('') === want.join('')) ||
-    real.filter((app) => want.every((w) => words(app.name).some((x) => x.startsWith(w)))).sort((a, b) => a.name.length - b.name.length)[0]
-  );
+  const rank = (app) => (/\.url$/i.test(String(app.id || app.path || '')) ? 1 : 0);
+  const exact = real.filter((app) => words(app.name).join('') === want.join('')).sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length);
+  if (exact.length) return exact[0];
+  return real
+    .filter((app) => want.every((w) => words(app.name).some((x) => x.startsWith(w))))
+    .sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length)[0];
 }
 
 const MARK_COLORS = { amber: '#e0a070', cyan: '#5fd3dc', mint: '#6fdc98', violet: '#c49bf0', rose: '#ff86ad' };
@@ -1511,14 +1625,14 @@ export function markLines(marks, { width, height }) {
     .join('\n');
 }
 
-/** Parses base64-decoded UIA TSV rows into reading-order numbered controls (0-1000) with center (cx, cy), skipping password fields. */
+/** Parses base64-decoded UIA TSV rows into reading-order numbered controls (0-1000) with optional scope, skipping password fields. */
 export function parseControlsTsv(raw, max = 80) {
   const clamp = (v, min = 0) => Math.max(min, Math.min(1000, Math.round(Number(v) || 0)));
   const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, n);
   const items = [];
   for (const line of String(raw || '').split(/\r?\n/)) {
     if (!line) continue;
-    const [roleRaw, nameRaw, xRaw, yRaw, wRaw, hRaw, stateRaw] = line.split('\t');
+    const [roleRaw, nameRaw, xRaw, yRaw, wRaw, hRaw, stateRaw, scopeRaw] = line.split('\t');
     const role = clean(roleRaw, 32);
     if (!role || /password/i.test(role)) continue;
     const name = clean(nameRaw, 120);
@@ -1527,7 +1641,8 @@ export function parseControlsTsv(raw, max = 80) {
     const w = clamp(wRaw, 1);
     const h = clamp(hRaw, 1);
     const state = clean(stateRaw, 24);
-    items.push({ role, name, x, y, w, h, ...(state ? { state } : {}) });
+    const scope = clean(scopeRaw, 16);
+    items.push({ role, name, x, y, w, h, ...(state ? { state } : {}), ...(scope ? { scope } : {}) });
   }
   items.sort((a, b) => Math.floor(a.y / 18) - Math.floor(b.y / 18) || a.x - b.x);
   return items.slice(0, max).map((c, idx) => ({ n: idx + 1, ...c }));
@@ -1636,13 +1751,25 @@ export function windowsBackend(native, screen) {
     say: (text) => native.call(`say ${b64(`BolBhai: ${text}`)}`).catch(() => {}), // only a note; the step itself says what is wrong
     draw: (marks, ms) => native.call(`draw ${b64(markLines(marks, screen))} ${ms}`),
     clearMarks: () => native.call('clear'),
-    focusApp: () => native.call('focus').catch(() => ''),
+    focusApp: async () => String(await native.call('focus').catch(() => '')).split('\t')[0].trim(),
+    focusInfo: async () => {
+      const raw = String(await native.call('focus').catch(() => ''));
+      const [app = '', titleB64 = ''] = raw.split('\t');
+      const title = titleB64 ? Buffer.from(titleB64, 'base64').toString('utf8').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 160) : '';
+      return { app: app.trim(), title };
+    },
     geo: async () => {
       const raw = await native.call('geo').catch(() => '');
       const [lat, lon, acc] = String(raw || '').trim().split(/\s+/).map(Number);
-      return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon, accuracy: Number.isFinite(acc) ? acc : 0 } : null;
+      return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon, ...(Number.isFinite(acc) && acc > 0 ? { accuracy: acc } : {}) } : null;
     },
-    controls: async () => parseControlsTsv(Buffer.from(await native.call('controls'), 'base64').toString('utf8')),
+    taskbar: async () =>
+      parseControlsTsv(Buffer.from(await native.call('taskbar'), 'base64').toString('utf8'), 50).map((c) => ({
+        ...c,
+        cx: Math.min(1000, Math.round(c.x + c.w / 2)),
+        cy: Math.min(1000, Math.round(c.y + c.h / 2)),
+      })),
+    controls: async () => parseControlsTsv(Buffer.from(await native.call('controls'), 'base64').toString('utf8'), 100),
     findUi: async (query) =>
       parseControlsTsv(Buffer.from(await native.call(`findui ${b64(query)}`), 'base64').toString('utf8'), 40).map((c) => ({
         ...c,
@@ -1666,14 +1793,30 @@ export function windowsBackend(native, screen) {
     key: (combo) => native.call(`keys ${keysToVk(combo).join(',')}`),
     async open(target) {
       try {
-        return await start(target); // a website, or a name that Windows itself knows, such as notepad or chrome
+        await start(target); // a website, or a name that Windows itself knows, such as notepad or chrome
+        return /^https?:/i.test(target) ? undefined : { openedApp: target };
       } catch (err) {
         if (/^https?:/i.test(target)) throw err;
       }
       const lines = Buffer.from(await native.call('apps'), 'base64').toString('utf8').split('\n').filter(Boolean);
       const app = matchApp(target, lines.map((l) => ({ name: l.split('\t')[0], id: l.split('\t')[1] })));
-      if (!app) throw new Error(`There is no app called "${target}" on this computer. Look for it on the screen instead.`);
-      return start(app.id);
+      if (app) {
+        await start(app.id);
+        return { openedApp: app.name };
+      }
+      // Fallback: if the app is pinned/open on the Windows Taskbar, click its exact verified UIA center.
+      const tbRaw = await native.call('taskbar').catch(() => '');
+      if (tbRaw) {
+        const btns = parseControlsTsv(Buffer.from(tbRaw, 'base64').toString('utf8'), 50);
+        const btn = matchApp(target, btns.map((b) => ({ name: cleanTaskbarTitle(b.name), id: b })));
+        if (btn?.id) {
+          const cx = Math.max(0, Math.min(screen.width - 1, Math.round(((btn.id.x + btn.id.w / 2) / 1000) * screen.width)));
+          const cy = Math.max(0, Math.min(screen.height - 1, Math.round(((btn.id.y + btn.id.h / 2) / 1000) * screen.height)));
+          await native.call(`click ${cx} ${cy} left 1 0`);
+          return { openedApp: btn.name };
+        }
+      }
+      throw new Error(`There is no app called "${target}" on this computer. Look for it on the screen instead.`);
     },
     openPath: start,
     settings: {
@@ -1799,8 +1942,8 @@ if old is not missing value then set the clipboard to old`;
 const yes = (text) => (/^\W*(true|yes|1)\b/i.test(String(text)) ? 'on' : 'off');
 
 export async function macBackend(run = exec) {
-  const mouse = async (...args) => String(await run('osascript', ['-l', 'JavaScript', '-e', MAC_MOUSE, ...args.map(String)])).trim();
-  const script = (body, ...args) => run('osascript', ['-e', 'on run argv', '-e', body, '-e', 'end run', ...args]);
+  const mouse = async (...args) => String(await run('osascript', ['-l', 'JavaScript', '-e', MAC_MOUSE, '--', ...args.map(String)])).trim();
+  const script = (body, ...args) => run('osascript', ['-e', 'on run argv', '-e', body, '-e', 'end run', '--', ...args]);
   const [width, height] = (await mouse('size')).split(' ').map(Number); // in points, as the mouse counts
   const screen = { width, height };
   const file = path.join(os.tmpdir(), `bolbhai-screen-${process.pid}.jpg`);
@@ -1978,7 +2121,11 @@ export async function linuxBackend(run = exec) {
     openPath: (full) => launch('xdg-open', [full]),
     settings: {
       volume: {
-        get: async () => Number(/(\d+)%/.exec(await tool('pactl', 'pulseaudio-utils', 'get-sink-volume', '@DEFAULT_SINK@'))?.[1]),
+        get: async () => {
+          const m = /(\d+)%/.exec(await tool('pactl', 'pulseaudio-utils', 'get-sink-volume', '@DEFAULT_SINK@'));
+          if (!m) throw new Error('Could not read the volume from PulseAudio/PipeWire.');
+          return Number(m[1]);
+        },
         set: async (value) => tool('pactl', 'pulseaudio-utils', 'set-sink-volume', '@DEFAULT_SINK@', `${percent(value)}%`),
       },
       mute: {
@@ -1986,8 +2133,12 @@ export async function linuxBackend(run = exec) {
         set: async (value) => tool('pactl', 'pulseaudio-utils', 'set-sink-mute', '@DEFAULT_SINK@', onOff(value) === 'on' ? '1' : '0'),
       },
       brightness: {
-        get: async () => Number(/(\d+)%/.exec(await tool('brightnessctl', 'brightnessctl', '-m'))?.[1]),
-        set: async (value) => tool('brightnessctl', 'brightnessctl', 'set', `${Math.max(1, percent(value))}%`),
+        get: async () => {
+          const m = /(\d+)%/.exec(await tool('brightnessctl', 'brightnessctl', '-c', 'backlight', '-m'));
+          if (!m) throw new Error('Could not read a display backlight on this computer.');
+          return Number(m[1]);
+        },
+        set: async (value) => tool('brightnessctl', 'brightnessctl', '-c', 'backlight', 'set', `${Math.max(1, percent(value))}%`),
       },
       dark_mode: {
         get: async () => (/dark/.test(await tool('gsettings', 'libglib2.0-bin', 'get', 'org.gnome.desktop.interface', 'color-scheme')) ? 'on' : 'off'),
@@ -2214,7 +2365,18 @@ export async function androidBackend(serial, run = exec) {
       return shell(`input swipe ${x} ${from} ${x} ${to} 300`);
     },
     async type(text) {
-      for (const part of adbText(text)) await shell(part === null ? 'input keyevent 66' : `input text ${part}`);
+      for (const part of adbText(text)) {
+        if (part === null) await shell('input keyevent 66');
+        else if (part.startsWith("'-")) {
+          // Leading '-' is parsed as an option by Android's `input text`; send KEYCODE_MINUS (69) first.
+          let rest = part.slice(1, -1);
+          while (rest.startsWith('-')) {
+            await shell('input keyevent 69');
+            rest = rest.slice(1);
+          }
+          if (rest) await shell(`input text '${rest}'`);
+        } else await shell(`input text ${part}`);
+      }
     },
     key(combo) {
       const codes = androidKeys(combo);
@@ -2317,7 +2479,7 @@ function localPath(value, sys) {
 function protectedDirs(sys) {
   const { isWin, pmod, home, env, tmpdir } = hostSys(sys);
   const system = isWin
-    ? [env.SystemRoot || 'C:\\Windows', env.ProgramData].filter(Boolean)
+    ? [env.SystemRoot || 'C:\\Windows', env.ProgramData, pmod.join(home, '.ssh')].filter(Boolean)
     : [
         ...['/bin', '/boot', '/dev', '/etc', '/lib', '/lib64', '/proc', '/root', '/run', '/sbin', '/sys', '/usr', '/var', '/opt', '/System', '/Library', '/Applications', '/private'].filter((d) => !inside(home, d, pmod)),
         pmod.join(home, '.ssh'),
@@ -2383,7 +2545,8 @@ export function writableTargetPath(value, sys) {
   const real = resolveNearestReal(full, s);
   const { system, programs, temporary, keep } = protectedDirs(s);
   const forbidden = [...system, ...programs];
-  for (const p of [full, real]) {
+  // On macOS, /var/folders/... resolves to /private/var/folders/... (temporary), so check resolved `real`.
+  for (const p of temporary && inside(real, temporary, pmod) ? [real] : [full, real]) {
     if (p === pmod.parse(p).root || forbidden.some((f) => inside(p, f, pmod) && !(temporary && inside(p, temporary, pmod))) || keep.some((f) => inside(f, p, pmod))) {
       throw new Error(`${p} is protected: BolBhai never moves files into drives, system or program folders, or overwrites your main personal folders.`);
     }
@@ -2458,7 +2621,7 @@ public static class Bin {
 /** To the Recycle Bin or Trash, never deleted for good. */
 function recycle(full) {
   if (process.platform === 'darwin') {
-    return exec('osascript', ['-e', 'on run argv', '-e', 'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)', '-e', 'end run', full]);
+    return exec('osascript', ['-e', 'on run argv', '-e', 'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)', '-e', 'end run', '--', full]);
   }
   if (!WINDOWS) {
     if (!onPath('gio')) return Promise.reject(new Error('This computer has no "gio" tool to reach the Trash, so nothing was deleted.'));
@@ -2478,16 +2641,55 @@ function recycle(full) {
 const DOCUMENT = /\.(pdf|pptx?|ppsx?|docx?|xlsx?|od[pst]|rtf|csv|epub)$/i;
 const MAX_DOWNLOAD = 200 * 1024 * 1024;
 
-function isPrivateHostIp(ip) {
+function parseIPv6Groups(addr) {
+  let s = addr;
+  const lastColon = s.lastIndexOf(':');
+  const tail = lastColon >= 0 ? s.slice(lastColon + 1) : '';
+  if (tail.includes('.')) {
+    if (!net.isIPv4(tail)) return null;
+    const [a, b, c, d] = tail.split('.').map(Number);
+    s = `${s.slice(0, lastColon + 1)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 1 ? missing !== 0 : missing < 0) return null;
+  const raw = halves.length === 1 ? left : [...left, ...Array(missing).fill('0'), ...right];
+  if (raw.length !== 8) return null;
+  const groups = raw.map((g) => Number.parseInt(g, 16));
+  if (groups.some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
+  return groups;
+}
+
+const groupsToIPv4 = (hi, lo) => `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+
+export function isPrivateHostIp(ip) {
   const s = String(ip || '').toLowerCase().split('%')[0];
   if (net.isIPv4(s)) {
-    const [a, b] = s.split('.').map(Number);
-    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
+    const parts = s.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return true;
+    const [a, b, c] = parts;
+    return (
+      a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+      (a === 198 && (b === 18 || b === 19)) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113) || a >= 224
+    );
   }
   if (net.isIPv6(s)) {
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(s);
-    if (mapped) return isPrivateHostIp(mapped[1]);
-    return s === '::' || s === '::1' || /^(fc|fd|fe[89ab]|ff|2001:0?db8:)/i.test(s);
+    const g = parseIPv6Groups(s);
+    if (!g) return true;
+    const z5 = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+    if (z5 && g[5] === 0 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
+    if (z5 && (g[5] === 0 || g[5] === 0xffff)) return isPrivateHostIp(groupsToIPv4(g[6], g[7]));
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) return isPrivateHostIp(groupsToIPv4(g[6], g[7]));
+    if (g[0] === 0x0064 && g[1] === 0xff9b && ((g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) || g[2] === 1)) return isPrivateHostIp(groupsToIPv4(g[6], g[7]));
+    if (g[0] === 0x2002) return isPrivateHostIp(groupsToIPv4(g[1], g[2]));
+    if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
+    if (g[0] === 0x2001 && (g[1] === 0x0000 || (g[1] === 0x0002 && g[2] === 0x0000) || g[1] === 0x0db8)) return true;
+    if ((g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0 || (g[0] & 0xff00) === 0xff00) return true;
+    return false;
   }
   return true;
 }
@@ -2585,8 +2787,8 @@ export async function fileAction(cmd, tools = {}) {
       // What the user is shown before they approve: is it a folder, and how much is in it?
       const full = cmd.change ? changeablePath(cmd.path) : localPath(cmd.path);
       const to = cmd.to ? writableTargetPath(cmd.to) : '';
-      const s = await stat(full);
-      if (s.isFile()) return { ok: true, path: full, ...(to ? { to } : {}), kind: 'file', size: s.size };
+      const s = await lstat(full);
+      if (s.isSymbolicLink() || s.isFile()) return { ok: true, path: full, ...(to ? { to } : {}), kind: 'file', size: s.size };
       const found = [];
       const complete = await walk([full], FACTS_MS, (dir, e) => {
         if (e.isFile()) found.push(path.join(dir, e.name));
@@ -2604,7 +2806,7 @@ export async function fileAction(cmd, tools = {}) {
     case 'move': {
       const from = changeablePath(cmd.path);
       const to = writableTargetPath(cmd.to);
-      if (existsSync(to)) throw new Error(`There is already something at ${to}.`);
+      if (lstatSync(to, { throwIfNoEntry: false })) throw new Error(`There is already something at ${to}.`);
       if (path.parse(from).root.toLowerCase() !== path.parse(to).root.toLowerCase()) throw new Error('Moving to another drive is not possible yet, only within the same drive.');
       await rename(from, to);
       return { ok: true, path: from, to };
@@ -2997,6 +3199,11 @@ async function goOnWithoutWindow() {
     env: { ...process.env, BOLBHAI_SERVER: SERVER, BOLBHAI_BRIDGE_TOKEN: TOKEN },
   });
   closeSync(log);
+  const onInterrupt = () => {
+    try { child.kill(); } catch { /* already gone */ }
+    process.exit(130);
+  };
+  process.once('SIGINT', onInterrupt);
   let connected = false;
   for (let i = 0; i < 400; i += 1) { // two minutes: a free host may have to wake up first
     await sleep(300);
@@ -3004,13 +3211,18 @@ async function goOnWithoutWindow() {
     const fresh = text.slice(shown);
     process.stdout.write(fresh);
     shown = text.length;
-    if (child.exitCode !== null) process.exit(1); // it has just said why
+    if (child.exitCode !== null) {
+      process.off('SIGINT', onInterrupt);
+      process.exit(1); // it has just said why
+    }
     if (text.slice(initialLen).includes(CONNECTED)) {
       connected = true;
       break;
     }
   }
+  process.off('SIGINT', onInterrupt);
   if (!connected) {
+    try { child.kill(); } catch { /* already gone */ }
     console.error('Timed out waiting for the background bridge to connect.');
     process.exit(1);
   }
@@ -3149,7 +3361,7 @@ async function main() {
   // settings: what it can read or change on the device itself.
   const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } })();
   const geo = await backend.geo?.().catch(() => null);
-  const geoParams = `${tz ? `&tz=${encodeURIComponent(tz)}` : ''}${geo ? `&lat=${geo.lat}&lon=${geo.lon}&acc=${geo.accuracy || 0}` : ''}`;
+  const geoParams = `${tz ? `&tz=${encodeURIComponent(tz)}` : ''}${geo ? `&lat=${geo.lat}&lon=${geo.lon}${geo.accuracy > 0 ? `&acc=${geo.accuracy}` : ''}` : ''}`;
   const query = `screen=${screen.width}x${screen.height}&platform=${backend.platform}&version=${VERSION}&agents=${android ? 0 : 1}&files=${android ? 0 : 1}&steady=1&live=1&marks=${backend.draw ? 1 : 0}&still=${backend.still ? 1 : 0}&settings=${Object.keys(backend.settings).join(',')}&monitors=${screen.monitors || 1}&boot=${crypto.randomUUID()}${geoParams}`;
   let backoff = 1000;
   let announced = false;

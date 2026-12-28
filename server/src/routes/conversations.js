@@ -11,7 +11,7 @@ import { reinforceStimulatedMemories } from '../services/brainMemory.js';
 import { modelChoice } from '../services/providers.js';
 import { noteModel } from '../services/modelRecords.js';
 import { cleanEffort, EFFORTS } from '../services/effort.js';
-import { abortConversation, abortRun, activeRuns } from '../services/runs.js';
+import { abortConversation, abortUserRuns } from '../services/runs.js';
 import { stopRuns } from '../services/desktopBridge.js';
 
 export const conversationsRouter = Router();
@@ -152,7 +152,7 @@ conversationsRouter.delete(
 conversationsRouter.delete(
   '/',
   asyncHandler(async (req, res) => {
-    for (const r of activeRuns(req.user._id)) abortRun(req.user._id, r.id);
+    abortUserRuns(req.user._id);
     stopRuns(req.user._id);
     await Promise.all([
       Message.deleteMany({ userId: req.user._id }),

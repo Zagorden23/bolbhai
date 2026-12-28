@@ -249,10 +249,11 @@ export function liveScreen(onPicture) {
       usedAt = now;
       const res = await alone((device) => post('/voice/act', { device, ...body, have: tag }));
       dueAt = now + SOON_MS;
-      if (cloud && !view) {
+      const noPictureNeeded = Boolean(res.dryRun || res.error || res.stopped || res.rejected || Array.isArray(res.settings) || Array.isArray(res.taskbar));
+      if (cloud && !view && !noPictureNeeded) {
         await load();
         await appear();
-      } else if (source && !cloud && !source.look && !res.stopped && !res.image && !res.parts) await picture();
+      } else if (source && !cloud && !source.look && !noPictureNeeded && !res.image && !res.parts) await picture();
       return res;
     },
     /** Sets or reads something of a device itself, such as its volume. That needs no picture, and the one on show stays. */

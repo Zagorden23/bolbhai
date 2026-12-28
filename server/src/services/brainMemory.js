@@ -155,8 +155,9 @@ export function sensoryDrive(queryText, { interpretation = null, screenContext =
     (interpretation?.exclusions?.length ? 1 : 0);
   if (constraintCount > 0) left += Math.min(0.14, constraintCount * 0.05);
 
+  const moodLabel = mood?.tone || mood?.mood || '';
   if (screenContext) right += 0.08; // visuospatial right-hemisphere channel
-  if (mood && mood.tone && mood.tone !== 'neutral') right += 0.06; // limbic/affective channel
+  if (moodLabel && moodLabel !== 'neutral') right += 0.06; // limbic/affective channel
 
   const sum = left + right || 1;
   const leftDrive = clamp(left / sum, 0.3, 0.7);
@@ -169,7 +170,7 @@ export function sensoryDrive(queryText, { interpretation = null, screenContext =
       (kind === 'device' && (rightHits > 0 || Boolean(screenContext))),
   );
   const callosalGain = clamp(0.32 + (multiIntent ? 0.1 : 0) + (isCorrection ? 0.12 : 0) + (crossModal ? 0.08 : 0), 0.25, 0.62);
-  const affectiveGain = clamp(0.22 + (isCorrection ? 0.2 : 0) + (mood?.tone && mood.tone !== 'neutral' ? 0.1 : 0), 0.18, 0.52);
+  const affectiveGain = clamp(0.22 + (isCorrection ? 0.2 : 0) + (moodLabel && moodLabel !== 'neutral' ? 0.1 : 0), 0.18, 0.52);
 
   return {
     leftDrive: Number(leftDrive.toFixed(4)),

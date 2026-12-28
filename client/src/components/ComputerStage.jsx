@@ -184,7 +184,7 @@ function DeviceRow({ device, reload, connect }) {
         message="Its bridge stops working at once. To use this device again, you connect it with a new command."
         confirmLabel="Remove"
       />
-      {controlling ? <DeviceControl device={device} onClose={() => setControlling(false)} /> : null}
+      {controlling ? <DeviceControl key={device.id} device={device} onClose={() => setControlling(false)} /> : null}
     </li>
   );
 }

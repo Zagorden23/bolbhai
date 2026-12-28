@@ -44,7 +44,7 @@ export function noteModel(id, seen, { kind = '' } = {}) {
   const add = Object.entries(seen || {}).filter(([, n]) => n);
   if (!add.length) return;
   const now = month(0);
-  const cleanKind = typeof kind === 'string' && /^[a-z]{2,16}$/.test(kind) ? kind : '';
+  const cleanKind = typeof kind === 'string' && /^[a-z_]{2,16}$/.test(kind) ? kind : '';
   const inc = Object.fromEntries(add.map(([what, n]) => [`counts.${now}.${what}`, n]));
   if (cleanKind) {
     for (const [what, n] of add) inc[`byKind.${cleanKind}.${now}.${what}`] = n;
@@ -95,7 +95,7 @@ function scoreCounts(bucket, doubt, { contextual = false } = {}) {
 export function standing(id, kind = '') {
   const rec = recordOf(id);
   const global = scoreCounts(rec.counts, DOUBT, { contextual: false });
-  const cleanKind = typeof kind === 'string' && /^[a-z]{2,16}$/.test(kind) ? kind : '';
+  const cleanKind = typeof kind === 'string' && /^[a-z_]{2,16}$/.test(kind) ? kind : '';
   const contextual = cleanKind ? scoreCounts(rec.byKind?.[cleanKind], KIND_DOUBT, { contextual: true }) : null;
 
   if (!global && !contextual) return 1;

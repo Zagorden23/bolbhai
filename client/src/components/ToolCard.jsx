@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  AudioLines,
   Brain,
   Bookmark,
   CalendarClock,
@@ -26,6 +27,7 @@ import {
   MousePointerClick,
   Pencil,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Wrench,
@@ -41,7 +43,9 @@ const TOOL_META = {
   find_papers: { icon: GraduationCap, tint: 'blue' },
   find_file: { icon: FileDown, tint: 'mint' },
   play_video: { icon: CirclePlay, tint: 'pink' },
+  identify_song: { icon: AudioLines, tint: 'pink' },
   get_weather: { icon: CloudSun, tint: 'amber' },
+  device_control: { icon: SlidersHorizontal, tint: 'mint' },
   run_javascript: { icon: Code2, tint: 'mint' },
   create_artifact: { icon: Sparkles, tint: 'amber' },
   update_artifact: { icon: Pencil, tint: 'amber' },
@@ -144,17 +148,17 @@ export default function ToolCard({ block, live = false, short = false, onOpenArt
 
       {open ? (
         <div className="tool-detail">
-          {status === 'error' ? <div className="tool-error-line">{block.error || d.error || 'The tool failed.'}</div> : null}
+          {status === 'error' ? <div className="tool-error-line">{block.error || d.error || d.deviceControl?.error || 'The tool failed.'}</div> : null}
           {Object.keys(block.args || {}).length ? (
             <div className="tool-detail-section">
               <span className="tool-detail-label">Input</span>
               <pre>{JSON.stringify(shortenArgs(block.args), null, 2)}</pre>
             </div>
           ) : null}
-          {d.output ? (
+          {d.output || d.deviceControl?.summary ? (
             <div className="tool-detail-section">
               <span className="tool-detail-label">Output</span>
-              <pre>{d.output}</pre>
+              <pre>{d.output || d.deviceControl?.summary}</pre>
             </div>
           ) : null}
           {d.saved?.content ? (

@@ -103,9 +103,17 @@ export function matchInstant(text, { lastScroll = null, pointer = null, now = Da
 
   const opened = /^open\s+(.+)$/.exec(s);
   if (opened) {
-    const rest = opened[1].replace(/^["']|["']$/g, '').trim();
+    let rest = opened[1].replace(/^["']|["']$/g, '').trim();
+    // Strip natural app/taskbar location phrases ("open youtube app from the taskbar" -> "youtube").
+    if (!/^https?:\/\//i.test(rest)) {
+      const stripped = rest
+        .replace(/\s+(?:from|on|in)\s+(?:the\s+|my\s+)?(?:taskbar|start\s+menu|desktop|windows)\s*$/i, '')
+        .replace(/\s+(?:windows|desktop)?\s*(?:app|application|icon|shortcut)\s*$/i, '')
+        .trim();
+      if (stripped && stripped !== rest) rest = stripped.replace(/^(?:the|my)\s+/i, '').trim();
+    }
     const restWords = rest.split(' ');
-    if (rest.length > 60 || restWords.length > 4 || ARTICLE.test(restWords[0])) return null;
+    if (!rest || rest.length > 60 || restWords.length > 4 || ARTICLE.test(restWords[0])) return null;
     return step(`Open ${rest}`, { action: 'open', target: `Open ${rest}`, text: rest });
   }
 

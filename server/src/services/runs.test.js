@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { abortConversation, abortRun, activeRuns, createRun, findRun } from './runs.js';
+import { abortConversation, abortRun, abortUserRuns, activeRuns, createRun, findRun } from './runs.js';
 
 function reader() {
   const res = {
@@ -105,4 +105,25 @@ test('Stop, and a newer message in the same chat, abort the run', (t) => {
   assert.equal(other.ac.signal.aborted, true);
   one.end();
   other.end();
+});
+
+test('abortUserRuns stops all runs for a user, user cap rejects 7th concurrent run, and replay slims huge args', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const created = [];
+  for (let i = 0; i < 6; i += 1) {
+    const r = createRun({ userId: 'u_cap', runId: `cap_${i}` });
+    assert.ok(r && !(r instanceof Error), `run ${i} should succeed`);
+    created.push(r);
+  }
+  const seventh = createRun({ userId: 'u_cap', runId: 'cap_6' });
+  assert.ok(seventh instanceof Error && seventh.status === 429);
+  created[0].push({ type: 'tool_start', id: 't1', name: 'create_artifact', args: { content: 'A'.repeat(12_000), title: 'Big' } });
+  const res = reader();
+  created[0].attach(res);
+  assert.ok(res.events()[0].args.content.length < 4100, 'oversized replay args are slimmed');
+  assert.equal(abortUserRuns('u_cap'), 6);
+  for (const r of created) {
+    assert.equal(r.ac.signal.aborted, true);
+    r.end();
+  }
 });

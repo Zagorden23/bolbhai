@@ -16,7 +16,8 @@
 @singer = arijit singh | shreya ghoshal | atif aslam | taylor swift | ed sheeran | sonu nigam | kk | jubin nautiyal | anupam roy | lata mangeshkar | badshah | diljit | honey singh | rupam islam | nachiketa | the weeknd | bruno mars | lady gaga | billie eilish | sabrina carpenter | anuv jain | a r rahman | pritam | kishore kumar | manna dey | hemanta mukherjee | rabindranath tagore | fossils | linkin park | imagine dragons | queen | adele | ap dhillon | ali sethi
 @lyric = rabba ne tujhko banane mein kar di hai husn ki | hum tere bin ab reh nahi sakte tere bina kya wajood mera | accha chalta hoon duaon mein yaad rakhna | tu mera koi na hoke bhi kuch laage | har ghadi badal rahi hai roop zindagi | dil ka dariya beh hi gaya ishq ibadat ban hi gaya | lag ja gale ki phir ye haseen raat ho na ho | pal pal dil ke paas tum rehti ho | amake amar moto thakte dao ami nijeke nijer moto guchiye niyechi | tumi robe nirobe hridoye momo | jodi tor dak shune keu na ashe tobe ekla cholo re | coffee houser sei addata aaj aar nei | ei poth jodi na shesh hoy tobe kemon hoto | prithibita naki choto hote hote satellite ar cable er haate | tumi onyo karo songe bendho ghor | mon majhi re bol na kothay | caught in a landslide no escape from reality | if the world was ending id wanna be next to you | i said ooh im blinded by the lights | the club isnt the best place to find a lover | you were the shadow to my light did you feel us | lately ive been losing sleep dreaming about the things | only know you love her when you let her go | it starts with one thing i dont know why | welcome to the hotel california such a lovely place | আমাকে আমার মতো থাকতে দাও | তুমি রবে নীরবে হৃদয়ে মম | কফি হাউসের সেই আড্ডাটা আজ আর নেই | এই পথ যদি না শেষ হয় | যদি তোর ডাক শুনে কেউ না আসে | বোঝেনা সে বোঝেনা | रब्बा ने तुझको बनाने में | अच्छा चलता हूँ दुआओं में याद रखना | हम तेरे बिन अब रह नहीं सकते
 @film = jawan | 3 idiots | avatar | spider man | dangal | rrr | pathaan | inception | pather panchali | kgf | bahubali | interstellar | autograph | brahmastra | aashiqui 2 | animal | kabir singh | tamasha | rockstar | praktan
-@app = notepad | chrome | vs code | word | excel | powerpoint | paint | file explorer | calculator | spotify | vlc | task manager | control panel | edge | photoshop | whatsapp desktop | steam | telegram | zoom | youtube | youtube app | grok bot | grokbot | discord | obs studio | bluestacks | brave | firefox | audacity | winrar | 7-zip | settings | device manager | programs and features
+@app = notepad | chrome | vs code | word | excel | powerpoint | paint | file explorer | calculator | spotify | vlc | task manager | control panel | edge | photoshop | whatsapp desktop | whatsapp | steam | telegram | zoom | youtube | youtube app | grok bot | grokbot | discord | obs studio | bluestacks | brave | firefox | audacity | winrar | 7-zip | settings | device manager | programs and features | bolbhai | antigravity | stitch | riot client | xbox | microsoft store | notion | figma | slack | teams
+@taskbarapp = youtube | whatsapp | google chrome | microsoft edge | vs code | bolbhai | antigravity | stitch | zoom | spotify | discord | telegram | riot client | xbox | file explorer | settings | microsoft store | notepad | calculator | vlc | brave | firefox | steam | slack | teams
 @uninstallapp = grok bot | grokbot | bluestacks | vlc | zoom | discord | spotify | steam | teams | skype | winrar | audacity | opera | brave | mcafee | avast | telegram desktop | whatsapp desktop | epic games | valorant | obs studio
 @pc = my laptop | my pc | the computer | my desktop | this pc | my computer | my screen | my windows pc | this device
 @acc = gmail | instagram | facebook | whatsapp | linkedin | amazon | flipkart | irctc | twitter | netflix | zomato | swiggy | myntra | google classroom | outlook | paytm | digilocker | makemytrip | redbus | github | naukri | meesho | telegram | snapchat | college portal | bank account | google drive | google calendar | quora | reddit | ola | uber | bookmyshow
@@ -218,6 +219,26 @@ open control panel{, | and }{find|locate|search for} @uninstallapp and uninstall
 {কন্ট্রোল প্যানেল|সেটিংস} খুলে @uninstallapp {অ্যাপটা |}{খুঁজে আনইনস্টল করো|আনইনস্টল করে দাও|মুছে দাও}
 {कंट्रोल पैनल|सेटिंग्स} खोलो और @uninstallapp {ऐप को |}{ढूंढकर अनइंस्टॉल करो|अनइंस्टॉल कर दो|हटाओ}
 {open|launch} {the |}youtube {windows |desktop |}app on @pc and play @song
+{open|launch|start|click|switch to|bring up} {the |my |}@taskbarapp {windows |desktop |native |}{app|application|icon} {from the taskbar|on the taskbar|from my taskbar|pinned on my taskbar|on @pc|}
+{open|launch|click} {the |}@taskbarapp {app |icon |}{from|on} {the |my |}{taskbar|task bar|start menu|desktop}
+{open|launch} {the |}@taskbarapp {windows |desktop |}app{, | }not in {chrome|chrome browser|the browser|edge}
+{open|launch} {youtbe|youtub|wattsapp|watsapp|spotfy|chorme|notpad} {windows |desktop |}{app|icon}{ from the taskbr| from taskbar|}
+{what|which} {apps|app icons|icons|programs} are {pinned |}{on|in} {my |the |}{taskbar|task bar|desktop|screen}{ right now|}
+{tell me|list|name|identify|read|show me} {all |the |}{exact names of |}{the |my |}{apps|icons|app icons|pinned apps} {on|in} {my |the |}{taskbar|task bar|desktop}
+{which|what} {app|icon|app icon} is {next to|beside|to the left of|to the right of|after|before} @taskbarapp {on|in} {my |the |}{taskbar|task bar}
+{what|which} {app|window|program} is {currently |}{open|focused|in front|active|showing} on @pc{ right now|}
+{identify|name|tell me what} {that|this|the} {icon|app|app icon} {is |}{on my taskbar|on the taskbar|next to @taskbarapp}
+{taskbar|task bar} {se|pe|par|mein} @taskbarapp {app |icon |}{kholo|khol do|open karo|chalu karo|click karo}
+{taskbar|task bar} {pe|par|mein} {kaun|kaunse|kya kya} {apps|icons} {pinned |}{hain|hai} {batao|naam batao|dikhao}
+{taskbar|task bar} {pe|par} @taskbarapp ke {bagal mein|side mein|paas|baad|pehle} {kaunsa|kaun sa} {app|icon} hai
+{टास्कबार|टास्क बार} {से|पर} {यूट्यूब|व्हाट्सएप|क्रोम|वीएस कोड|स्पॉटिफाई|जूम} {ऐप |आइकन |}{खोलो|खोल दो|चालू करो|क्लिक करो}
+{टास्कबार|टास्क बार} पर {कौन कौन से|क्या} {ऐप|ऐप्स|आइकन} {पिन हैं|हैं} {बताओ|नाम बताओ}
+{taskbar|task bar} {theke|e|er} @taskbarapp {app |icon |}{ta |}{kholo|khulo|khule dao|open koro|click koro}
+{taskbar|task bar} {e|te} {kon kon|ki ki} {app|apps|icon|icons} {pin kora |}{ache|achhe} {bolo|naam bolo|dekhao}
+{taskbar|task bar} {e|te} @taskbarapp er {pashe|dan dike|ba dike|pore} {kon|konta} {app|icon} {ache|achhe}
+{টাস্কবার|টাস্ক বার} {থেকে|এ} {ইউটিউব|হোয়াটসঅ্যাপ|ক্রোম|স্পটিফাই|জুম|ভিএস কোড|বোলভাই} {অ্যাপটা |অ্যাপ |আইকনটা |}{খোলো|খুলে দাও|চালু করো|ক্লিক করো}
+{টাস্কবারে|টাস্ক বারে} {কোন কোন|কী কী} {অ্যাপ|আইকন} {পিন করা |}{আছে|রয়েছে} {বলো|নাম বলো|দেখাও}
+{টাস্কবারে|টাস্ক বারে} {ইউটিউব|হোয়াটসঅ্যাপ|ক্রোম} এর {পাশে|ডানদিকে|বাঁদিকে} {কোন|কী} {অ্যাপ|আইকন} আছে
 in @app {make a new file|bold the first line|insert a table|draw a circle|open a new tab|go to settings}
 {mere|apne} {laptop|pc|computer} {me|pe|par} @app {kholo|chalu karo|band karo|open karo|khol do}
 @app {kholo|khol do|band kar do|open karo|chalu kar}
@@ -503,7 +524,7 @@ remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorro
 [other]
 {yes|yeah|ok|okay|sure|no|nope|yes do it|go ahead|continue|carry on|do it|please do|not now|leave it|stop|cancel|wait|again|try again|once more}
 {the second one|the first link|that one|both|all of them|the last one|not this one|something else|another one|more|show more|@n more|next|skip this|previous one}
-{this is wrong|thats not what i asked|it does not work|the link is broken|you gave old ones|wrong answer|this is not correct|you did not do it|no it is not done|it did not change|nothing happened|still not done|stop clicking randomly|why did you stop|check again|fix this}
+{this is wrong|thats not what i asked|it does not work|the link is broken|you gave old ones|wrong answer|this is not correct|you did not do it|no it is not done|it did not change|nothing happened|still not done|stop clicking randomly|why did you stop|check again|fix this|you opened the wrong app|you clicked the next app|you opened chrome instead of youtube|that is not youtube|stop opening it in chrome browser|wrong icon clicked|wrong window opened}
 {what|why|how|really|are you sure|what do you mean|what happened|is it done|done|finished|and then|so what now|anything else|go on}
 {make it|change it to|do it} {shorter|longer|bigger|simpler|cleaner|darker|lighter|in blue|in hindi|in bengali|in english|step by step|as a table|with bullet points}
 {only|just} {the first @n|the top @n|from @year|since @year|from @pub|without ads|with links|the summary|part 2|page 3|the second point}

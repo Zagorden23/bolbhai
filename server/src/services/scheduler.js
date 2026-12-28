@@ -1,19 +1,30 @@
+import { DateTime } from 'luxon';
 import { Schedule, ScheduleRun } from '../models/Schedule.js';
 import { Conversation } from '../models/Conversation.js';
 import { Message } from '../models/Message.js';
 import { User } from '../models/User.js';
 import { runAgent, extractFinalText } from './agent.js';
 import { isPcModel } from './providers.js';
-import { computeNextRun } from '../utils/scheduleUtils.js';
+import { computeNextRun, normalizeTimezone } from '../utils/scheduleUtils.js';
 import { log } from '../utils/logger.js';
 import { truncate } from '../utils/validate.js';
 import { mailConfigured, sendScheduleEmail, logMailFailure } from './mailer.js';
 
 const STALE_LOCK_MS = 12 * 60 * 1000;
+const RUN_TIMEOUT_MS = STALE_LOCK_MS - 60_000;
 const runningIds = new Set();
+const activeControllers = new Map(); // userId -> Set<AbortController>
 let timer = null;
 let bootTimer = null;
 let ticking = false;
+
+/** Aborts any in-flight Autopilot runs for a user (used during account deletion). */
+export function abortUserScheduleRuns(userId) {
+  const set = activeControllers.get(String(userId));
+  if (!set) return 0;
+  for (const ac of set) ac.abort();
+  return set.size;
+}
 
 function claimFilter(id, now) {
   return {
@@ -26,6 +37,10 @@ function claimFilter(id, now) {
 
 async function executeClaimed(schedule, run, trigger) {
   const startedAt = new Date();
+  const uid = String(schedule.userId);
+  const ac = new AbortController();
+  if (!activeControllers.has(uid)) activeControllers.set(uid, new Set());
+  activeControllers.get(uid).add(ac);
   let user = null;
   try {
     await ScheduleRun.updateOne({ _id: run._id }, { $set: { status: 'running', startedAt } });
@@ -62,6 +77,7 @@ async function executeClaimed(schedule, run, trigger) {
     });
 
     const emit = () => {};
+    const runSignal = typeof AbortSignal.any === 'function' ? AbortSignal.any([ac.signal, AbortSignal.timeout(RUN_TIMEOUT_MS)]) : ac.signal;
     const result = await runAgent({
       user,
       conversationId: conversation._id,
@@ -73,8 +89,12 @@ async function executeClaimed(schedule, run, trigger) {
       assets: [],
       timezone: schedule.timezone || 'UTC',
       unattended: true,
+      signal: runSignal,
       emit,
     });
+
+    // Skip persistence if the user deleted their account while this automation ran.
+    if (ac.signal.aborted || !(await User.exists({ _id: user._id }))) return;
 
     const finalText = extractFinalText(result.blocks);
     const messageStatus = result.status === 'error' ? 'error' : result.status === 'stopped' ? 'stopped' : 'done';
@@ -144,6 +164,8 @@ async function executeClaimed(schedule, run, trigger) {
     ).catch(() => {});
   } finally {
     runningIds.delete(String(schedule._id));
+    activeControllers.get(uid)?.delete(ac);
+    if (!activeControllers.get(uid)?.size) activeControllers.delete(uid);
   }
 }
 
@@ -211,6 +233,7 @@ export async function tickScheduler() {
     await failInterruptedRuns(now);
     const due = await Schedule.find({
       enabled: true,
+      _id: { $nin: [...runningIds] },
       nextRunAt: { $lte: now },
       $or: [{ lockedAt: null }, { lockedAt: { $lt: new Date(now.getTime() - STALE_LOCK_MS) } }],
     })
@@ -221,7 +244,9 @@ export async function tickScheduler() {
       if (runningIds.has(String(schedule._id))) continue;
       const claimTime = new Date();
       const isOnce = schedule.type === 'once';
-      const next = isOnce ? null : computeNextRun(schedule, claimTime);
+      const tz = normalizeTimezone(schedule.timezone);
+      const firedDay = schedule.nextRunAt ? DateTime.fromJSDate(new Date(schedule.nextRunAt), { zone: 'utc' }).setZone(tz).toISODate() : '';
+      const next = isOnce ? null : computeNextRun(schedule, claimTime, { afterLocalDate: firedDay });
       const claimed = await Schedule.findOneAndUpdate(
         claimFilter(schedule._id, claimTime),
         {

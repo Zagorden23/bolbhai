@@ -3,6 +3,20 @@
 // Everything here is assembled from status the server already keeps; nothing is probed by running
 // anything on a user's computer, and no secret, token or screen content is included.
 
+/** True when semver `current` is strictly older than `expected` (missing version counts as older). */
+export function isVersionOlder(current, expected) {
+  if (!expected) return false;
+  if (!current) return true;
+  const parse = (v) => String(v).split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const a = parse(current);
+  const b = parse(expected);
+  for (let i = 0; i < Math.max(a.length, b.length, 3); i += 1) {
+    const diff = (a[i] || 0) - (b[i] || 0);
+    if (diff !== 0) return diff < 0;
+  }
+  return false;
+}
+
 /** One computer as the doctor sees it, from its device row and its live bridge status. */
 export function deviceDoctor({ id = '', name = '', online = false, info = null, bridgeVersion = null, lastSeen = null, platform = '', screen = '' } = {}) {
   return {
@@ -12,7 +26,7 @@ export function deviceDoctor({ id = '', name = '', online = false, info = null, 
     platform: info?.platform || platform || '',
     screen: info?.screen || screen || '',
     version: info?.version || '',
-    outdated: Boolean(info && bridgeVersion && info.version !== bridgeVersion),
+    outdated: Boolean(online && info && bridgeVersion && isVersionOlder(info.version, bridgeVersion)),
     lastSeen: lastSeen || null,
     capabilities: info
       ? {
@@ -53,7 +67,7 @@ export function buildDoctor({
   activeDeviceId = '',
   engines = null,
 } = {}) {
-  const list = (Array.isArray(devices) ? devices : []).map(deviceDoctor);
+  const list = (Array.isArray(devices) ? devices : []).map((d) => deviceDoctor({ ...d, bridgeVersion: d?.bridgeVersion ?? version }));
   const checks = [];
   if (database !== 'connected') checks.push('The database is not connected, so chats, approvals and device tokens cannot be kept.');
   if (!keys.gemini) checks.push('GEMINI_API_KEY is not set on the server, so the live voice and the main models have no key of their own. Users can still add their own key in Settings.');

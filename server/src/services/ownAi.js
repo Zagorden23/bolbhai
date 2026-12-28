@@ -3,7 +3,7 @@ import { cleanString, HttpError } from '../utils/validate.js';
 import { log } from '../utils/logger.js';
 import { seal, unseal } from './cloudIdentity.js';
 import { levelOf, ratingOf } from './modelRatings.js';
-import { assertPublicUrl } from '../utils/web.js';
+import { assertPublicUrl, fetchPinned } from '../utils/web.js';
 
 // Bring your own key (BYOK). BolBhai is free without any of this. Whoever has a key from an AI company can add it here
 // and use that company's models for themselves. All of them answer the same kind of request, so a new company is one line in this list, and
@@ -38,8 +38,13 @@ const DAY_MS = 24 * 3600_000;
  * A name that points at a private address only after the check fails too, because its certificate cannot match.
  */
 export async function publicFetch(url, init) {
-  await assertPublicUrl(new URL(url));
-  const res = await fetch(url, { ...init, redirect: 'error' });
+  const u = new URL(url);
+  const pinned = await assertPublicUrl(u);
+  const res = await fetchPinned(u, pinned, { ...init, redirect: 'error' });
+  if ([301, 302, 303, 307, 308].includes(res.status)) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error('Redirects are not allowed for AI endpoints.');
+  }
   let left = MAX_ANSWER_BYTES;
   const limit = new TransformStream({
     transform(chunk, out) {

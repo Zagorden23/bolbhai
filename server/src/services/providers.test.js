@@ -63,6 +63,7 @@ const sse = (text) =>
 let today = Date.parse('2099-01-01T20:00:00Z');
 const later = (t) => {
   today += 2 * 24 * 3600_000;
+  t.mock.timers.reset();
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: today });
 };
 const collect = async (options) => {
@@ -134,6 +135,8 @@ test("kiloRest: Kilo's own limit rests all its models, a busy company only its o
   assert.deepEqual(kiloRest(429, '{"error":{"code":"PROMOTION_MODEL_LIMIT_REACHED"}}'), { ms: 600_000, account: true });
   assert.deepEqual(kiloRest(429, '{"error_type":"rate_limit_exceeded"}', new Headers({ 'retry-after': '1200' })), { ms: 1200_000, account: true });
   assert.deepEqual(kiloRest(429, 'temporarily rate-limited upstream', new Headers({ 'retry-after': '1' })), { ms: 30_000, account: false });
+  const busyModel = '{"error":{"message":"Provider returned error","code":429,"metadata":{"raw":"liquid/lfm-3-1.7b:free is temporarily rate-limited upstream.","provider_name":"Liquid","provider_error_code":"model_rate_limit_exceeded","limit_source":"upstream_provider_shared_pool","retry_after_seconds":1}}}';
+  assert.deepEqual(kiloRest(429, busyModel, new Headers({ 'retry-after': '1' })), { ms: 30_000, account: false }, 'one busy model, not the account');
   assert.deepEqual(kiloRest(401, ''), { ms: 3600_000, account: true });
   assert.deepEqual(kiloRest(404, ''), { ms: 3600_000, account: false });
   assert.deepEqual(kiloRest(400, ''), { ms: 0, account: false });
@@ -182,6 +185,17 @@ test('fitHistory leaves out the oldest chat only, and never the system prompt, t
   assert.equal(fitHistory([all[0], all[3], seen], 10_000, 1).length, 3, 'a picture is not counted by its bytes');
 });
 
+test('a run that has become too long for a model: its oldest results are shortened, those of the last step never', () => {
+  const step = (n) => [{ role: 'assistant', content: null, tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'f', arguments: '{}' } }] }, { role: 'tool', tool_call_id: `c${n}`, content: `${n}`.repeat(30_000) }];
+  const run = [{ role: 'system', content: 'You are BolBhai.' }, { role: 'user', content: 'hi' }, ...[1, 2, 3, 4].flatMap(step), { role: 'tool', tool_call_id: 'c5', content: '5'.repeat(30_000) }];
+  assert.equal(fitHistory(run, 1_000_000), run);
+  const lengths = (context) => fitHistory(run, context).filter((m) => m.role === 'tool').map((m) => (m.content.length === 30_000 ? 'whole' : m.content.length < 2_000 ? 'short' : m.content.length));
+  assert.deepEqual(lengths(55_000), ['short', 'whole', 'whole', 'whole', 'whole'], 'no more than needed');
+  assert.deepEqual(lengths(1_000), ['short', 'short', 'short', 'whole', 'whole']);
+  assert.match(fitHistory(run, 55_000)[3].content, /^1{1000}.*left out/s, 'and the model is told');
+  assert.equal(fitHistory(run, 55_000).length, run.length, 'every call keeps its answer');
+});
+
 test('a run can move between providers: Gemini gets its signatures, the others get none', () => {
   const call = (id, extra) => ({ id, type: 'function', function: { name: 'f', arguments: '{}' }, ...(extra ? { extra_content: extra } : {}) });
   const own = { google: { thought_signature: 'real' } };
@@ -191,6 +205,23 @@ test('a run can move between providers: Gemini gets its signatures, the others g
   assert.equal(first.tool_calls[1].extra_content, undefined);
   assert.deepEqual(second.tool_calls[0].extra_content, own);
   assert.ok(toolCallsFor('openrouter', messages).slice(1).every((m) => m.tool_calls.every((c) => !('extra_content' in c))));
+});
+
+test('a run can move between companies: Mistral and Anthropic get ids of tool calls that they accept', () => {
+  const ids = ['call_00_Ab-3', 'functions.web_search:0', 'aB3dE6gH9'];
+  const messages = ids.flatMap((id) => [{ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: 'f', arguments: '{}' } }] }, { role: 'tool', tool_call_id: id, content: '1' }]);
+  const sent = (company) => {
+    const out = toolCallsFor(company, messages);
+    return ids.map((_, i) => {
+      assert.equal(out[2 * i].tool_calls[0].id, out[2 * i + 1].tool_call_id, 'the answer still belongs to its call');
+      return out[2 * i + 1].tool_call_id;
+    });
+  };
+  for (const id of sent('mistral')) assert.match(id, /^[a-zA-Z0-9]{9}$/);
+  for (const id of sent('anthropic')) assert.match(id, /^[a-zA-Z0-9_-]{1,64}$/);
+  assert.equal(new Set(sent('mistral')).size, 3);
+  assert.deepEqual([sent('mistral')[2], sent('anthropic')[0]], [ids[2], ids[0]], 'a good id stays');
+  assert.deepEqual(sent('kilo'), ids);
 });
 
 test('cooldownMs: a daily limit rests until midnight Pacific, a minute limit for the delay Google gives', () => {
@@ -459,4 +490,159 @@ test('a model that is busy writing a long tool call, such as a whole web page, i
   page.close();
   const done = (await run).find((e) => e.type === 'done');
   assert.equal(done.toolCalls[0].function.arguments, 'x'.repeat(30));
+});
+
+/** A provider whose first answer is fed by the test; every later request is answered at once. */
+function fedStream(asked) {
+  const feed = {};
+  const encode = (text) => new TextEncoder().encode(text);
+  feed.send = (delta, more) => feed.stream.enqueue(encode(`data: ${JSON.stringify({ choices: [{ delta, ...more }] })}\n\n`));
+  feed.comment = () => feed.stream.enqueue(encode(': KILO PROCESSING\n\n'));
+  feed.raw = (text) => feed.stream.enqueue(encode(text));
+  globalThis.fetch = async (url, { body, signal }) => {
+    const { model } = JSON.parse(body);
+    asked.push(model);
+    if (asked.length > 1) return sse(`from ${model}`);
+    const stream = new ReadableStream({
+      start(controller) {
+        feed.stream = controller;
+        signal.addEventListener('abort', () => controller.error(signal.reason));
+      },
+    });
+    return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
+  };
+  return feed;
+}
+const longCall = (args) => ({ tool_calls: [{ index: 0, id: 'a', function: { name: 'create_artifact', arguments: args } }] });
+
+test('a model that writes a long document before it sends any of it is not left, one that only waits in the queue is', async (t) => {
+  later(t);
+  const asked = [];
+  const feed = fedStream(asked);
+  const quiet = async (ms) => {
+    for (let waited = 0; waited < ms && asked.length === 1; waited += 1_000) {
+      feed.comment();
+      await settle();
+      t.mock.timers.tick(1_000);
+      await settle();
+    }
+  };
+  let run = collect({ effort: 'medium', inRun: true });
+  await settle();
+  feed.send({ reasoning: 'I will write the whole page now.' });
+  await quiet(95_000); // measured on INTELLECT-4: 72 seconds for a page of 58,000 characters
+  assert.equal(asked.length, 1, 'its server says that it is at work');
+  feed.send(longCall('{"title":"x"}'), { finish_reason: 'tool_calls' });
+  feed.stream.close();
+  assert.equal((await run).at(-1).toolCalls[0].function.arguments, '{"title":"x"}');
+
+  asked.length = 0;
+  run = collect({ effort: 'medium', inRun: true });
+  await settle();
+  feed.send({ role: 'assistant', content: '' });
+  await quiet(200_000);
+  assert.equal(asked.length, 2, 'nothing but signs of life: the next model answers');
+  await run;
+
+  later(t);
+  asked.length = 0;
+  run = collect({ effort: 'medium', inRun: true });
+  await settle();
+  feed.send({ reasoning: 'Hm.' });
+  await quiet(400_000);
+  assert.equal(asked.length, 2, 'and it does not go on like that for ever');
+  await run;
+});
+
+test('in a run, what has arrived of a broken answer is handed over, and another model goes on', async (t) => {
+  later(t);
+  const asked = [];
+  const ways = {
+    'the line breaks': (feed) => feed.stream.error(new TypeError('terminated')),
+    'the server gives up': (feed) => feed.raw('data: {"error":{"message":"upstream","code":502}}\n\n'),
+    'it just ends': (feed) => feed.stream.close(),
+    'it goes silent': () => t.mock.timers.tick(60_000),
+  };
+  for (const [way, breakOff] of Object.entries(ways)) {
+    later(t);
+    asked.length = 0;
+    const feed = fedStream(asked);
+    const run = collect({ effort: 'medium', inRun: true });
+    await settle();
+    feed.send({ content: 'The first half' });
+    await settle();
+    breakOff(feed);
+    const events = await run;
+    assert.equal(events.find((e) => e.type === 'text').text, 'The first half', way);
+    assert.deepEqual([events.at(-1).type, events.at(-1).cut, asked.length], ['done', true, 1], way);
+    await collect({ effort: 'medium', inRun: true });
+    if (way !== 'it just ends') assert.notEqual(asked[1], asked[0], `${way}: the broken one rests`);
+  }
+
+  // A document that is half written is worth keeping, a search that broke off is not: that is simply made again.
+  for (const [args, kept] of [[`{"title":"Book","content":"${'word '.repeat(400)}`, true], ['{"query":"wea', false]]) {
+    later(t);
+    asked.length = 0;
+    const feed = fedStream(asked);
+    const run = collect({ effort: 'medium', inRun: true });
+    await settle();
+    feed.send(longCall(args));
+    await settle();
+    feed.stream.error(new TypeError('terminated'));
+    const end = (await run).at(-1);
+    assert.deepEqual([Boolean(end.cut), end.toolCalls[0]?.function.arguments, asked.length], kept ? [true, args, 1] : [false, undefined, 2]);
+  }
+
+  // Elsewhere half an answer is none: a rule or the words someone spoke must be whole.
+  later(t);
+  asked.length = 0;
+  const feed = fedStream(asked);
+  const failed = assert.rejects(collect({ effort: 'medium' }), { code: 'stream_interrupted' });
+  await settle();
+  feed.send({ content: 'The first half' });
+  await settle();
+  feed.stream.error(new TypeError('terminated'));
+  await failed;
+});
+
+test('in a run, an empty answer counts as none and the next model is asked', async (t) => {
+  later(t);
+  const asked = [];
+  globalThis.fetch = async (url, { body }) => {
+    asked.push(JSON.parse(body).model);
+    return asked.length === 1 ? sse('') : sse('here it is');
+  };
+  const events = await collect({ effort: 'medium', inRun: true });
+  assert.equal(events.find((e) => e.type === 'text').text, 'here it is');
+  assert.equal(new Set(asked).size, 2);
+});
+
+test('a model gets its own thinking back between the steps, and no other model does', async (t) => {
+  later(t);
+  const sent = [];
+  const answers = [];
+  globalThis.fetch = async (url, { body }) => {
+    sent.push(JSON.parse(body));
+    const deltas = answers.shift() || [{ content: 'ok' }];
+    return new Response(`${deltas.map((delta) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`).join('')}data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+  };
+  const again = async (thinking, model) => {
+    const call = { id: 'a', type: 'function', function: { name: 'f', arguments: '{}' } };
+    await collect({ model, effort: 'medium', messages: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: null, tool_calls: [call], thinking }, { role: 'tool', tool_call_id: 'a', content: '1' }] });
+    return sent.at(-1).messages[1];
+  };
+  const [smart, light] = ['smart', 'light'].map(KILO);
+  answers.push([{ reasoning_content: 'First ' }, { reasoning_content: 'this.' }, longCall('{}')]);
+  const plain = (await collect({ model: smart, effort: 'medium' })).at(-1).thinking;
+  assert.equal((await again(plain, smart)).reasoning_content, 'First this.');
+  const other = await again(plain, light);
+  assert.deepEqual([other.reasoning_content, 'thinking' in other], [undefined, false]);
+
+  // OpenRouter sends it in small pieces. A signed or a hidden one must come back whole.
+  const piece = (text, more) => ({ reasoning: text, reasoning_details: [{ type: 'reasoning.text', index: 0, text, ...more }] });
+  answers.push([piece('First '), piece('this.'), piece('', { signature: 'sig' }), { reasoning_details: [{ type: 'reasoning.encrypted', index: 1, data: 'xyz' }] }, longCall('{}')]);
+  const details = (await collect({ model: smart, effort: 'medium' })).at(-1).thinking;
+  const back = await again(details, smart);
+  assert.deepEqual(back.reasoning_details, [{ type: 'reasoning.text', index: 0, text: 'First this.', signature: 'sig' }, { type: 'reasoning.encrypted', index: 1, data: 'xyz' }]);
+  assert.equal(back.reasoning, undefined, 'not twice');
 });

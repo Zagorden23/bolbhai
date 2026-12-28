@@ -167,5 +167,30 @@ device	brigtness kam karo thoda
 screen	take a screenshot of my desktop and tell me what is open
 screen	open task manager on my windows pc
 screen	take a photo with my webcam
+screen	open youtube app from the taskbar
+screen	launch the youtube windows app, not in chrome browser
+screen	open whatsapp app from my taskbar
+screen	click the bolbhai icon pinned on my taskbar
+screen	what apps are pinned on my taskbar right now
+screen	which app icon is next to youtube on the taskbar
+screen	tell me the exact names of all the icons on my taskbar
+screen	open youtbe app from taskbr
+screen	টাস্কবার থেকে ইউটিউব অ্যাপটা খোলো
+screen	টাস্কবারে কোন কোন অ্যাপ পিন করা আছে বলো
+screen	टास्कबार से यूट्यूब ऐप खोलो
+screen	taskbar pe youtube ke bagal mein kaunsa icon hai
+screen	switch to the vs code window on my taskbar
+screen	open stitch app from the taskbar
+screen	which icon is to the left of google chrome on my taskbar
+screen	open spotify desktop app on windows
+screen	open zoom app from the taskbar
+play	play arijit singh kesariya on youtube
+account	check my unread whatsapp messages from mom
+device	turn up the device volume all the way to 100
 other	no it is not done, nothing happened
 other	shorter please, no bullet points
+other	you opened chrome browser instead of youtube windows app
+other	no you clicked the next app to youtube, wrong app
+other	that is not youtube app
+screen	ভুল অ্যাপ খুলেছো, ক্রোম নয় ইউটিউব অ্যাপ খোলো
+other	ভুল অ্যাপ খুলেছো, এটা ইউটিউব নয়

@@ -52,7 +52,7 @@ const TOOLS = [
           items: {
             type: 'OBJECT',
             properties: {
-              action: { type: 'STRING', enum: ['click', 'double_click', 'right_click', 'move', 'drag', 'type', 'key', 'scroll', 'open', 'wait', 'monitor', 'controls', 'find_ui', 'installed_apps'] },
+              action: { type: 'STRING', enum: ['click', 'double_click', 'right_click', 'move', 'drag', 'type', 'key', 'scroll', 'open', 'wait', 'monitor', 'taskbar', 'controls', 'find_ui', 'installed_apps'] },
               target: { type: 'STRING', description: 'In a few English words, what you point at or what the step does, such as "search box", "Send button", or for find_ui / installed_apps the exact app or UI name to verify.' },
               x: { type: 'NUMBER', description: '0-1000 from the left edge of the newest picture. For click, move, drag, scroll and type (which then clicks there first).' },
               y: { type: 'NUMBER', description: '0-1000 from the top edge.' },
@@ -125,7 +125,7 @@ const TOOLS = [
   },
   {
     name: 'web_search',
-    description: 'Look something up on the live web: news, prices, scores, weather, opening hours, the address of a website, anything recent or that you are not sure about. The user sees the links on the screen.',
+    description: 'Look something up on the live web: news, prices, scores, opening hours, the address of a website, anything recent or that you are not sure about. The user sees the links on the screen.',
     parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' } }, required: ['query'] },
   },
   ...VOICE_FINDERS.map(fromChat),
@@ -183,8 +183,10 @@ function screenRules(user, devices) {
     '## Screens',
     '- You see a screen of the user live, and you can use it with the computer tool, like a person at the mouse and keyboard. The newest picture shows how it looks now. Without a picture you see nothing: never describe a screen that you have not seen.',
     '- When the user asks for something there, do it yourself, step by step, until it is really done: check the newest picture after every call. Speak one short sentence when you begin and one when it is done, and nothing in between. Saying that you do something does not do it: only a tool does. When the newest picture shows that everything is done, call finish, and never say so before that.',
-    '- When a result says that something did not work or stands UNCHANGED, it is not done: say so honestly, and never click around at random to make up for it. Then try one other way, or ask.',
-    '- NEVER guess small text or list rows (especially in Windows Control Panel, Programs and Features, or Settings → Installed apps). Before clicking or uninstalling ANY app by name, FIRST call computer with action `installed_apps` (text = app name) to verify the exact installed app name, and use `find_ui` (text = verified app name) to get its exact verified 0-1000 coordinates (or `look_closer` to zoom in). If the requested app is NOT found, tell the user clearly — NEVER click or uninstall a different app!',
+    '- When a result says that something did not work, stands UNCHANGED, or clicked the WRONG app/icon, it is NOT done: say so honestly, NEVER claim you opened the requested app, and never click around at random. Call `taskbar` or `find_ui` to read exact names & coordinates, or try `open` with the clean app name.',
+    '- NEVER guess taskbar icons, desktop icons, small buttons, or list rows by eyeball! Windows taskbar icons are tiny and sit right next to each other (e.g. WhatsApp, YouTube, Chrome). When asked to open an installed app (like "open YouTube app", "open YouTube from the taskbar", "open WhatsApp app"): (1) NEVER open a website URL in Chrome/browser when the user asked for the APP; (2) use `open` with the clean app name (e.g. `text: "YouTube"`) which opens the real installed Windows/Store/PWA app, OR call `taskbar` / `find_ui` (text = "YouTube") first to get its EXACT verified name & 0-1000 center coordinates before clicking; (3) check `frontmostTitle` and the new picture to confirm the requested app is actually open before calling finish.',
+    '- When asked to identify, list, or name ANY app, icon, or button on the taskbar or screen, ALWAYS call `taskbar` or `controls` or `find_ui` first so you tell the EXACT real OS name — never guess an icon name from pixels.',
+    '- Before clicking or uninstalling ANY app by name in Control Panel / Settings, FIRST call computer with action `installed_apps` (text = app name) to verify the exact installed app name, and use `find_ui` (text = verified app name) to get its exact verified 0-1000 coordinates (or `look_closer` to zoom in). If the requested app is NOT found, tell the user clearly — NEVER click or uninstall a different app!',
     '- When they ask where something is, what it is or how to do it, always call show_on_screen first, with a mark on the very place, and then explain it in one or two sentences. Words alone, such as "at the top left", are not enough. Leave the clicking to them.',
     '- Use open for apps and websites. When a page cannot be reached, find its right address with web_search and open that one, before you say that it does not work. Click into a field before you type, or give the place with the text. Look whether the field already has text in it: the new text is added to it, unless you set replace.',
     '- For something in one of the user\'s accounts, such as mail, tickets or orders, open that website: often they are signed in already. When it asks for a sign-in, a code or a "not a robot" check, ask them in one sentence to do that part there, call wait_for, and go on by yourself as soon as the newest picture shows that they are in. Never type passwords, one-time codes or card numbers yourself, and never say that you cannot log in.',
@@ -333,14 +335,15 @@ async function viaTranscribeModel(audio) {
 }
 
 /** Writes down what is said in a short WAV recording (base64). The recording itself is not stored. */
-export async function transcribe(audio, { languages = ['en', 'bn', 'hi'] } = {}) {
+export async function transcribe(audio, { languages, preferredLanguages } = {}) {
+  const allowed = languages || preferredLanguages || ['en', 'bn', 'hi'];
   if (typeof audio !== 'string' || !WAV_BASE64.test(audio)) throw new HttpError(400, 'That is not a voice recording.');
   if (GEMINI_API_KEY) {
     // The dedicated model has its own free limit; when it is used up, unavailable, or hallucinates
     // an unexpected language (e.g. Spanish/Chinese on Bengali speech), the audio-capable chat model takes over.
     try {
       const fast = await viaTranscribeModel(audio);
-      if (!fast || !isSuspiciousAsrDrift(fast, languages)) return fast;
+      if (!fast || !isSuspiciousAsrDrift(fast, allowed)) return fast;
     } catch {
       /* fall through to the chat model */
     }

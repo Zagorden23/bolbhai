@@ -185,9 +185,10 @@ async function start(uid) {
   if (s) {
     try {
       await azure('POST', `/sandboxes/${s.sandboxId}/resume`, undefined, { timeoutMs: 60_000 }).catch(alreadyDone);
-      await untilReady(s);
+      // Mark running immediately after Azure confirms resume so sweepCloud/current track it even if untilReady times out.
       Object.assign(s, { state: 'running', startedAt: new Date(), lastUsedAt: new Date(), meteredAt: new Date() });
       await s.save();
+      await untilReady(s);
     } catch (err) {
       if (err.status !== 404) throw err;
       await s.deleteOne(); // erased after a day of pause: start a new one
@@ -252,7 +253,9 @@ async function pause(s) {
 }
 
 export async function pauseCloud(user) {
-  const s = await current(String(user._id), { maxAgeMs: 0 });
+  const uid = String(user._id);
+  if (starting.has(uid)) await starting.get(uid).catch(() => {});
+  const s = await current(uid, { maxAgeMs: 0 });
   if (s?.state === 'running') await pause(s);
 }
 
@@ -368,7 +371,9 @@ async function cloudStep(s, cmd, signal) {
   if (cmd.action === 'monitor') throw new Error('The cloud computer has one screen only.');
   let app = '';
   if (cmd.action === 'open') {
-    app = /^https?:\/\//i.test(cmd.target) ? cmd.target : Object.keys(APPS).find((k) => APPS[k].test(cmd.target.trim()));
+    app = /^https?:\/\//i.test(cmd.target)
+      ? cmd.target.replace(/^(https?):\/\//i, (_, scheme) => `${scheme.toLowerCase()}://`)
+      : Object.keys(APPS).find((k) => APPS[k].test(cmd.target.trim()));
     if (!app) throw new Error('The cloud computer has these apps: browser, files, text editor, terminal. For anything else, open its website.');
   }
   const records = actionRecords(cmd);

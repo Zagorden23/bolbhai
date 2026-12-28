@@ -48,7 +48,7 @@ function applyFields(body, target, { partial = false } = {}) {
   }
   if (has('timezone')) {
     if (!isValidTimezone(String(body.timezone))) throw new HttpError(400, 'Unknown timezone.');
-    target.timezone = String(body.timezone);
+    target.timezone = normalizeTimezone(String(body.timezone));
   } else if (!partial) {
     target.timezone = 'UTC';
   }

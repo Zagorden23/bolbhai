@@ -247,7 +247,16 @@ authRouter.post(
     const password = validatePassword(req.body?.password);
 
     const existing = await User.findOne({ email });
-    if (existing) throw new HttpError(409, 'An account with this email already exists. Try signing in instead.');
+    if (existing) {
+      const expiredUnverified = !existing.emailVerified && !(existing.signinOtp?.expiresAt > Date.now());
+      if (!expiredUnverified) throw new HttpError(409, 'An account with this email already exists. Try signing in instead.');
+      existing.name = name;
+      existing.passwordHash = await hashPassword(password);
+      existing.avatarColor = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+      existing.signinOtp = {};
+      await existing.save();
+      return res.status(201).json(await askForCode(existing));
+    }
 
     const passwordHash = await hashPassword(password);
     const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];

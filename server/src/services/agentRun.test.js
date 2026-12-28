@@ -6,6 +6,7 @@ import mongoose from 'mongoose';
 process.env.GEMINI_API_KEY = 'test-key';
 mongoose.set('bufferCommands', false); // no database here: what is only nice to have fails at once
 const { AiAccount } = await import('../models/AiAccount.js');
+const { Artifact } = await import('../models/Artifact.js');
 const { Memory } = await import('../models/Memory.js');
 const { runAgent } = await import('./agent.js');
 const { keepLesson, lessonIn, soundsLikeCorrection, soundsUnhappy } = await import('./lessons.js');
@@ -20,7 +21,7 @@ afterEach(() => {
 const user = { _id: new mongoose.Types.ObjectId(), name: 'Asha', prefs: {} };
 /** Stands in for a database query: any chain of calls on it ends in `rows`. */
 const chain = (rows) => new Proxy({}, { get: (_, key) => (key === 'then' ? (done) => done(rows) : () => chain(rows)) });
-const words = (delta) => new Response(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+const words = (delta, finish = 'stop') => new Response(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish }] })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
 
 test('a model that only goes on searching is stopped in time, and the user still gets an answer', async (t) => {
   t.mock.method(AiAccount, 'find', () => chain([]));
@@ -125,6 +126,79 @@ test('a link that the AI made up is opened first, and a dead one is put right be
     t.mock.timers.tick(1000);
   }
   assert.deepEqual(await cut, plain, 'the answer still counts');
+});
+
+/** A run in which the model gives these answers, one after the other. Each may be made from the messages it was sent. */
+async function runWith(t, answers, more) {
+  t.mock.method(AiAccount, 'find', () => chain([]));
+  const docs = [];
+  const keep = (doc) => {
+    doc.save = async () => doc;
+    docs.push(doc);
+    return doc;
+  };
+  t.mock.method(Artifact, 'create', async (fields) => keep(new Artifact(fields)));
+  t.mock.method(Artifact, 'findOne', async (where) => docs.find((d) => String(d._id) === String(where._id)) || null);
+  const sent = [];
+  globalThis.fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body).messages);
+    const next = answers[sent.length - 1];
+    return typeof next === 'function' ? next(docs) : next;
+  };
+  let shown = '';
+  const emit = (ev) => {
+    if (ev.type === 'delta') shown += ev.text;
+  };
+  if (more?.seed) keep(new Artifact(more.seed));
+  const out = await runAgent({ user, conversationId: new mongoose.Types.ObjectId(), mode: 'create', userText: 'Write a book', effort: 'low', emit });
+  return { out, docs, sent, shown };
+}
+const use = (name, args, finish = 'tool_calls') => words({ tool_calls: [{ index: 0, id: 'c1', function: { name, arguments: typeof args === 'string' ? args : JSON.stringify(args) } }] }, finish);
+const BOOK = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the book tells a story.`).join('\n');
+
+test('a long document that breaks off is saved as far as it came, and goes on from there', async (t) => {
+  const { out, docs, sent } = await runWith(t, [
+    use('create_artifact', JSON.stringify({ title: 'Book', kind: 'markdown', content: BOOK }).slice(0, 1500), 'length'),
+    ([doc]) => use('update_artifact', { id: String(doc._id), append: BOOK.slice(doc.content.length) }),
+    words({ content: 'Your book is ready.' }),
+  ]);
+  assert.equal(out.status, 'done');
+  assert.equal(docs.length, 1);
+  assert.equal(docs[0].content, BOOK);
+  const [call, told] = sent[1].slice(-2);
+  const { content } = JSON.parse(call.tool_calls[0].function.arguments);
+  assert.ok(BOOK.startsWith(content) && content.length > 1300);
+  assert.match(told.content, /broke off/);
+  assert.ok(told.content.includes(String(docs[0]._id)) && told.content.includes(content.slice(-20)), 'it is told where to go on');
+});
+
+test('a change that breaks off changes nothing, and the model is told to make it again', async (t) => {
+  const seed = { userId: user._id, title: 'Book', kind: 'markdown', content: BOOK };
+  const { docs, sent } = await runWith(t, [([doc]) => use('update_artifact', `{"id":"${doc._id}","content":"${'new text '.repeat(200)}`, 'length'), words({ content: 'Sorry.' })], { seed });
+  assert.equal(docs[0].content, BOOK);
+  assert.match(sent[1].at(-1).content, /broke off.*nothing was done/is);
+  assert.ok(JSON.parse(sent[1].at(-2).tool_calls[0].function.arguments));
+});
+
+test('arguments that are no JSON go back to the model as JSON: some companies refuse the whole request otherwise', async (t) => {
+  const { sent } = await runWith(t, [use('create_artifact', '{"title": Book}'), words({ content: 'Sorry.' })]);
+  assert.match(sent[1].at(-1).content, /not valid JSON/);
+  assert.ok(JSON.parse(sent[1].at(-2).tool_calls[0].function.arguments));
+});
+
+test('an answer that breaks off goes on in the same place, as one text', async (t) => {
+  const { out, sent, shown } = await runWith(t, [words({ content: 'The capital of Fra' }, 'length'), words({ content: 'nce is Par' }, 'length'), words({ content: 'is.' })]);
+  assert.deepEqual(out.blocks.map((b) => b.text), ['The capital of France is Paris.']);
+  assert.equal(shown, 'The capital of France is Paris.');
+  assert.deepEqual(sent[2].slice(-2).map((m) => m.role), ['assistant', 'user']);
+  assert.equal(sent[2].at(-2).content, 'The capital of France is Par');
+  assert.equal(sent[2].length, sent[0].length + 2, 'the first half is not there twice');
+});
+
+test('a model that never comes to an end is stopped', async (t) => {
+  const { out, sent } = await runWith(t, Array.from({ length: 30 }, () => () => words({ content: 'and so on, ' }, 'length')));
+  assert.equal(out.status, 'done');
+  assert.ok(sent.length <= 8, `${sent.length} requests`);
 });
 
 test('a correction is recognised in English, Hindi and Bengali, and an ordinary request is not', () => {

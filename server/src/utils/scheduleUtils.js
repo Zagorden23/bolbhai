@@ -10,8 +10,25 @@ export function isValidTimezone(tz) {
   }
 }
 
+const CANONICAL_TZ = (() => {
+  const map = new Map([['utc', 'UTC']]);
+  try {
+    for (const tz of Intl.supportedValuesOf?.('timeZone') || []) map.set(tz.toLowerCase(), tz);
+  } catch {
+    /* ignore */
+  }
+  return map;
+})();
+
 export function normalizeTimezone(tz) {
-  return isValidTimezone(tz) ? tz : 'UTC';
+  if (!isValidTimezone(tz)) return 'UTC';
+  const direct = CANONICAL_TZ.get(tz.trim().toLowerCase());
+  if (direct) return direct;
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: tz }).resolvedOptions().timeZone || tz;
+  } catch {
+    return 'UTC';
+  }
 }
 
 export function parseTime(value) {
@@ -24,7 +41,7 @@ export function parseTime(value) {
  * Computes the next run time for a schedule using its IANA timezone.
  * Returns a JS Date, or null when a one-off schedule is in the past.
  */
-export function computeNextRun(schedule, now = new Date()) {
+export function computeNextRun(schedule, now = new Date(), { afterLocalDate = '' } = {}) {
   const tz = normalizeTimezone(schedule.timezone);
   const nowZ = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(tz);
   const { hour, minute } = parseTime(schedule.time);
@@ -40,17 +57,18 @@ export function computeNextRun(schedule, now = new Date()) {
   }
 
   const atTime = (dt) => dt.set({ hour, minute, second: 0, millisecond: 0 });
+  const sameFiredDay = (dt) => Boolean(afterLocalDate && dt.toISODate() <= afterLocalDate);
 
   if (schedule.type === 'daily') {
     let candidate = atTime(nowZ);
-    if (candidate.toMillis() <= nowZ.toMillis()) candidate = atTime(nowZ.plus({ days: 1 }));
+    if (candidate.toMillis() <= nowZ.toMillis() || sameFiredDay(candidate)) candidate = atTime(nowZ.plus({ days: 1 }));
     return candidate.toUTC().toJSDate();
   }
 
   if (schedule.type === 'weekdays') {
     let day = nowZ;
     let candidate = atTime(day);
-    if (candidate.toMillis() <= nowZ.toMillis()) {
+    if (candidate.toMillis() <= nowZ.toMillis() || sameFiredDay(candidate)) {
       day = day.plus({ days: 1 });
       candidate = atTime(day);
     }
@@ -65,7 +83,7 @@ export function computeNextRun(schedule, now = new Date()) {
     // UI weekday: 0 = Sunday ... 6 = Saturday. Luxon: 1 = Monday ... 7 = Sunday.
     const target = Number(schedule.weekday) === 0 ? 7 : Number(schedule.weekday) || 1;
     let candidate = atTime(nowZ);
-    if (candidate.weekday !== target || candidate.toMillis() <= nowZ.toMillis()) {
+    if (candidate.weekday !== target || candidate.toMillis() <= nowZ.toMillis() || sameFiredDay(candidate)) {
       let delta = (target - candidate.weekday + 7) % 7;
       if (delta === 0) delta = 7;
       candidate = atTime(nowZ.plus({ days: delta }));

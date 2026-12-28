@@ -110,11 +110,14 @@ export function ordersIn(newestFirst) {
     .reverse()
     .filter((o) => o.plain)
     .map(({ text, own, conversationId, answer, wrong = null, wrongKind = '' }) => {
+      const isOwn = own || /^(own|agy|opencode):/.test(answer?.model || '');
+      const rating = answer?.rating || 0;
       const way = answer?.status === 'done' ? wayOf(answer) : null;
-      if (answer?.rating === -1) {
+      if (rating === -1) {
         return {
           text,
-          own,
+          own: isOwn,
+          rating,
           conversationId,
           kind: '',
           tools: [],
@@ -130,8 +133,8 @@ export function ordersIn(newestFirst) {
         !(guess.kind === 'other' && guess.sure >= 0.5) &&
         // No complaint is weak proof, unless the user watched it on a screen: where the network is sure of something
         // else, the AI took the wrong tool.
-        (wrong || answer.rating === 1 || way.tools.includes('desktop') || guess.sure < 0.6 || guess.kind === way.kind);
-      return { text, own, conversationId, wrong, wrongKind, ...(known ? way : { kind: '', tools: [], steps: [] }) };
+        (wrong || rating === 1 || way.tools.includes('desktop') || guess.sure < 0.6 || guess.kind === way.kind);
+      return { text, own: isOwn, rating, conversationId, wrong, wrongKind, ...(known ? way : { kind: '', tools: [], steps: [] }) };
     })
     .filter((o) => o.kind || o.wrong);
 }

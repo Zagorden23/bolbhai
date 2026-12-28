@@ -36,7 +36,16 @@ export function limitMs(message) {
   return ((Number(h) || 0) * 3600 + (Number(m) || 0) * 60 + (Number(s) || 0)) * 1000 || 10 * 60_000;
 }
 
-export const pcResting = (user, model) => (resting.get(`${activeDevice(user)}|${model}`) || 0) > Date.now();
+export function pcResting(user, model) {
+  const key = `${activeDevice(user)}|${model}`;
+  const until = resting.get(key);
+  if (!until) return false;
+  if (until <= Date.now()) {
+    resting.delete(key);
+    return false;
+  }
+  return true;
+}
 
 // OpenCode's free models only work inside OpenCode itself, so Auto can use them on a connected computer only.
 // https://opencode.ai/docs/zen/ ("Free-tier chat models require OpenCode"). DeepSeek first: strong, and it keeps nothing.
@@ -222,7 +231,11 @@ export async function runPcAgent({
       status = 'error';
       error = err.message;
       const rest = limitMs(error) || (auto ? AUTO_REST_MS : 0); // Auto does not run into the same wall every time
-      if (rest) resting.set(`${device}|${model}`, Date.now() + rest);
+      if (rest) {
+        const now = Date.now();
+        for (const [k, until] of resting) if (until <= now) resting.delete(k);
+        resting.set(`${device}|${model}`, now + rest);
+      }
     }
     if (bridgeStatus(device).info?.agents) {
       sendDesktopCommand(device, { action: 'agent_cancel', target: commandId }).catch(() => {});

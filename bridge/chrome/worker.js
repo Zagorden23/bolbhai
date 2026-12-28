@@ -101,16 +101,20 @@ async function loaded(ms) {
 async function picture() {
   const { data } = await send('Page.captureScreenshot', { format: 'jpeg', quality: 80 });
   const shot = await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${data}`)).blob());
-  const scale = Math.min(1, LONGEST_SIDE / Math.max(shot.width, shot.height));
-  const canvas = new OffscreenCanvas(Math.round(shot.width * scale), Math.round(shot.height * scale));
-  canvas.getContext('2d').drawImage(shot, 0, 0, canvas.width, canvas.height);
-  const reader = new FileReader();
-  const read = new Promise((resolve) => {
-    reader.onload = resolve;
-  });
-  reader.readAsDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.7 }));
-  await read;
-  return { image: reader.result, width: canvas.width, height: canvas.height };
+  try {
+    const scale = Math.min(1, LONGEST_SIDE / Math.max(shot.width, shot.height));
+    const canvas = new OffscreenCanvas(Math.round(shot.width * scale), Math.round(shot.height * scale));
+    canvas.getContext('2d').drawImage(shot, 0, 0, canvas.width, canvas.height);
+    const reader = new FileReader();
+    const read = new Promise((resolve) => {
+      reader.onload = resolve;
+    });
+    reader.readAsDataURL(await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.7 }));
+    await read;
+    return { image: reader.result, width: canvas.width, height: canvas.height };
+  } finally {
+    shot.close?.();
+  }
 }
 
 /** Where a point of the picture (0-1000) is on the page. */
@@ -284,8 +288,8 @@ async function carryOut(cmd) {
     takenBack.delete(cmd.id);
     doing = '';
   }
-  if (!cmd.steps) return { ok: true, ...(await picture()) };
-  return { ok: true, done, error, ...(await picture().catch((err) => ({ error: error || err.message }))) };
+  if (!cmd.steps) return held === null ? { ok: true } : { ok: true, ...(await picture()) };
+  return { ok: true, done, error, ...(held === null ? {} : await picture().catch((err) => ({ error: error || err.message }))) };
 }
 
 async function step(cmd) {
@@ -325,8 +329,10 @@ async function listen() {
         wait = 1000;
         if (res.status === 200) {
           const cmd = await res.json();
-          if (cmd.action === 'take_back') takenBack.add(cmd.of);
-          else if (cmd.action === 'zoom') step(cmd);
+          if (cmd.action === 'take_back') {
+            if (takenBack.size > 500) takenBack.clear();
+            takenBack.add(cmd.of);
+          } else if (cmd.action === 'zoom') step(cmd);
           else work = work.then(() => step(cmd)); // one after the other, while it goes on asking
         }
       } catch {

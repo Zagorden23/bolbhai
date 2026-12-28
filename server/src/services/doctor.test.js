@@ -9,8 +9,10 @@ test('deviceDoctor reads one computer: version, abilities and the place-check', 
   assert.deepEqual([d.online, d.outdated, d.staleGuard, d.capabilities.live, d.capabilities.stillguard, d.capabilities.monitors], [true, false, 'place-check', true, true, 2]);
   const old = deviceDoctor({ id: 'b', name: 'PC', online: true, info: { ...INFO, version: '2.1.0', stillguard: false }, bridgeVersion: '2.2.0' });
   assert.deepEqual([old.outdated, old.staleGuard], [true, 'none']);
+  const semver = deviceDoctor({ id: 's', name: 'Newer', online: true, info: { ...INFO, version: '2.10.0' }, bridgeVersion: '2.5.0' });
+  assert.equal(semver.outdated, false, '2.10.0 is newer than 2.5.0');
   const off = deviceDoctor({ id: 'c', name: 'Off', online: false, info: null, platform: 'linux', bridgeVersion: '2.2.0' });
-  assert.deepEqual([off.online, off.platform, off.capabilities, off.staleGuard], [false, 'linux', null, 'none']);
+  assert.deepEqual([off.online, off.outdated, off.platform, off.capabilities, off.staleGuard], [false, false, 'linux', null, 'none']);
 });
 
 test('buildDoctor names what is missing, and never a key value', () => {

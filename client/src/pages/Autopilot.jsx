@@ -189,11 +189,22 @@ function buildInitial(editing, template) {
 /* ------------------------------------------------------------------ */
 
 function AutomationModal({ editing, template, meta, mailConfigured, notify, onClose, onSaved }) {
+  const { user } = useApp();
   const [form, setForm] = useState(() => buildInitial(editing, template));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const tzOptions = useMemo(() => timezoneOptions(form.timezone), [form.timezone]);
   const models = meta?.models || [];
+  const hasOpenRouter = Boolean(user?.openRouter || meta?.openRouterShared);
+  const modelGroups = useMemo(() => {
+    const groups = new Map();
+    for (const m of models) {
+      const label = m.providerName || m.provider || 'Models';
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(m);
+    }
+    return [...groups.entries()];
+  }, [models]);
   const modes = useMemo(() => {
     const list = (meta?.modes || []).filter((m) => Object.hasOwn(MODE_LABEL, m.id));
     return list.length ? list : MODE_FALLBACK;
@@ -348,11 +359,18 @@ function AutomationModal({ editing, template, meta, mailConfigured, notify, onCl
               <span>Model</span>
               <select className="input" value={form.model} onChange={(e) => set({ model: e.target.value })}>
                 <option value="">Auto — use my default</option>
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                    {m.provider === 'own' ? ` · ${m.providerName}` : ''}
-                  </option>
+                {modelGroups.map(([group, list]) => (
+                  <optgroup key={group} label={group}>
+                    {list.map((m) => {
+                      const needsOr = m.provider === 'openrouter' && !hasOpenRouter;
+                      return (
+                        <option key={m.id} value={m.id} disabled={needsOr && form.model !== m.id}>
+                          {m.name}
+                          {needsOr ? ' (connect OpenRouter in Settings)' : ''}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
                 ))}
               </select>
             </label>

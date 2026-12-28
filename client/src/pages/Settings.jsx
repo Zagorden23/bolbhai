@@ -290,6 +290,19 @@ export default function Settings() {
   }, [user?.id]);
 
   const savedPrefs = useMemo(() => prefsFromUser(user), [user]);
+  const prevSavedPrefsRef = useRef(savedPrefs);
+  useEffect(() => {
+    const prev = prevSavedPrefsRef.current;
+    prevSavedPrefsRef.current = savedPrefs;
+    if (JSON.stringify(prev) === JSON.stringify(savedPrefs)) return;
+    setPrefs((cur) => {
+      const next = { ...cur };
+      for (const k of Object.keys(savedPrefs)) {
+        if (cur[k] === prev[k]) next[k] = savedPrefs[k];
+      }
+      return next;
+    });
+  }, [savedPrefs]);
   const profileDirty = profile.name.trim() !== (user?.name || '') || profile.avatarColor !== (user?.avatarColor || '#bf9274');
   const prefsDirty = JSON.stringify(prefs) !== JSON.stringify(savedPrefs);
 

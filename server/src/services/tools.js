@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { DateTime } from 'luxon';
+import { appendText, applyEdits, tidyContent } from './artifactText.js';
 import { Artifact } from '../models/Artifact.js';
 import { Memory } from '../models/Memory.js';
 import { prepareEngramFields, pruneSynapsesTo, stimulateMemoryNetwork, wireMemoryDoc } from './brainMemory.js';
@@ -8,7 +9,7 @@ import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
 import { cloudCommand } from './cloudComputer.js';
 import { computerMode, deviceId, listDevices } from './computers.js';
-import { describeHits, describeMeasuredSettings, notForDevice, SETTINGS, settingCommand, unmoved } from './deviceSettings.js';
+import { describeHits, describeMeasuredSettings, misclickedHit, notForDevice, SETTINGS, settingCommand, unmoved, wrongWindowOpened } from './deviceSettings.js';
 import { effectiveLocation, fetchWeather, geocodePlace } from './location.js';
 import { isDocument, MAX_DOCUMENT, readDocument } from './docText.js';
 import { readHtml } from './pageText.js';
@@ -28,6 +29,7 @@ import { domainOf, readBytes, readLimited, safeFetch, workingUrl } from '../util
 
 const MAX_TOOL_RESULT = 60_000;
 const READ_CHARS = 50_000; // the most text one tool hands to the AI
+const MAX_ARTIFACT = 700_000;
 
 /* ------------------------------------------------------------------ */
 /* Tool schemas                                                        */
@@ -171,21 +173,37 @@ export const TOOL_SPECS = {
     },
   },
   read_artifact: {
-    description: 'Read the full content of an existing Library artifact by id or title.',
+    description: 'Read an existing Library artifact by id or title. A long one comes in parts: call again with the next_offset it returns.',
     parameters: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Artifact id.' },
         title: { type: 'string', description: 'Artifact title (partial match) when id is unknown.' },
+        offset: { type: 'integer', description: 'The character to start from. Default 0.' },
       },
     },
   },
   update_artifact: {
-    description: 'Update an existing Library artifact\'s content, title or description. Use when revising a deliverable.',
+    description:
+      'Change an existing Library artifact. To change, add or remove single passages use `edits`: only they change, and everything else stays exactly as it is. To add a part at the end, or to go on with a long document, use `append`. Use `content` only when nearly all of it is new, because it replaces everything.',
     parameters: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Artifact id.' },
+        edits: {
+          type: 'array',
+          description: 'Changes, made one after the other. To insert something, find the passage next to it and give that passage together with the new text as replace.',
+          items: {
+            type: 'object',
+            properties: {
+              find: { type: 'string', description: 'The passage to change, copied exactly, and long enough to be there only once.' },
+              replace: { type: 'string', description: 'What stands there afterwards. Empty to remove it.' },
+              all: { type: 'boolean', description: 'Change it everywhere it occurs. Default false.' },
+            },
+            required: ['find', 'replace'],
+          },
+        },
+        append: { type: 'string', description: 'Text to add at the end.' },
         content: { type: 'string', description: 'New full content.' },
         title: { type: 'string', description: 'New title.' },
         description: { type: 'string', description: 'New one-line description.' },
@@ -326,13 +344,13 @@ export const TOOL_SPECS = {
   },
   desktop: {
     description:
-      'Operate or inspect the screen of the user\'s own real computer or of their private cloud computer (the system prompt says which are there): screenshot, controls (list the visible UI elements with the point to click and their state, such as a slider at 45% or a switch that is off), find_ui (search the active window by exact text/name and get the exact 0-1000 point to click, e.g. finding an app row in Control Panel or Settings), installed_apps (read-only list/search of installed Windows programs from Control Panel & Store so you NEVER guess an app name before uninstalling), click, double_click, right_click, move, drag, scroll, type text, press a key combo, open an app or URL, or wait. Every acting step returns a fresh screenshot and, where the program tells it, `hits`: what the step really landed on and its state before and after. Coordinates are normalized 0-1000. For volume, brightness and other settings of the device use `device_control`. Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting, or uninstalling.',
+      'Operate or inspect the screen of the user\'s own real computer or of their private cloud computer (the system prompt says which are there): screenshot, taskbar (list EVERY pinned/running Windows Taskbar icon with its EXACT OS name and exact 0-1000 center point — NEVER guess taskbar icon names or coordinates!), controls (list visible UI elements of the active window AND taskbar with their center point and state), find_ui (search the active window, Windows Taskbar, and Desktop icons by exact text/name and get exact 0-1000 center coordinates), installed_apps (read-only list/search of installed Windows programs from Control Panel & Store so you NEVER guess an app name), click, double_click, right_click, move, drag, scroll, type text, press a key combo, open an app or URL, or wait. Every acting step returns a fresh screenshot, `frontmostTitle` (real active window title), and `hits` (what the step actually landed on). Coordinates are normalized 0-1000. For volume, brightness and other settings of the device use `device_control`. Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting, or uninstalling.',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['screenshot', 'controls', 'find_ui', 'installed_apps', 'clear_marks', 'click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'open', 'monitor', 'wait'],
+          enum: ['screenshot', 'taskbar', 'controls', 'find_ui', 'installed_apps', 'clear_marks', 'click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'open', 'monitor', 'wait'],
         },
         query: { type: 'string', description: 'For action=find_ui or action=installed_apps: exact or partial UI element or app name to locate (e.g. "grok bot", "Uninstall").' },
         computer: { type: 'string', enum: ['own', 'cloud'], description: 'own = one of the user\'s real computers or phones, cloud = their cloud computer. Left out: the one the user selected.' },
@@ -517,7 +535,10 @@ async function readPage(address, maxChars, { user, signal }) {
   const bytes = await readBytes(res, /html|json|text\//.test(type) ? 2_000_000 : MAX_DOCUMENT);
   if (isDocument(bytes, type)) {
     const { text, pages, unit } = await readDocument(bytes, { maxChars, user: user?._id, signal });
-    const name = decodeURIComponent(finalUrl.pathname.split('/').pop()) || domainOf(url);
+    const rawSeg = finalUrl.pathname.split('/').pop() || '';
+    let name = rawSeg;
+    try { name = decodeURIComponent(rawSeg); } catch { /* malformed percent-encoding */ }
+    name = name || domainOf(url);
     return { url, title: name, description: pages ? `A document with ${pages} ${unit}${pages === 1 ? '' : 's'}.` : '', text };
   }
   if (bytes.subarray(0, 4000).includes(0)) throw noText();
@@ -644,10 +665,10 @@ async function findArtifact(ctx, args) {
 
 async function implCreateArtifact(args, ctx) {
   const title = cleanString(args.title, 130) || 'Untitled artifact';
-  const kind = cleanArtifactKind(args.kind);
-  const content = String(args.content ?? '');
+  const kind = cleanArtifactKind(args.kind || (/^\s*<(!doctype|html)/i.test(args.content) ? 'html' : ''));
+  const content = tidyContent(kind, String(args.content ?? ''));
   if (!content.trim()) throw new Error('Artifact content is empty.');
-  if (content.length > 700_000) throw new Error('Artifact is too large (max 700,000 characters).');
+  if (content.length > MAX_ARTIFACT) throw new Error('Artifact is too large (max 700,000 characters).');
   const doc = await Artifact.create({
     userId: ctx.user._id,
     conversationId: ctx.conversationId || null,
@@ -675,6 +696,11 @@ async function implReadArtifact(args, ctx) {
   const doc = await findArtifact(ctx, args);
   if (!doc) throw new Error('Artifact not found.');
   const full = doc.content || '';
+  const offset = clampInt(args.offset, 0, full.length, 0);
+  let part = full.slice(offset, offset + READ_CHARS);
+  // As JSON it gets longer, and what is over the limit of a tool result would be lost.
+  for (let size = JSON.stringify(part).length; size > READ_CHARS + 5_000; size = JSON.stringify(part).length) part = part.slice(0, Math.floor((part.length * READ_CHARS) / size));
+  const next = offset + part.length;
   return {
     content: {
       id: String(doc._id),
@@ -682,7 +708,10 @@ async function implReadArtifact(args, ctx) {
       kind: doc.kind,
       description: doc.description,
       language: doc.language,
-      content: truncate(full, READ_CHARS),
+      chars: full.length,
+      ...(offset || next < full.length ? { offset } : {}),
+      ...(next < full.length ? { next_offset: next } : {}),
+      content: part,
     },
     display: { artifact: doc.toPublic(), readOnly: true },
   };
@@ -691,10 +720,13 @@ async function implReadArtifact(args, ctx) {
 async function implUpdateArtifact(args, ctx) {
   const doc = await findArtifact(ctx, { id: args.id });
   if (!doc) throw new Error('Artifact not found.');
-  if (typeof args.content === 'string' && args.content.trim()) {
-    if (args.content.length > 700_000) throw new Error('Artifact is too large (max 700,000 characters).');
-    doc.content = args.content;
-  }
+  let content = doc.content || '';
+  if (typeof args.content === 'string' && args.content.trim()) content = tidyContent(doc.kind, args.content);
+  if (args.edits) content = applyEdits(content, typeof args.edits === 'string' ? JSON.parse(args.edits) : args.edits); // some models send the list as text
+  if (typeof args.append === 'string' && args.append.trim()) content = tidyContent(doc.kind, appendText(doc.kind, content, args.append));
+  if (content === doc.content && !args.title && !args.description) throw new Error('There is nothing to change. Give edits, append or content.');
+  if (content.length > MAX_ARTIFACT) throw new Error('Artifact is too large (max 700,000 characters).');
+  doc.content = content;
   if (typeof args.title === 'string' && args.title.trim()) doc.title = cleanString(args.title, 130);
   if (typeof args.description === 'string') doc.description = cleanString(args.description, 280);
   await doc.save();
@@ -1001,7 +1033,7 @@ async function implKarjakCursorAction(args, ctx) {
 }
 
 const DESKTOP_POINT_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll'];
-const DESKTOP_ACTIONS = ['screenshot', 'controls', 'find_ui', 'installed_apps', 'setting', 'clear_marks', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'monitor', 'wait'];
+const DESKTOP_ACTIONS = ['screenshot', 'taskbar', 'controls', 'find_ui', 'installed_apps', 'setting', 'clear_marks', ...DESKTOP_POINT_ACTIONS, 'type', 'key', 'open', 'monitor', 'wait'];
 
 /** Which computer an action is for: the one the AI was asked about, or the one the user selected. */
 export function pickComputer(user, wanted, device) {
@@ -1058,6 +1090,8 @@ export function desktopCommand(args = {}) {
     if (!/^https?:\/\/\S+$/i.test(cmd.target) && !/^[\w .-]{1,80}$/.test(cmd.target)) {
       throw new Error('open accepts an http(s) URL or a plain app name (no paths or arguments).');
     }
+    const denied = deniedShellReason('open', cmd.target);
+    if (denied) throw new Error(denied);
   }
   if (action === 'find_ui' || action === 'installed_apps') {
     cmd.query = cleanString(args.query || args.text || args.target_label || '', 120);
@@ -1109,7 +1143,8 @@ async function implDesktop(args, ctx) {
   if (!result?.ok) throw new Error(cleanString(result?.error || 'The desktop action failed.', 300));
   if (action === 'setting') {
     const measured = describeMeasuredSettings(result.settings);
-    return { content: { measured }, display: { deviceControl: { summary: measured } }, isError: result.settings?.some(({ reached }) => reached === false) };
+    const failed = Boolean(result.settings?.some(({ reached }) => reached === false));
+    return { content: { measured }, display: { deviceControl: { summary: measured }, ...(failed ? { error: measured } : {}) }, isError: failed };
   }
   const image = typeof result.image === 'string' && SCREEN_IMAGE.test(result.image) ? result.image : null;
   const width = clampInt(result.width, 1, 10000, 0);
@@ -1119,8 +1154,12 @@ async function implDesktop(args, ctx) {
   // The browser already has the cloud computer's live picture, so only the action is sent for that one.
   if (image) ctx.screenShown = true;
   if (image) ctx.emit?.({ type: 'desktop_frame', cloud, device, image: cloud ? '' : image, action, x: cmd.x, y: cmd.y, label, width, height });
+  const misclick = misclickedHit(result.hits);
+  const wrongApp = action === 'open' ? wrongWindowOpened(cmd.target, result) : null;
   // Said again here because small models forget the same rule in their instructions.
   const notes = [
+    misclick && `WRONG TARGET CLICKED: you aimed for "${misclick.wanted}" but landed on the ${misclick.role} "${misclick.actual}"${result.frontmostTitle ? ` (active window is now "${cleanString(result.frontmostTitle, 120)}")` : ''}. Do NOT claim it worked! Call desktop with action="find_ui" or action="taskbar" to get the exact verified icon coordinates, or action="open" with the app name.`,
+    wrongApp && `VERIFICATION CHECK: you tried to open "${wrongApp.wanted}", but the active window in front is now "${wrongApp.actual}". Confirm on the screenshot before claiming "${wrongApp.wanted}" opened; if it did not open, call desktop action="taskbar" or action="find_ui" to locate the exact app.`,
     unmoved(result.hits) && 'That control stands as it did before, so this did not work. Try another way or say so, and never claim that it worked.',
     ctx.onPhone &&
       'The user sees this screen on their PHONE, so that phone cannot scan a QR code shown on it. For a QR sign-in, tell them: press "Take control" above the screen and choose the other way in, such as "Log in with phone number".',
@@ -1132,6 +1171,9 @@ async function implDesktop(args, ctx) {
       screenshot: image ? `${width}x${height}, attached below` : 'not returned',
       cursor: result.cursor || null,
       ...(result.frontmostApp ? { frontmostApp: cleanString(result.frontmostApp, 80) } : {}),
+      ...(result.frontmostTitle ? { frontmostTitle: cleanString(result.frontmostTitle, 160) } : {}),
+      ...(result.openedApp ? { openedApp: cleanString(result.openedApp, 100) } : {}),
+      ...(Array.isArray(result.taskbar) ? { taskbar: clickable(result.taskbar, 50) } : {}),
       ...(Array.isArray(result.controls) ? { controls: clickable(result.controls, 80) } : {}),
       ...(Array.isArray(result.matches) ? { query: result.query || cmd.query || '', matches: clickable(result.matches, 40) } : {}),
       ...(Array.isArray(result.apps) ? { query: result.query || cmd.query || '', apps: result.apps.slice(0, 80) } : {}),

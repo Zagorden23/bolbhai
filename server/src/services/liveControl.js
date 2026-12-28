@@ -6,7 +6,7 @@ import { recordAudit } from './agent.js';
 import { cloudCommand } from './cloudComputer.js';
 import { activeDevice } from './computers.js';
 import { bridgeStatus, sendDesktopCommand, trackRun } from './desktopBridge.js';
-import { describeHits, describeMeasuredSettings, notForDevice, settingOrder, unmoved } from './deviceSettings.js';
+import { describeHits, describeMeasuredSettings, misclickedHit, notForDevice, settingOrder, unmoved, wrongWindowOpened } from './deviceSettings.js';
 import { activeRuns } from './runs.js';
 import { isRisky, looksLikeSecretText, isSensitiveLabel, requestApproval, resolveApproval } from './safetyGate.js';
 import { desktopCommand, pickComputer, screenAnswer, screenMarks } from './tools.js';
@@ -34,23 +34,26 @@ export function liveCommands(steps, { frontmostApp = '' } = {}) {
     const cmd = desktopCommand({
       ...step,
       target_label: label,
-      target: text || label, // open
+      ...(step?.action === 'open' ? { target: text || label } : {}),
       query: step?.query || text || label, // find_ui / installed_apps
       text: step?.action === 'type' ? text.replace(/[\r\n]+$/, '') : text, // Enter can send something, so it is a step of its own
       direction: step?.direction === 'up' || step?.direction === 'down' ? step.direction : /up/i.test(text) ? 'up' : 'down',
       amount: Number(step?.amount) || number || undefined,
       ms: Number(step?.ms) || number * 1000,
     });
-    const named = isRisky(cmd.action, label, { keys: cmd.keys, text: cmd.action === 'open' ? cmd.target : cmd.text, frontmostApp, setting: cmd.setting, value: cmd.value });
-    const unwaivable = (cmd.action === 'type' && looksLikeSecretText(cmd.text)) || (cmd.action !== 'screenshot' && isSensitiveLabel(label));
+    const clickWasRisky = given?.action === 'click' && isRisky('click', label, { frontmostApp });
+    const named = clickWasRisky || isRisky(cmd.action, label, { keys: cmd.keys, text: cmd.action === 'open' ? cmd.target : cmd.text, frontmostApp, setting: cmd.setting, value: cmd.value });
+    const sensitiveTarget = cmd.action !== 'screenshot' && isSensitiveLabel(label);
+    const unwaivable = (cmd.action === 'type' && looksLikeSecretText(cmd.text)) || sensitiveTarget;
     const risky = named || (String(step.risky) === 'true' && !/\bsave\b/i.test(label)); // the AI calls saving risky now and then
     const before = steps[i - 1];
     if (cmd.action === 'type' && replace && step.x == null && (!before || before.action === 'type')) {
       throw new Error(`Nothing was done: "${label}" has no place, so the text could go anywhere. Give x and y of the field with every text that replaces the old one.`);
     }
     const there = before?.action === 'click' && Math.hypot(before.x - step.x, before.y - step.y) < 15; // clicked already
-    const at = cmd.action === 'type' && step.x != null && step.y != null && !there ? [{ ...desktopCommand({ action: 'click', x: step.x, y: step.y, target_label: label }), risky: false, unwaivable: false }] : [];
-    const old = cmd.action === 'type' && replace ? [{ ...desktopCommand({ action: 'key', keys: 'ctrl+a', target_label: label }), risky: false, unwaivable: false }] : [];
+    const atRisky = clickWasRisky || isRisky('click', label, { frontmostApp });
+    const at = cmd.action === 'type' && step.x != null && step.y != null && !there ? [{ ...desktopCommand({ action: 'click', x: step.x, y: step.y, target_label: label }), risky: atRisky, unwaivable: sensitiveTarget, _forType: true }] : [];
+    const old = cmd.action === 'type' && replace ? [{ ...desktopCommand({ action: 'key', keys: 'ctrl+a', target_label: label }), risky: atRisky, unwaivable: sensitiveTarget, _forType: true }] : [];
     return [...at, ...old, { ...cmd, risky, unwaivable }];
   });
 }
@@ -58,6 +61,7 @@ export function liveCommands(steps, { frontmostApp = '' } = {}) {
 const AIMED = ['click', 'double_click', 'right_click', 'drag'];
 const OPENS_MORE = /\b(button|link|menu|icon)$/i;
 const CHANGES_NOTHING = /^((ctrl|cmd)\+a|tab)$/i;
+const PASSIVE_ACTIONS = new Set(['controls', 'taskbar', 'find_ui', 'installed_apps', 'wait', 'move', 'screenshot']);
 
 /**
  * The steps up to the first one that can change the screen. The AI aimed what comes after it at a picture that is old by
@@ -66,16 +70,20 @@ const CHANGES_NOTHING = /^((ctrl|cmd)\+a|tab)$/i;
 export function foreseeable(commands) {
   const end = commands.findIndex((c, i) => {
     const before = commands.slice(0, i);
-    if (before.some(({ action }) => action === 'open')) return c.action !== 'wait';
-    const last = before.findLast(({ keys }) => !CHANGES_NOTHING.test(keys));
+    if (before.some(({ action, setting }) => action === 'open' || (action === 'setting' && (setting === 'page' || setting === 'lock')))) {
+      return c.action !== 'wait';
+    }
+    const last = before.findLast((b) => !CHANGES_NOTHING.test(b.keys || '') && !PASSIVE_ACTIONS.has(b.action) && !(b.action === 'setting' && b.setting !== 'page' && b.setting !== 'lock'));
     if (!last) return false;
     if (AIMED.includes(c.action)) return last.action !== 'type';
+    if (c.action === 'type' && last._forType) return false; // synthetic click+ctrl+a generated for this very type step
+    if (c.action === 'type' && last.action === 'key' && /\b(enter|return)\b/i.test(last.keys || '')) return true;
     return c.action === 'type' && AIMED.includes(last.action) && OPENS_MORE.test(last.label);
   });
   return end < 0 ? commands : commands.slice(0, end);
 }
 
-const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', drag: 'Drag', key: 'Press', open: 'Open', type: 'Type', find_ui: 'Find on screen', installed_apps: 'Check installed apps', controls: 'Read screen controls' };
+const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', drag: 'Drag', key: 'Press', open: 'Open', type: 'Type', taskbar: 'Read taskbar icons', find_ui: 'Find on screen', installed_apps: 'Check installed apps', controls: 'Read screen controls' };
 
 /** A step in words, for the question to the user. */
 export const describeStep = ({ action, label, keys, target, ...step }) =>
@@ -94,11 +102,12 @@ const orders = new Map(); // userId -> the order the user gave last in a talk: {
 function orderOf(userId, run) {
   const key = String(userId);
   const last = orders.get(key);
-  if (last?.run === run) return last.stop;
+  if (run && last?.run === run) return last.stop;
   last?.stop.abort();
   last?.forget();
   const stop = new AbortController();
   const untrack = trackRun(userId, stop);
+  stop.signal.addEventListener('abort', untrack, { once: true });
   const forget = () => {
     clearTimeout(timer);
     untrack();
@@ -126,13 +135,13 @@ async function targetOf(user, device) {
 async function carryOut(user, target, commands, { pace, have, run, fresh, signal }) {
   const mac = target.info?.platform === 'darwin';
   const steps = await Promise.all(
-    commands.map(async ({ risky, unwaivable, ...step }) => {
+    commands.map(async ({ risky, unwaivable, _forType, ...step }) => {
       if (step.action === 'open') return { ...step, target: await workingUrl(step.target) };
       return mac && step.keys === 'ctrl+a' ? { ...step, keys: 'cmd+a' } : step;
     }),
   );
   if (target.cloud) return cloudCommand(user, { steps }, { signal, picture: false }); // the browser has its live picture
-  if (steps.length === 1 && ['find_ui', 'installed_apps', 'controls', 'setting'].includes(steps[0].action)) {
+  if (steps.length === 1 && ['find_ui', 'installed_apps', 'controls', 'taskbar', 'setting'].includes(steps[0].action)) {
     const res = await sendDesktopCommand(target.id, { ...steps[0], runId: run, fresh }, { signal, timeoutMs: 25_000 });
     return { ...res, done: res?.ok ? 1 : 0, error: res?.ok ? '' : res?.error || 'Could not complete that device command.' };
   }
@@ -243,17 +252,26 @@ export async function liveAct(user, body, gone) {
   });
   const done = result.done ?? 0; // a device that failed as a whole may not say it
   const seen = result.image || Array.isArray(result.parts) ? { ...screenAnswer(result, have), cursor: result.cursor || null } : {};
+  const openedStep = (commands || []).slice(0, done).findLast((c) => c.action === 'open');
+  const misclick = misclickedHit(result.hits);
+  const wrongApp = openedStep ? wrongWindowOpened(openedStep.target, result) : null;
   return {
     did: inWords((commands || []).slice(0, done), 60),
     error,
     failed: error && commands?.[done] ? describeStep(commands[done]) : '',
     left: held || error ? '' : left,
     held,
+    ...(result.frontmostApp ? { frontmostApp: cleanString(result.frontmostApp, 80) } : {}),
+    ...(result.frontmostTitle ? { frontmostTitle: cleanString(result.frontmostTitle, 160) } : {}),
+    ...(result.openedApp ? { openedApp: cleanString(result.openedApp, 100) } : {}),
+    ...(Array.isArray(result.taskbar) ? { taskbar: result.taskbar.slice(0, 50) } : {}),
     ...(Array.isArray(result.matches) ? { matches: result.matches.slice(0, 40) } : {}),
     ...(Array.isArray(result.apps) ? { apps: result.apps.slice(0, 80) } : {}),
     ...(Array.isArray(result.controls) ? { controls: result.controls.slice(0, 80) } : {}),
     ...(Array.isArray(result.settings) ? { settings: result.settings.slice(0, 10), settingsSummary: describeMeasuredSettings(result.settings) } : {}),
     ...(Array.isArray(result.hits) ? { hitSummary: describeHits(result.hits), unmoved: unmoved(result.hits) } : {}),
+    ...(misclick ? { misclicked: misclick } : {}),
+    ...(wrongApp ? { wrongApp } : {}),
     ...seen,
   };
 }

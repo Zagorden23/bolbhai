@@ -15,4 +15,7 @@ test('a title that the AI wrote without its link gets it from the card, once, an
   assert.equal(text(linked), linked);
   const plain = [{ type: 'text', text: 'Hello' }];
   assert.equal(linkTitles(plain), plain);
+  // Non-array display.files or display.papers must not throw.
+  const weird = [{ type: 'tool', display: { files: 3, papers: null } }, { type: 'text', text: 'Done' }];
+  assert.equal(linkTitles(weird), weird);
 });

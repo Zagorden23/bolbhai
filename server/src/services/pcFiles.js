@@ -25,7 +25,7 @@ async function computerFor(user, args) {
   if (online && ['android', 'chromeos'].includes(info?.platform)) throw new Error('Files on a phone, tablet or Chromebook cannot be handled this way. Use the `desktop` tool on its screen.');
   if (online && (!info?.files || (args.action === 'download' && !info.live))) {
     throw new Error(
-      "The bridge running on the user's computer is an older version that cannot do this with files. Ask them to go to the window where it runs, press Ctrl+C, then the up arrow and Enter. That starts the new version with the same command.",
+      'The bridge running on the user\'s computer is an older version that cannot do this with files. Ask them to open Karjak Live → My Computer, disconnect it, press Connect again, and run the new command.',
     );
   }
   return { device, online, info };

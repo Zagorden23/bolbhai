@@ -69,6 +69,8 @@ const scheduleRunSchema = new mongoose.Schema(
 );
 
 scheduleRunSchema.index({ scheduleId: 1, createdAt: -1 });
+scheduleRunSchema.index({ status: 1, createdAt: 1 });
+scheduleRunSchema.index({ userId: 1, createdAt: -1 });
 
 export function scheduleRunToPublic(r) {
   return {

@@ -64,9 +64,11 @@ export function pollForCommand(deviceId, info, res) {
   s.info = info;
   if (restarted) {
     s.engines = null;
+    s.loadingEngines = null;
+    s.queue.length = 0;
     // Nobody will answer what the bridge before this one was doing.
     for (const p of [...s.pending.values()]) {
-      if (p.sent) p.fail(new Error('The BolBhai program on that computer was started again during this step. Take a new screenshot, then go on.'));
+      p.fail(new Error('The BolBhai program on that computer was started again during this step. Take a new screenshot, then go on.'));
     }
     if (info.agents) loadEngines(deviceId, s);
   }
@@ -185,7 +187,7 @@ export function sendDesktopCommand(deviceId, command, { signal, timeoutMs = 45_0
     };
     // Nobody waits for it any more. A bridge that has begun with it drops the rest, which would else happen later.
     const giveUp = (err) => {
-      if (s.info?.live && s.pending.get(msg.id)?.sent) pass(s, { id: crypto.randomUUID(), action: 'take_back', of: msg.id });
+      if (s.info?.live && s.pending.get(msg.id)?.sent && s.queue.length < 32) pass(s, { id: crypto.randomUUID(), action: 'take_back', of: msg.id });
       finish(reject, err);
     };
     const timer = setTimeout(() => giveUp(new Error('The desktop bridge did not answer in time. Part of it may be done, so check before you try again.')), timeoutMs);

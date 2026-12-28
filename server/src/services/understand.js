@@ -32,6 +32,7 @@ const META_NEG_RE = /\b(?:not|no|never|without|don'?t|doesn'?t|didn'?t|wrong|nah
 const META_WEATHER_RE = /\b(?:weather|forecast|temperature|rain|humidity|aqi|mausam|taapmaan|barish|baarish|abohawa|brishti|gorom|thanda)\b|(?:मौसम|बारिश|तापमान|आर्द्रता|আবহাওয়া|বৃষ্টি|তাপমাত্রা|গরম|ঠান্ডা)/iu;
 const META_SONG_ID_RE = /\b(?:which\s+song|what\s+song|identify\s+(?:this\s+|the\s+)?song|original\s+song|song\s+name|lyrics?\s+(?:of|from)|kon\s+gaan|gaan(?:ta|er)?\s+naam|kaunsa\s+gaana|gaane\s+ka\s+naam|singing\s+(?:a\s+)?line)\b|(?:কোন\s*গান|গানটার\s*নাম|कौन\s*सा\s*गाना|गाने\s*का\s*नाम)/iu;
 const META_UNINSTALL_RE = /\b(?:control\s+panel|programs\s+and\s+features|installed\s+apps?|uninstall|remove\s+(?:the\s+)?app|task\s+manager|device\s+manager)\b|(?:কন্ট্রোল\s*প্যানেল|আনইনস্টল|कंट्रोल\s*पैनल|अनइंस्टॉल)/iu;
+const META_TASKBAR_APP_RE = /\b(?:taskbar|task\s*bar|pinned\s+(?:apps?|icons?)|desktop\s+(?:apps?|icons?|shortcut)|windows\s+app|native\s+app|app\s+icon|which\s+(?:app|icon)|what\s+(?:apps?|icons?)|next\s+to\s+[\w\s]{2,24}\s+(?:on\s+)?(?:the\s+)?taskbar)\b|(?:টাস্কবার|অ্যাপ\s*আইকন|टास्कबार|ऐप\s*आइकन)/iu;
 const META_DEVICE_RE = /\b(?:volume|volum|volme|sound|soud|soung|audio|speaker|speakers|mute|unmute|unmut|silence|brightness|brightnes|brigtness|backlight|dim\s+screen|dark\s*mode|light\s*mode|night\s+light|wi-?fi|bluetooth|blutooth|battery|batery|battary|charging|awaz|aawaz|awaaz|pause\s+(?:music|song|video|media)|resume\s+(?:music|song|video|media)|next\s+(?:song|track)|previous\s+(?:song|track)|prev\s+track|lock\s+(?:pc|laptop|computer|screen|device)|settings\s+page)\b|(?:সাউন্ড|ভলিউম|আওয়াজ|মিউট|আনমিউট|ব্রাইটনেস|ডার্ক\s*মোড|ওয়াইফাই|ব্লুটুথ|ব্যাটারি|आवाज़|आवाज|साउंड|वॉल्यूम|म्यूट|अनम्यूट|ब्राइटनेस|डार्क\s*मोड|वाईफाई|ब्लूटूथ|बैटरी)/iu;
 const META_URL_RE = /https?:\/\/\S+/i;
 
@@ -49,6 +50,10 @@ const CANON_TYPO = new Map([
   ['skreen', 'screen'], ['scren', 'screen'], ['wether', 'weather'], ['waether', 'weather'],
   ['reasearch', 'research'], ['reserch', 'research'], ['pappers', 'papers'], ['papaers', 'papers'],
   ['rember', 'remember'], ['remembr', 'remember'], ['reminde', 'remind'], ['remnd', 'remind'],
+  ['youtbe', 'youtube'], ['youtub', 'youtube'], ['yotube', 'youtube'], ['utube', 'youtube'],
+  ['taskbr', 'taskbar'], ['taskber', 'taskbar'], ['wattsapp', 'whatsapp'], ['watsapp', 'whatsapp'],
+  ['whatsap', 'whatsapp'], ['chorme', 'chrome'], ['crome', 'chrome'], ['spotfy', 'spotify'],
+  ['notpad', 'notepad'], ['explorere', 'explorer'], ['icno', 'icon'], ['icoon', 'icon'], ['apss', 'apps'],
 ]);
 
 const sigmoid = (z) => (z >= 0 ? 1 / (1 + Math.exp(-z)) : Math.exp(z) / (1 + Math.exp(z)));
@@ -113,6 +118,7 @@ export function pieces(text) {
   if (META_WEATHER_RE.test(lower)) add('m:weather');
   if (META_SONG_ID_RE.test(lower)) add('m:song_id');
   if (META_UNINSTALL_RE.test(lower)) add('m:uninstall');
+  if (META_TASKBAR_APP_RE.test(lower)) add('m:taskbar_app');
   if (META_DEVICE_RE.test(lower)) add('m:device');
   if (META_URL_RE.test(raw)) add('m:url');
   if (/[\u0900-\u097F]/.test(raw)) add('m:hi');
@@ -468,8 +474,20 @@ export function unpack(file) {
       const w1Scale = fArr[1];
       let p = 2;
       const b1 = fArr.slice(p, (p += dim));
-      const out = fArr.slice(p, (p += dim * n));
-      const bias = fArr.slice(p, (p += n));
+      const rawOut = fArr.slice(p, (p += dim * n));
+      const rawBias = fArr.slice(p, (p += n));
+      const targetN = KINDS.length;
+      let out = rawOut;
+      let bias = rawBias;
+      if (n !== targetN) {
+        const keep = Math.min(n, targetN);
+        out = new Float32Array(dim * targetN);
+        for (let j = 0; j < dim; j += 1) {
+          for (let c = 0; c < keep; c += 1) out[j * targetN + c] = rawOut[j * n + c];
+        }
+        bias = new Float32Array(targetN);
+        for (let c = 0; c < keep; c += 1) bias[c] = rawBias[c];
+      }
       const w1End = fEnd + dim * dim;
       const w1Raw = new Int8Array(buf.buffer, buf.byteOffset + fEnd, dim * dim);
       const aboutRaw = new Int8Array(buf.buffer, buf.byteOffset + w1End, buckets * dim);
@@ -713,7 +731,7 @@ const HINTS = {
     ['device_control', 'wants to read or set something of their computer or phone itself, such as its volume: call `device_control`, not the mouse'],
   ],
   web: [['web_search', 'needs something from the live web: call `web_search`']],
-  screen: [['desktop', 'wants something done on their computer: use `desktop`, beginning with "open" or "screenshot"']],
+  screen: [['desktop', 'wants an app opened or something done/identified on their computer screen or taskbar: use `desktop`, beginning with "open" (for named apps), "taskbar" (for taskbar icons), or "screenshot"/"find_ui"']],
   myfiles: [['files', 'is about files on their own computer: use `files`, beginning with "find" or "list", not the screen']],
   account: [
     ['desktop', 'is about one of their accounts: open that website with `desktop` first. When it asks for a sign-in, call `ask_sign_in`'],

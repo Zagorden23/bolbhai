@@ -174,7 +174,7 @@ export default function KarjakCapsule() {
     }
   };
 
-  const beginTalk = () => {
+  const beginTalk = (opts) => {
     const update = (patch) => setTalk((t) => t && { ...t, ...patch });
     let failedToSave = false;
     setTalk({ state: 'connecting', stream: null, silent: '', muted: false, heard: '', said: '', mood: '', screen: null, work: null, ask: null, marks: [] });
@@ -194,7 +194,7 @@ export default function KarjakCapsule() {
       },
       work: (work) => {
         update({ work, marks: [] });
-        if (work) tellStage({ work });
+        tellStage({ work });
       },
       ask: (ask) => update({ ask }),
       marks: (marks) => {
@@ -208,9 +208,10 @@ export default function KarjakCapsule() {
       end: (message) => {
         talkRef.current = null;
         setTalk(null);
+        tellStage({ work: null, marks: [] });
         if (message) notify(message, 'warning');
       },
-    });
+    }, opts);
   };
 
   const toggleTalk = () => {
@@ -242,13 +243,27 @@ export default function KarjakCapsule() {
   };
 
   const chooseVoice = async (voice) => {
+    // Unlock AudioContext synchronously during the user click so Safari/Chrome allows audio after the await.
+    let preAudio = null;
+    if (talkRef.current) {
+      try {
+        preAudio = new (window.AudioContext || window.webkitAudioContext)();
+        preAudio.resume().catch(() => {});
+      } catch {
+        preAudio = null;
+      }
+    }
     try {
       const data = await api.patch('/account/prefs', { voice });
       setUser(data.user);
-      if (!talkRef.current) return;
+      if (!talkRef.current) {
+        preAudio?.close().catch(() => {});
+        return;
+      }
       talkRef.current.end(); // a voice is fixed for the length of a call
-      beginTalk();
+      beginTalk(preAudio ? { audio: preAudio } : undefined);
     } catch (err) {
+      preAudio?.close().catch(() => {});
       notify(err?.message || 'Could not change the voice.', 'error');
     }
   };
@@ -289,7 +304,7 @@ export default function KarjakCapsule() {
   }
 
   const working = talk?.work;
-  const doing = talk?.ask ? 'Waiting for your yes' : working?.waiting ? `Watching for: ${working.waiting}` : working ? `Working on ${working.device}. Say “stop” any time.` : '';
+  const doing = talk?.ask ? 'Waiting for your yes' : working?.waiting ? `Watching for: ${working.waiting}` : working ? `Working${working.device ? ` on ${working.device}` : ''}. Say “stop” any time.` : '';
 
   // Made anew with every render, so React calls it every time: the newest words stay in view.
   const toNewest = (line) => {

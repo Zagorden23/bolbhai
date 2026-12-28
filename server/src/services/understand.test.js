@@ -115,3 +115,23 @@ test('a sentence that only mentions a sound, a screen or a battery is no order t
   ];
   assert.deepEqual(others.filter((text) => /device_control/.test(hintFor(text, every))), []);
 });
+
+test('UnderstandNet v3 + rules accurately route taskbar app opening, taskbar icon naming, and app-vs-media disambiguation', () => {
+  for (const [text, kind] of [
+    ['open youtube app from the taskbar', 'screen'],
+    ['launch the youtube windows app, not in chrome browser', 'screen'],
+    ['open youtbe app from taskbr', 'screen'],
+    ['open whatsapp app from my taskbar', 'screen'],
+    ['what apps are pinned on my taskbar right now', 'screen'],
+    ['which icon is next to youtube on the taskbar', 'screen'],
+    ['tell me the exact names of all taskbar icons', 'screen'],
+    ['টাস্কবার থেকে ইউটিউব অ্যাপটা খোলো', 'screen'],
+    ['টাস্কবারে কোন কোন অ্যাপ পিন করা আছে বলো', 'screen'],
+    ['टास्कबार से यूट्यूब ऐप खोलो', 'screen'],
+    ['play arijit singh kesariya on youtube', 'play'],
+    ['check my unread whatsapp messages', 'account'],
+  ]) {
+    assert.equal(understand(text)?.kind, kind, `${text} -> ${understand(text)?.kind}`);
+  }
+  assert.match(hintFor('open youtube app from the taskbar', every), /desktop.*taskbar|open/i);
+});

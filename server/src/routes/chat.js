@@ -68,6 +68,7 @@ chatRouter.post(
     const runId = /^[\w-]{8,64}$/.test(asked) ? asked : `run_${new mongoose.Types.ObjectId()}`;
     const run = createRun({ userId: req.user._id, runId });
     if (!run) throw new HttpError(409, 'That message is already being answered.');
+    if (run instanceof Error) throw new HttpError(run.status || 429, run.message, run.code || 'too_many_runs');
     try {
       await answer(req, res, run);
     } finally {
@@ -152,7 +153,7 @@ async function answer(req, res, run) {
     const newestFirst = Message.find({ conversationId: convo._id, userId: req.user._id })
       .sort({ createdAt: -1 })
       .limit(HISTORY_MESSAGES)
-      .select('role content status attachments blocks.display.papers blocks.display.files blocks.display.videos')
+      .select('role content status attachments blocks.label blocks.status blocks.preview blocks.display.papers blocks.display.files blocks.display.videos')
       .lean()
       .cursor();
     [history, last] = await Promise.all([
@@ -310,6 +311,10 @@ async function answer(req, res, run) {
     const finalText = extractFinalText(blocks);
 
     try {
+      if (!(await Conversation.exists({ _id: convo._id, userId: req.user._id }))) {
+        run.push({ type: 'done', status: 'stopped', model: result.model || selected.id, title: convo.title });
+        return;
+      }
       await Message.create({
         _id: assistantId,
         conversationId: convo._id,
@@ -392,7 +397,7 @@ chatRouter.post(
   asyncHandler(async (req, res) => {
     const approved = Boolean(req.body?.approved);
     const note = cleanString(req.body?.note || '', 200);
-    const out = resolveApproval(req.params.token, req.user._id, approved, note);
+    const out = resolveApproval(req.params.token, req.user._id, approved, note, (entry) => !entry.args?.steps);
     if (!out.found) {
       throw new HttpError(out.reason === 'forbidden' ? 403 : 404, 'Confirmation request has expired or is no longer active.');
     }

@@ -164,3 +164,77 @@ test('a request that only mentions sound or dark mode is no order to a device, a
   assert.equal(pushback.reference?.type, 'correction');
   assert.match(describeInterpretation(pushback), /Correction of the earlier request "increase the device sound fully".*Verify actual state first/);
 });
+
+test('a number is a quantity only when it counts what is wanted', () => {
+  const count = (text) => interpretRequest(text).count;
+  for (const text of ['class 10 science book pdf', 'NCERT class 12 physics notes', 'chapter 3 notes', 'explain step 2 of my notes', 'कक्षा 10 books', 'how do websites work', 'I do not want videos', 'which one of these websites is best']) {
+    assert.equal(count(text), null, text);
+  }
+  assert.equal(count('10 slides for class 5 on the water cycle'), 10);
+  assert.equal(count('find five songs under 3 minutes'), 5);
+  assert.equal(count('mujhe do gaane sunao'), 2);
+  assert.equal(count('a study website with a quiz of 20 questions, a table with 6 facts and 30 terms'), null, 'no single number holds for all of it');
+  assert.match(describeInterpretation(interpretRequest('remember that I moved, then find me 3 good songs about winter')), /Quantity: exactly 3 good songs\./);
+});
+
+test('a language is asked for the answer only when the user says so', () => {
+  const language = (text) => interpretRequest(text).outputLanguage;
+  for (const text of ['best Hindi songs of 2026', '3 good songs about winter in Hindi or Bengali', 'a book in Bengali', 'who translated the Gita into English?', 'my English exam is tomorrow', 'play a song in Tamil', 'hindi me gaane sunao', 'বাংলা গান শোনাও']) {
+    assert.equal(language(text), null, text);
+  }
+  for (const [text, code] of [
+    ['explain photosynthesis in hindi', 'hi'],
+    ['find 3 songs of Arijit, answer in simple English', 'en'],
+    ['write a letter to my teacher in English', 'en'],
+    ['translate this English text to Bengali', 'bn'],
+    ['photosynthesis kya hai hindi me', 'hi'],
+    ['हिंदी में समझाओ', 'hi'],
+    ['বাংলায় বলো', 'bn'],
+    ['ইংরেজিতে লেখো', 'en'],
+  ]) {
+    assert.equal(language(text), code, text);
+  }
+});
+
+test('a list is no row of orders, and every real order of a long message is kept', () => {
+  const parts = (text) => interpretRequest(text).intents.length;
+  assert.equal(parts('Make notes from these chapters: Gravity; Friction; Work and energy; Sound; Light; Magnetism'), 1);
+  assert.equal(parts('Compare: iPhone 15 | Pixel 9 | Galaxy S24'), 1);
+  assert.equal(parts('Build a study website with a quiz that JavaScript checks and scores, a glossary with 30 terms, a dark design that works on phones'), 1);
+  assert.deepEqual(
+    interpretRequest('Write a history book with a timeline and an index of 40 names and places. Write everything out, do not shorten it. Then tell me what is in it.').intents.map((i) => i.text.slice(0, 20)),
+    ['Write a history book', 'Write everything out', 'tell me what is in i'],
+  );
+  assert.equal(parts('search karo aur uska ek chhota sa quiz bana do'), 2, 'in Hindi the verb comes last');
+  const long = interpretRequest('find a hotel in Goa; book a table for two; remind me at 5 pm; write a packing list; check the weather; make a budget; save all of it');
+  assert.equal(long.intents.length, 7);
+  assert.match(describeInterpretation(long), /"save all of it"/);
+});
+
+test('what does not work or is not known is nothing the user excluded', () => {
+  const excluded = (text) => interpretRequest(text).exclusions;
+  for (const text of ['my laptop is not working, how to fix it', 'I could not find the notes', 'I do not understand chapter 3', 'I have no idea how to start', 'there is no hurry', 'tell me if it rains or not tomorrow', 'no I want the pdf']) {
+    assert.deepEqual(excluded(text), [], text);
+  }
+  assert.deepEqual(excluded('do not shorten anything and do not leave placeholders'), ['shorten anything', 'leave placeholders']);
+  assert.deepEqual(excluded('I do not want videos'), ['videos']);
+  assert.deepEqual(excluded('no blogs please'), ['blogs']);
+});
+
+test('cognition parses a.m./p.m. 12-hour times, Hindi/Bengali schedules, and wrong-app pushback corrections', () => {
+  assert.equal(interpretRequest('remind me tomorrow at 5 p.m. to submit').schedule?.time, '17:00');
+  assert.equal(interpretRequest('remind me at 12 a.m. to check the deploy').schedule?.time, '00:00');
+  assert.equal(interpretRequest('remind me at 9:30 a.m.').schedule?.time, '09:30');
+  const hi = interpretRequest('हर दिन सुबह 7 बजे पानी पीने की याद दिलाओ');
+  assert.equal(hi.schedule?.repeat, 'daily');
+  assert.equal(hi.schedule?.time, '07:00');
+  const bn = interpretRequest('প্রতিদিন রাত ৯টা আমাকে মনে করিয়ে দিও');
+  assert.equal(bn.schedule?.repeat, 'daily');
+  assert.equal(bn.schedule?.time, '21:00');
+  const history = [
+    { role: 'user', content: 'open youtube app from the taskbar' },
+    { role: 'assistant', content: 'Opened Google Chrome.' },
+  ];
+  const pushback = interpretRequest('you opened chrome browser instead of youtube windows app', { history });
+  assert.equal(pushback.reference?.type, 'correction');
+});

@@ -23,6 +23,8 @@ import { EFFORTS, SPEEDS } from '../services/effort.js';
 import { VOICES } from '../services/voice.js';
 import { cloudAvailable, eraseCloud, syncCloudLocation } from '../services/cloudComputer.js';
 import { forgetBridge, stopRuns } from '../services/desktopBridge.js';
+import { abortUserRuns } from '../services/runs.js';
+import { abortUserScheduleRuns } from '../services/scheduler.js';
 import { cancelApprovalsForUser } from '../services/safetyGate.js';
 import { normalizeLocation, reverseGeocode } from '../services/location.js';
 import { COMPUTER_MODES } from '../services/computers.js';
@@ -193,6 +195,8 @@ accountRouter.delete(
       throw new HttpError(400, 'Type DELETE to confirm erasing your account.');
     }
     const uid = req.user._id;
+    abortUserRuns(uid);
+    abortUserScheduleRuns(uid);
     stopRuns(uid);
     cancelApprovalsForUser(uid);
     const ownedDevices = await Device.find({ userId: uid }).select('_id').lean();

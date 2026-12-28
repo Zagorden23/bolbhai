@@ -20,6 +20,14 @@ test('an order that was stopped, replaced or failed is marked for the model, and
   assert.equal((await past(user('Make a chart'), reply(''))).at(0).content, 'Make a chart', 'a finished answer can be without words');
 });
 
+test('what a failed or stopped run had already done stays known, so that "go on" does not start again', async () => {
+  const blocks = [{ type: 'tool', label: 'Create artifact', status: 'done', preview: 'html · Quiz' }, { type: 'tool', label: 'Read page', status: 'error', preview: 'Failed' }, { type: 'text', text: '' }];
+  const [order] = await past(user('Make a quiz and mail it'), { ...reply('', 'error'), blocks }, user('go on'));
+  assert.match(order.content, /^Make a quiz and mail it\n\[.*Done before that:\n- Create artifact: html · Quiz\]$/s);
+  const [asked, answered] = await past(user('Make a quiz'), { ...reply('Here it is.'), blocks });
+  assert.deepEqual([asked.content, answered.content], ['Make a quiz', 'Here it is.']);
+});
+
 test('attached files reach the model: texts as they are, pictures as pictures, whatever type the browser names', async () => {
   const file = (name, mime, body, extra = {}) => ({ name, mime, data: Buffer.from(body), ...extra });
   const { text, images } = await assetParts([

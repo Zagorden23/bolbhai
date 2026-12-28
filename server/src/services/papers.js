@@ -208,7 +208,7 @@ async function publisherPage(paper, signal) {
   signal?.throwIfAborted();
   if (res?.status === 404) return null;
   const page = res?.ok ? (await res.json().catch(() => null))?.values?.find((v) => v.type === 'URL')?.data?.value : '';
-  if (!page || !URL.canParse(page)) return { ...paper, link: doi, checked: !!page };
+  if (!page || !URL.canParse(page)) return { ...paper, link: doi, checked: false };
   const link = page.replace(/^http:/, 'https:').replace(/^https:\/\/linkinghub\.elsevier\.com\/retrieve\/pii\/(\w+).*$/, 'https://www.sciencedirect.com/science/article/pii/$1');
   return { ...paper, link, checked: true };
 }

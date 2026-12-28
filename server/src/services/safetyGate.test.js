@@ -138,3 +138,28 @@ test('needsApproval allows reversible device settings freely and gates lock / ra
     assert.equal(needsApproval('device_control', args, false), false, JSON.stringify(args));
   }
 });
+
+test('safetyGate closes obfuscation, separated rm flags, encoded PowerShell, reordered keys, selector secrets, and terminal return', () => {
+  // Quote/caret/backtick obfuscation & separated flags
+  assert.ok(deniedShellReason('type', "r''m -rf /"));
+  assert.ok(deniedShellReason('type', 'rm -r -f /tmp/foo'));
+  assert.ok(deniedShellReason('type', 'rm --recursive --force /tmp/foo'));
+  assert.ok(deniedShellReason('type', 'powershell -ec SQBFAFgA'));
+  assert.ok(deniedShellReason('type', 'p^o^w^e^r^s^h^e^l^l -en SQBFAFgA'));
+  assert.ok(deniedShellReason('open', 'shutdown'));
+  assert.ok(deniedShellReason('open', 'format'));
+  // Reordered modifier keys + Win+L + Ctrl+Cmd+Q (without blocking Cmd+L address bar!)
+  assert.equal(isDangerousKey('f4+alt'), true);
+  assert.equal(isDangerousKey('delete+alt+ctrl'), true);
+  assert.equal(isDangerousKey('win+l'), true);
+  assert.equal(isDangerousKey('ctrl+cmd+q'), true);
+  assert.equal(isDangerousKey('cmd+l'), false, 'Cmd+L focuses browser address bar on macOS');
+  // Terminal detection + return key
+  assert.equal(isTerminalApp('wsl'), true);
+  assert.equal(isTerminalApp('bash'), true);
+  assert.equal(isTerminalApp('powershell_ise'), true);
+  assert.equal(isRisky('key', '', { keys: 'return', frontmostApp: 'cmd' }), true);
+  // Selector-based sensitive element protection even with Guard OFF
+  assert.equal(needsApproval('karjak_cursor_action', { action: 'click', selector: 'input[type="password"]' }, false), true);
+  assert.equal(needsApproval('karjak_cursor_action', { action: 'click', selector: '#otp-code-input' }, false), true);
+});

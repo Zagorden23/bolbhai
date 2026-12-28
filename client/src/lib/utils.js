@@ -232,7 +232,10 @@ export function downloadBlob(filename, content, mime = 'text/plain;charset=utf-8
 
 /** A title in an answer becomes a link when the AI only wrote its name, although a card of the same answer has the address. */
 export function linkTitles(blocks) {
-  const items = blocks.flatMap(({ display }) => [...(display?.papers || []), ...(display?.files || [])]);
+  const items = blocks.flatMap(({ display }) => [
+    ...(Array.isArray(display?.papers) ? display.papers : []),
+    ...(Array.isArray(display?.files) ? display.files : []),
+  ]);
   if (!items.length) return blocks;
   const link = (text, { title = '', link: url }) => {
     if (!url || text.includes(url)) return text;

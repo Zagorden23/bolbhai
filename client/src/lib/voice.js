@@ -250,10 +250,10 @@ const inline = (url) => ({ mimeType: url.slice(5, url.indexOf(';')), data: url.s
  * Returns end(), tell(text), which lets the voice know how the work it started is going, type(text), answer(yes),
  * stop(), which ends the work but not the call, and mute(on).
  */
-export function startTalk(on) {
+export function startTalk(on, { audio: preAudio } = {}) {
   stopSpeaking();
   voiceCall.on = true;
-  const audio = new (window.AudioContext || window.webkitAudioContext)();
+  const audio = preAudio || new (window.AudioContext || window.webkitAudioContext)();
   const beforeOpen = []; // what is said while the line is being opened
   const playing = new Set();
   let playAt = 0;

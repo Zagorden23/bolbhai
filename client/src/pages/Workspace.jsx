@@ -1370,7 +1370,10 @@ export default function Workspace() {
 
                     <div className="suggest-head">
                       <span>
-                        <b style={{ color: MODE_META[mode]?.color }}>{MODE_META[mode]?.label}</b> mode suggestions
+                        <b style={{ color: MODE_META[mode]?.color || '#bf9274' }}>
+                          {MODE_META[mode]?.label || (meta?.modes || []).find((m) => m.id === mode)?.name || mode}
+                        </b>{' '}
+                        mode suggestions
                       </span>
                       <em>{modeBlurb}</em>
                     </div>
@@ -1597,7 +1600,10 @@ export default function Workspace() {
                   <kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line
                 </span>
                 <span className="composer-hint-mode">
-                  {toolCount ? `${toolCount} tools active in ${MODE_META[mode]?.label} mode` : `${MODE_META[mode]?.label} mode`}
+                  {(() => {
+                    const label = MODE_META[mode]?.label || (meta?.modes || []).find((m) => m.id === mode)?.name || mode;
+                    return toolCount ? `${toolCount} tools active in ${label} mode` : `${label} mode`;
+                  })()}
                 </span>
               </p>
             </div>

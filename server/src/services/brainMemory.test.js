@@ -202,3 +202,11 @@ test('buildBrainConnectome hydrates legacy memories and computes accurate bi-hem
   assert.equal(graph.stats.totalStimulations, 9);
   assert.equal(graph.stats.ltpEvents, 8);
 });
+
+test('sensoryDrive responds to both mood.tone and mood.mood', async () => {
+  const { sensoryDrive } = await import('./brainMemory.js');
+  const neutral = sensoryDrive('summarize this', { mood: { mood: 'neutral' } });
+  const stressed = sensoryDrive('summarize this', { mood: { mood: 'frustrated' } });
+  assert.ok(stressed.affectiveGain > neutral.affectiveGain, 'mood.mood raises affectiveGain');
+  assert.ok(stressed.rightDrive > neutral.rightDrive, 'mood.mood activates right/limbic drive');
+});

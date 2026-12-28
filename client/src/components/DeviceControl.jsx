@@ -46,7 +46,11 @@ async function paint(canvas, { image, parts = [], width, height }) {
       return { img, x, y };
     }),
   );
-  if (image) Object.assign(canvas, { width, height });
+  if (image) {
+    const w = width || pieces[0]?.img?.naturalWidth || canvas.width;
+    const h = height || pieces[0]?.img?.naturalHeight || canvas.height;
+    Object.assign(canvas, { width: w, height: h });
+  }
   const ctx = canvas.getContext('2d');
   for (const { img, x, y } of pieces) ctx.drawImage(img, x, y);
 }
@@ -78,6 +82,10 @@ export default function DeviceControl({ device, onClose }) {
 
   // One request at a time: what the user asked for, else a fresh picture now and then.
   useEffect(() => {
+    tag.current = '';
+    line.current = [];
+    setSeen(false);
+    setAsked(false);
     if (!online || paused) return undefined;
     let stop = false;
     const nap = (ms) =>

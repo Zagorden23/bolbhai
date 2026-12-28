@@ -147,6 +147,11 @@ function runtimeSanity() {
     ['increse thr sevice sound fully', 'device'],
     ['volume 50 kar do mere pc ka', 'device'],
     ['সাউন্ড ফুল করে দাও', 'device'],
+    ['open youtube app from the taskbar', 'screen'],
+    ['what apps are pinned on my taskbar', 'screen'],
+    ['which icon is next to youtube on the taskbar', 'screen'],
+    ['টাস্কবার থেকে ইউটিউব অ্যাপটা খোলো', 'screen'],
+    ['you opened chrome browser instead of youtube windows app', 'other'],
     ['remind me tomorrow at 7 to call mom', 'remind'],
     ['একটা গান চালাও', 'play'],
   ];

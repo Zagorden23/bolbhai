@@ -18,10 +18,13 @@ test('plain screen wishes match at once, with no model', () => {
   assert.equal(matchInstant('press ctrl l', { now: NOW }).steps[0].keys, 'ctrl+l');
 });
 
-test('open and type take a plain name or quoted words only', () => {
+test('open and type take a plain name or quoted words only, and strip natural taskbar/app phrasing', () => {
   assert.equal(matchInstant('open Notepad', { now: NOW }).steps[0].text, 'notepad');
   assert.equal(matchInstant('open https://example.com/news', { now: NOW }).steps[0].text, 'https://example.com/news');
   assert.equal(matchInstant('open my mail', { now: NOW }), null);
+  assert.equal(matchInstant('open youtube app from the taskbar', { now: NOW }).steps[0].text, 'youtube');
+  assert.equal(matchInstant('open the whatsapp windows app', { now: NOW }).steps[0].text, 'whatsapp');
+  assert.equal(matchInstant('open bolbhai icon on the taskbar', { now: NOW }).steps[0].text, 'bolbhai');
   assert.equal(matchInstant('type "Sunset Ridge"', { now: NOW }).steps[0].text, 'Sunset Ridge'.toLowerCase());
   assert.equal(matchInstant('type a reply to Anna', { now: NOW }), null);
 });

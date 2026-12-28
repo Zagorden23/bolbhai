@@ -6,6 +6,7 @@ import { User } from '../models/User.js';
 import { cleanString } from '../utils/validate.js';
 import { cloudAvailable } from './cloudComputer.js';
 import { bridgeStatus, forgetBridge, hashBridgeToken, newBridgeToken } from './desktopBridge.js';
+import { isVersionOlder } from './doctor.js';
 
 // Which computer the AI may operate for a user: their cloud computer, or one of their own (the "physical" mode).
 export const COMPUTER_MODES = ['cloud', 'physical'];
@@ -35,7 +36,7 @@ export async function listDevices(user) {
       online,
       monitors: info?.monitors || 1,
       settings: Array.isArray(info?.settings) ? info.settings : [],
-      outdated: online && info?.version !== BRIDGE_VERSION, // the connect command always downloads the newest one
+      outdated: Boolean(online && isVersionOlder(info?.version, BRIDGE_VERSION)), // the connect command always downloads the newest one
       active: String(d._id) === activeDevice(user),
       lastSeenAt: lastSeen || d.lastSeenAt,
     };

@@ -330,7 +330,7 @@ export function kiloRest(status, raw, headers = new Headers()) {
   const wait = (Number(headers.get('retry-after')) || 0) * 1000;
   if (status === 401 || status === 402) return { ms: 60 * 60_000, account: true };
   if (status !== 429) return { ms: cooldownMs(status, raw), account: false };
-  if (/PROMOTION_MODEL_LIMIT_REACHED|rate_limit_exceeded/i.test(raw)) return { ms: Math.min(Math.max(wait, 10 * 60_000), 3600_000), account: true };
+  if (/PROMOTION_MODEL_LIMIT_REACHED|"error_type":\s*"rate_limit_exceeded"/i.test(raw)) return { ms: Math.min(Math.max(wait, 10 * 60_000), 3600_000), account: true };
   return { ms: Math.min(Math.max(wait, 30_000), 3600_000), account: false };
 }
 
@@ -393,13 +393,16 @@ export const resolveModel = (requested, effort, options) => modelChain(requested
 const has = (type, messages) => messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === type));
 
 // shortcut: a token is counted as 3 bytes, a little too many for English and about right for Hindi and Bengali.
-function tokensOf({ content, tool_calls: calls }) {
+function tokensOf({ role, content, ...rest }) {
   const parts = Array.isArray(content) ? content : [{ text: content }];
   const bytes = parts.reduce((n, p) => n + (p.type === 'image_url' ? 4500 : Buffer.byteLength(p.text || '')), 0);
-  return Math.ceil((bytes + (calls ? JSON.stringify(calls).length : 0)) / 3);
+  return Math.ceil((bytes + JSON.stringify(rest).length - 2) / 3);
 }
 
-/** Leaves out the oldest of the `older` messages after the system prompt until the rest fits what the model can read. */
+/**
+ * Leaves out the oldest of the `older` messages after the system prompt until the rest fits what the model can read. If
+ * the run itself is too long for it, the results of its earlier steps are shortened, oldest first.
+ */
 export function fitHistory(messages, context, older = 0) {
   let spare = context * 0.8 - messages.reduce((n, m) => n + tokensOf(m), 0); // the rest is room for the answer
   let drop = 0;
@@ -407,22 +410,36 @@ export function fitHistory(messages, context, older = 0) {
     drop += 1;
     spare += tokensOf(messages[drop]);
   }
-  return drop ? [messages[0], ...messages.slice(drop + 1)] : messages;
+  const kept = drop ? [messages[0], ...messages.slice(drop + 1)] : messages;
+  if (spare >= 0) return kept;
+  const lastStep = kept.findLastIndex((m) => m.tool_calls);
+  return kept.map((m, i) => {
+    if (spare >= 0 || m.role !== 'tool' || i > lastStep || m.content.length < 2_000) return m;
+    const short = { ...m, content: `${m.content.slice(0, 1_500)}\n[The rest of this earlier result was left out because the task has become long. Use the tool again if you need it.]` };
+    spare += tokensOf(m) - tokensOf(short);
+    return short;
+  });
 }
 
 // Gemini refuses a tool call without the signature it gave it. This is Google's own stand-in for calls another AI made:
 // https://ai.google.dev/gemini-api/docs/thought-signatures
 const OTHER_AI = { google: { thought_signature: 'skip_thought_signature_validator' } };
+// These two refuse the ids that other companies' models give their tool calls, such as "functions.web_search:0".
+const CALL_ID = { mistral: /^[a-z\d]{9}$/i, anthropic: /^[\w-]{1,64}$/ };
 
-/** One run can move between providers, so each gets the earlier tool calls the way it accepts them. */
-export function toolCallsFor(provider, messages) {
-  return messages.map((m) => {
-    if (!m.tool_calls) return m;
-    const calls = m.tool_calls.map(({ extra_content: extra, ...call }, i) => {
+/** One run can move between models, so each gets the earlier tool calls the way it accepts them, and its own thinking back. */
+export function toolCallsFor(provider, messages, candidate = {}) {
+  const idFor = (id) => (!CALL_ID[provider] || CALL_ID[provider].test(id) ? id : crypto.createHash('sha256').update(id).digest('hex').slice(0, 9));
+  return messages.map(({ thinking, ...m }) => {
+    const own = thinking && thinking.model === candidate.id && candidate.thinking !== 'refused' ? thinking.sent : {};
+    if (m.tool_call_id) return { ...m, tool_call_id: idFor(m.tool_call_id) };
+    if (!m.tool_calls) return { ...m, ...own };
+    const calls = m.tool_calls.map(({ extra_content: extra, ...rest }, i) => {
+      const call = { ...rest, id: idFor(rest.id) };
       if (provider !== 'google') return call;
       return extra || i === 0 ? { ...call, extra_content: extra || OTHER_AI } : call;
     });
-    return { ...m, tool_calls: calls };
+    return { ...m, tool_calls: calls, ...(candidate.thinking === 'needed' ? { reasoning_content: ' ' } : {}), ...own };
   });
 }
 
@@ -481,6 +498,8 @@ function extractProviderMessage(raw) {
 // "billing" is not in here on purpose: Google also says it when only the free requests of the day are used up.
 const NO_MONEY = /insufficient.(quota|balance|credit|funds)|credit balance|(available|out of|no) credits|payment required/i;
 const NO_LEVELS = /reasoning|effort|thinking/i;
+// The thinking of earlier steps. DeepSeek and Kimi want it with every tool call, also with those another model made.
+const THINKING_FIELD = /reasoning_(content|details)|messages\S*\breasoning\b/i;
 const NO_TOOLS = /support[^.]{0,60}\b(tool|function)|\b(tool|function)[^.]{0,80}(support|enable)/i;
 
 /** What went wrong with the user's own AI account, said so that they can put it right. */
@@ -614,16 +633,52 @@ function stringifyContent(content) {
   return content == null ? '' : String(content);
 }
 
+/** Adds a piece of the model's thinking. Between the steps of a run it must get all of it back, unchanged. */
+function mergeThinking(acc, { reasoning_content: content, reasoning, reasoning_details: details }) {
+  if (content || reasoning) {
+    acc.field = content ? 'reasoning_content' : 'reasoning';
+    acc.text += content || reasoning;
+  }
+  for (const piece of details || []) {
+    const last = acc.details.at(-1);
+    if (piece.type === 'reasoning.text' && last?.type === piece.type && last.index === piece.index) {
+      last.text = `${last.text || ''}${piece.text || ''}`;
+      if (piece.signature) last.signature = piece.signature;
+    } else acc.details.push({ ...piece });
+  }
+}
+
+/** The end of an answer. cut = it is not whole: the model reached its limit, or the line broke. */
+function doneEvent(candidate, messages, { text, toolCalls, usage, finishReason, thinking, cut }) {
+  const sent = thinking.details.length ? { reasoning_details: thinking.details } : thinking.text ? { [thinking.field]: thinking.text } : null;
+  return {
+    type: 'done',
+    toolCalls,
+    usage: normalizeUsage(usage, messages, text + toolCalls.map((c) => c.function.arguments).join('')),
+    finishReason,
+    cut: cut || finishReason === 'length',
+    thinking: sent ? { model: candidate.id, sent } : undefined,
+    model: candidate.id,
+    modelName: candidate.name,
+    level: candidate.level,
+  };
+}
+
 async function* parseSseResponse(res, candidate, messages, state) {
   const acc = { list: [], byIndex: new Map() };
+  const thinking = { field: '', text: '', details: [] };
   let usageRaw = null;
   let finishReason = '';
+  let ended = false;
   let fullText = '';
   const decoder = new TextDecoder();
   let buffer = '';
+  state.soFar = () =>
+    doneEvent(candidate, messages, { text: fullText, toolCalls: finalizeToolCalls(acc), usage: usageRaw, finishReason, thinking, cut: !finishReason && !ended });
 
   const handleData = (payload) => {
-    if (!payload || payload === '[DONE]') return null;
+    if (payload === '[DONE]') ended = true;
+    if (!payload || ended) return null;
     let j;
     try {
       j = JSON.parse(payload);
@@ -651,38 +706,21 @@ async function* parseSseResponse(res, candidate, messages, state) {
       fullText += text;
     }
     if (delta.tool_calls) mergeToolCalls(acc, delta.tool_calls);
+    mergeThinking(thinking, delta);
     if (choice.finish_reason) finishReason = choice.finish_reason;
     return {
       text,
       progress: Boolean(text || delta.tool_calls?.length),
-      reasoning: Boolean(delta.reasoning_content || delta.reasoning),
+      reasoning: Boolean(delta.reasoning_content || delta.reasoning || delta.reasoning_details?.length),
     };
   };
 
-  for await (const chunk of res.body) {
-    if (state.signal?.aborted) throw abortError();
-    buffer += decoder.decode(chunk, { stream: true });
-    let nl;
-    while ((nl = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, nl).replace(/\r$/, '');
-      buffer = buffer.slice(nl + 1);
-      if (!line.startsWith('data:')) continue; // e.g. ": OPENROUTER PROCESSING", which only means "still in the queue"
-      const out = handleData(line.slice(5).trim());
-      if (out?.progress) state.onProgress?.();
-      state.onChunk();
-      if (out?.reasoning && !state.thinkingNoted) {
-        state.thinkingNoted = true;
-        yield { type: 'status', message: `${candidate.name} is thinking…` };
-      }
-      if (out?.text) yield { type: 'text', text: out.text };
-    }
-  }
-  buffer += decoder.decode();
-  for (const line of buffer.split('\n')) {
-    const clean = line.replace(/\r$/, '');
-    if (!clean.startsWith('data:')) continue;
-    const out = handleData(clean.slice(5).trim());
-    if (out?.progress) state.onProgress?.();
+  function* readLine(line) {
+    if (line.startsWith(':')) state.onComment(); // e.g. ": OPENROUTER PROCESSING"
+    if (!line.startsWith('data:')) return;
+    const out = handleData(line.slice(5).trim());
+    if (out?.progress || out?.reasoning) state.heardAt = Date.now();
+    if (out?.progress) state.onProgress();
     state.onChunk();
     if (out?.reasoning && !state.thinkingNoted) {
       state.thinkingNoted = true;
@@ -691,13 +729,18 @@ async function* parseSseResponse(res, candidate, messages, state) {
     if (out?.text) yield { type: 'text', text: out.text };
   }
 
-  const toolCalls = finalizeToolCalls(acc);
-  const usage = normalizeUsage(
-    usageRaw,
-    messages,
-    fullText + toolCalls.map((c) => c.function.arguments).join(''),
-  );
-  yield { type: 'done', toolCalls, usage, finishReason, model: candidate.id, modelName: candidate.name, level: candidate.level };
+  for await (const chunk of res.body) {
+    if (state.signal?.aborted) throw abortError();
+    buffer += decoder.decode(chunk, { stream: true });
+    let nl;
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, nl);
+      buffer = buffer.slice(nl + 1);
+      yield* readLine(line);
+    }
+  }
+  yield* readLine(buffer + decoder.decode());
+  yield state.soFar();
 }
 
 async function* parseJsonResponse(res, candidate, messages, state) {
@@ -727,17 +770,10 @@ async function* parseJsonResponse(res, candidate, messages, state) {
     if (tc.extra_content) call.extra_content = tc.extra_content;
     toolCalls.push(call);
   }
-  if (text || toolCalls.length) state.onProgress?.();
-  const usage = normalizeUsage(j.usage, messages, text + toolCalls.map((c) => c.function.arguments).join(''));
-  yield {
-    type: 'done',
-    toolCalls,
-    usage,
-    finishReason: j.choices?.[0]?.finish_reason || '',
-    model: candidate.id,
-    modelName: candidate.name,
-    level: candidate.level,
-  };
+  if (text || toolCalls.length) state.onProgress();
+  const thinking = { field: '', text: '', details: [] };
+  mergeThinking(thinking, msg);
+  yield doneEvent(candidate, messages, { text, toolCalls, usage: j.usage, finishReason: j.choices?.[0]?.finish_reason || '', thinking });
 }
 
 // How long a model may stay silent before the next one takes over. Easy questions are answered in seconds or not at
@@ -760,6 +796,11 @@ const TOTAL_CALL_MS = { low: 180_000, medium: 300_000, high: 600_000 };
 export function totalCallMs(candidate, effort) {
   return TOTAL_CALL_MS[effort] || 900_000;
 }
+
+// Some servers send a long tool call, such as a whole web page, in one piece at the end. Until then only their signs of
+// life arrive (": KILO PROCESSING"). Measured on INTELLECT-4: 72 seconds for a page of 58,000 characters.
+const WRITING_MS = 120_000;
+const LONG_CALL = 1_000; // characters of a broken-off tool call that are worth keeping; a shorter one is simply made again
 
 // Google's per-minute limit frees a few places at a time and busy spells come and go, so its hints when to come back
 // are no use with many people waiting. A question nobody could answer is simply asked again for this long.
@@ -792,8 +833,10 @@ function withWorkStyle(messages, level) {
  * Asks the models in turn until one answers.
  * key: the OpenRouter key to use. own: the models of the user's own AI accounts. older: how many messages after the
  * system prompt are earlier chat, which may be left out when a model cannot read that much.
+ * inRun: this is a step of an agent run, which can go on from half an answer. What has arrived of a broken one is then
+ * handed over (cut: true) instead of an error.
  */
-export async function* streamChat({ model, effort, messages, tools = [], toolChoice = 'auto', signal, key = '', own = [], older = 0, giveUpAt = 0, kind = '' }) {
+export async function* streamChat({ model, effort, messages, tools = [], toolChoice = 'auto', signal, key = '', own = [], older = 0, giveUpAt = 0, kind = '', inRun = false }) {
   const startedAt = Date.now();
   const eyes = has('image_url', messages);
   const all = modelChain(model, effort, { key, eyes, ears: has('input_audio', messages), own, kind });
@@ -849,12 +892,12 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
     }
 
     // While waiting for the first visible content, an attempt may not wait past the round's deadline.
-    const roundEnd = firstPass ? startedAt + chainWaitMs(pace) : 0;
-    const waitUntil = Math.min(roundEnd || Number.POSITIVE_INFINITY, stopAt || Number.POSITIVE_INFINITY);
+    let roundEnd = firstPass ? startedAt + chainWaitMs(pace) : Number.POSITIVE_INFINITY;
+    const waitUntil = () => Math.min(roundEnd, stopAt || Number.POSITIVE_INFINITY);
 
     chainLoop: for (let ci = 0; ci < chain.length; ci += 1) {
       if (signal?.aborted) throw abortError();
-      if (Date.now() >= waitUntil) break;
+      if (Date.now() >= waitUntil()) break;
       const candidate = chain[ci];
       const { baseUrl, apiKey } = endpointFor(candidate, key);
       if ((!apiKey && candidate.provider !== 'kilo') || (skipCooling && isCooling(candidate, key))) continue; // its account has just run out
@@ -862,15 +905,22 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
 
       for (let attempt = 1; attempt <= attempts; attempt += 1) {
         if (signal?.aborted) throw abortError();
-        if (Date.now() >= waitUntil) break chainLoop;
+        if (Date.now() >= waitUntil()) break chainLoop;
         const silence = new AbortController();
         const state = {
           emitted: false,
           signal,
           onChunk: () => listen(true),
           onProgress: () => {
-            state.begun = true; // text, or a tool call that is still being written
+            state.begun ||= Date.now(); // text, or a tool call that is still being written
             clearTimeout(firstTimer);
+          },
+          heardAt: 0, // when it last sent thinking, text or a piece of a tool call
+          onComment: () => {
+            const quiet = Date.now() - state.heardAt;
+            if (!state.heardAt || quiet > WRITING_MS) return; // still in the queue, or stuck
+            if (quiet > 5_000) state.onProgress();
+            listen(true);
           },
           thinkingNoted: false,
         };
@@ -878,12 +928,12 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
         let firstTimer;
         let deadlineHit = false;
         const fireTimeout = () => {
-          if (!state.begun && Date.now() >= waitUntil) deadlineHit = true;
+          if (!state.begun && Date.now() >= waitUntil()) deadlineHit = true;
           silence.abort(new ProviderError(`${candidate.name} took too long to answer.`, { code: 'timeout' }));
         };
         // Before the model has begun to answer, the round deadline caps its patience. Once it is answering, its own
         // budgets apply so a reply already arriving is not cut short.
-        const waitMs = (ms) => (state.begun ? ms : Math.min(ms, waitUntil - Date.now()));
+        const waitMs = (ms) => (state.begun ? ms : Math.min(ms, waitUntil() - Date.now()));
         const listen = (begun) => {
           clearTimeout(silenceTimer);
           const ms = waitMs(silenceMs(candidate, pace, begun));
@@ -913,7 +963,7 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
           }
           const body = {
             model: candidate.apiModel || candidate.id,
-            messages: toolCallsFor(candidate.company || candidate.provider, withWorkStyle(fitHistory(messages, candidate.context, older), candidate.level)),
+            messages: withWorkStyle(fitHistory(toolCallsFor(candidate.company || candidate.provider, messages, candidate), candidate.context, older), candidate.level),
             stream: true,
           };
           if (!candidate.noUsage) body.stream_options = { include_usage: true };
@@ -941,7 +991,12 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
               console.warn('[ai error]', candidate.id, res.status, raw.slice(0, 1200));
             }
             log.warn(`AI model ${candidate.id} answered ${res.status}`);
-            // Companies differ in what they accept. What the user's own model refuses is left out from here on.
+            // Companies differ in what they accept. What a model refuses is left out from here on.
+            if (!candidate.thinking && [400, 422].includes(res.status) && THINKING_FIELD.test(raw)) {
+              candidate.thinking = /missing|must be|required/i.test(raw) ? 'needed' : 'refused';
+              attempt -= 1;
+              continue;
+            }
             if (candidate.provider === 'own' && [400, 404, 422].includes(res.status)) {
               const usageRefused = !candidate.noUsage && /stream_options/i.test(raw);
               const levelRefused = !usageRefused && level && NO_LEVELS.test(raw);
@@ -976,15 +1031,25 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
           }
 
           const ct = (res.headers.get('content-type') || '').toLowerCase();
-          if (ct.includes('text/event-stream') && res.body) {
-            yield* parseSseResponse(res, candidate, messages, state);
-          } else {
-            yield* parseJsonResponse(res, candidate, messages, state);
+          const answer = ct.includes('text/event-stream') && res.body ? parseSseResponse : parseJsonResponse;
+          for await (const ev of answer(res, candidate, messages, state)) {
+            if (inRun && ev.type === 'done' && !state.emitted && !ev.toolCalls.length) {
+              throw new ProviderError(`${candidate.name} gave an empty answer. Please try again.`, { code: 'empty' });
+            }
+            yield ev;
           }
           noteModel(candidate.id, { asked: 1 }, { kind });
           return;
         } catch (err) {
           if (signal?.aborted) throw abortError();
+          const soFar = inRun ? state.soFar?.() : null;
+          if (state.emitted ? soFar : soFar?.toolCalls.some((c) => c.function.arguments.length >= LONG_CALL)) {
+            log.warn(`AI model ${candidate.id} broke off in the middle`);
+            noteModel(candidate.id, { asked: 1, failed: 1 }, { kind });
+            coolUntil.set(restId(candidate, key), Date.now() + BUSY_REST_MS); // another model goes on
+            yield { ...soFar, cut: true };
+            return;
+          }
           if (silence.signal.aborted) {
             // Our own deadline fired (silence, first-content, total, or the round deadline): cool this model and let
             // the next one answer, even if the fetch surfaces it as a plain AbortError.
@@ -1028,11 +1093,11 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
             continue;
           }
           const id = restId(candidate, key);
-          if (['timeout', 'stream_error'].includes(normalized.code)) coolUntil.set(id, Date.now() + BUSY_REST_MS);
+          if (['timeout', 'stream_error', 'empty'].includes(normalized.code)) coolUntil.set(id, Date.now() + BUSY_REST_MS);
           if (normalized.code === 'timeout') {
             timedOut.add(id);
             outcome.set(id, 'timeout');
-          } else if (normalized.retryable || normalized.code === 'stream_error') {
+          } else if (normalized.retryable || ['stream_error', 'empty'].includes(normalized.code)) {
             outcome.set(id, 'transient');
           } else {
             outcome.set(id, 'dead');
@@ -1042,6 +1107,7 @@ export async function* streamChat({ model, effort, messages, tools = [], toolCho
           clearTimeout(silenceTimer);
           clearTimeout(firstTimer);
           clearTimeout(totalTimer);
+          if (state.begun) roundEnd += Date.now() - state.begun; // its time at work is not time the others kept us waiting
         }
       }
     }

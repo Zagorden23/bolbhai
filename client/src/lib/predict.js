@@ -263,5 +263,13 @@ export function predict(model, input, limit = 3) {
 /** Puts the chosen word in place of the unfinished one. */
 export function complete(input, word) {
   const typed = /\S*$/.exec(input)[0];
-  return `${input.slice(0, input.length - typed.length)}${typed}${word.slice(typed.length)} `;
+  const prefix = input.slice(0, input.length - typed.length);
+  if (typed && word.toLowerCase().startsWith(typed.toLowerCase())) {
+    return `${prefix}${typed}${word.slice(typed.length)} `;
+  }
+  const cased =
+    typed && typed[0] === typed[0].toUpperCase() && typed[0] !== typed[0].toLowerCase()
+      ? word[0].toUpperCase() + word.slice(1)
+      : word;
+  return `${prefix}${cased} `;
 }

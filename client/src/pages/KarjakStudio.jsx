@@ -219,7 +219,11 @@ const BRIDGE_SCRIPT = `<script>
   });
   window.addEventListener('load', () => setTimeout(reportDom, 150));
   setTimeout(reportDom, 350);
-  new MutationObserver(() => setTimeout(reportDom, 120)).observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+  let domTimer = 0;
+  new MutationObserver(() => {
+    clearTimeout(domTimer);
+    domTimer = setTimeout(reportDom, 250);
+  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true });
 })();
 </script>`;
 
@@ -292,6 +296,7 @@ export default function KarjakStudio() {
   const feedEndRef = useRef(null);
   const launchHandledRef = useRef(false);
   const sendRef = useRef(null);
+  const mountedRef = useRef(true);
   const stageSourceRef = useRef(stageSource);
   stageSourceRef.current = stageSource;
 
@@ -428,6 +433,7 @@ export default function KarjakStudio() {
   /* Cleanup streams on unmount */
   useEffect(
     () => () => {
+      mountedRef.current = false;
       abortRef.current?.abort();
       streamRef.current?.getTracks?.().forEach((t) => t.stop());
       shareLive(null);
@@ -438,6 +444,7 @@ export default function KarjakStudio() {
   /* A live talk (KarjakCapsule) shows here what it sees, does and points at. */
   useEffect(() => {
     let shown = null; // what the voice sees now
+    let clickTimer = 0;
     const onLive = ({ detail: { screen, work, marks } }) => {
       const changed = screen && screen.id !== shown?.id;
       if (screen !== undefined) shown = screen;
@@ -447,13 +454,21 @@ export default function KarjakStudio() {
       }
       if (changed || work?.device || marks) setStageSource(shown?.look && !work?.device ? 'screen' : 'desktop');
       if (work || marks) setAnnotations(marks || []);
-      if (work) {
+      if (work === null) {
+        clearTimeout(clickTimer);
+        setCursor({ visible: false, x: 500, y: 500, label: '', clicking: false, thinking: false });
+      } else if (work) {
         const { at, steps = [] } = work;
+        clearTimeout(clickTimer);
         setCursor({ visible: Boolean(at), x: at?.x, y: at?.y, label: at?.target || steps[0], clicking: Boolean(at), thinking: false });
+        if (at) clickTimer = setTimeout(() => setCursor((c) => ({ ...c, clicking: false })), 650);
       }
     };
     window.addEventListener('bb:live', onLive);
-    return () => window.removeEventListener('bb:live', onLive);
+    return () => {
+      clearTimeout(clickTimer);
+      window.removeEventListener('bb:live', onLive);
+    };
   }, []);
 
   useEffect(() => {
@@ -486,6 +501,10 @@ export default function KarjakStudio() {
             video: { frameRate: { ideal: 15, max: 30 } },
             audio: false,
           });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       setScreenKind(wantCamera ? 'camera' : 'screen');
       setStageSource('screen');
@@ -725,6 +744,7 @@ export default function KarjakStudio() {
     const runId = resume?.runId || newRunId();
     runIdRef.current = runId;
     let accumulatedText = '';
+    let runConversationId = resume?.conversationId || conversationId || '';
 
     const updateAssistant = (updater) => {
       setMessages((prev) => prev.map((m) => (m.id === tempAssistantId ? updater(m) : m)));
@@ -734,8 +754,12 @@ export default function KarjakStudio() {
       const watch = {
           signal: ac.signal,
           onEvent(ev) {
+            if (abortRef.current !== ac) return;
             if (ev.type === 'meta') {
-              if (ev.conversationId) setConversationId(ev.conversationId);
+              if (ev.conversationId) {
+                runConversationId = ev.conversationId;
+                setConversationId(ev.conversationId);
+              }
               setLastModel(ev.modelName || '');
               if (resume) setMessages((prev) => prev.map((m) => (m.id === userMsg.id ? { ...m, content: ev.userMessage?.content || '' } : m)));
               updateAssistant((m) => ({ ...m, serverId: ev.assistantId, model: ev.model, modelName: ev.modelName }));
@@ -863,6 +887,13 @@ export default function KarjakStudio() {
     } catch (err) {
       if (err?.name === 'AbortError') {
         updateAssistant((m) => ({ ...m, status: 'stopped' }));
+      } else if (err?.code === 'run_gone' && runConversationId) {
+        try {
+          const data = await api.get(`/conversations/${runConversationId}`);
+          if (Array.isArray(data?.messages)) setMessages(data.messages);
+        } catch {
+          updateAssistant((m) => ({ ...m, status: 'done' }));
+        }
       } else {
         notify(err?.message || 'Karjak run failed.', 'error');
         setLater([]);
@@ -1578,6 +1609,43 @@ export default function KarjakStudio() {
         <ArtifactModal
           artifactId={String(artifactModal.id || '')}
           onClose={() => setArtifactModal(null)}
+          onChanged={(a) => {
+            setLibraryHtmlArtifacts((prev) => prev.map((x) => (x.id === a.id ? { ...x, ...a } : x)));
+            if (selectedArtifactId === a.id && a.content) {
+              setSandboxHtml(a.content);
+              if (a.title) setSandboxTitle(a.title);
+            }
+            setMessages((prev) =>
+              prev.map((m) => ({
+                ...m,
+                blocks: (m.blocks || []).map((b) =>
+                  b.type === 'tool' && b.display?.artifact?.id === a.id
+                    ? { ...b, display: { ...b.display, artifact: { ...b.display.artifact, title: a.title, kind: a.kind, description: a.description, language: a.language } } }
+                    : b,
+                ),
+              })),
+            );
+          }}
+          onDeleted={(deletedId) => {
+            setLibraryHtmlArtifacts((prev) => prev.filter((a) => a.id !== deletedId));
+            if (selectedArtifactId === deletedId) {
+              setSelectedArtifactId('builtin');
+              setSandboxHtml(BUILTIN_SANDBOX_HTML);
+              setSandboxTitle('BolBhai Live Interactive Stage');
+            }
+            setMessages((prev) =>
+              prev.map((m) => ({
+                ...m,
+                blocks: (m.blocks || []).map((b) => {
+                  if (b.type === 'tool' && b.display?.artifact?.id === deletedId) {
+                    const { artifact: _gone, ...restDisplay } = b.display || {};
+                    return { ...b, display: restDisplay };
+                  }
+                  return b;
+                }),
+              })),
+            );
+          }}
         />
       ) : null}
     </div>

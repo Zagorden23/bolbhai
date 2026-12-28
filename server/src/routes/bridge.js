@@ -197,7 +197,17 @@ async function requireBridge(req, res, next) {
 // The same snapshot for this one computer, with the pairing token: how the server sees this bridge.
 bridgeRouter.get('/device-doctor', requireBridge, (req, res) => {
   const { online, info, lastSeen } = bridgeStatus(req.deviceId);
-  res.json({ doctor: deviceDoctor({ id: req.deviceId, name: req.device.name, online, info, lastSeen, bridgeVersion: BRIDGE_VERSION }) });
+  res.json({
+    doctor: deviceDoctor({
+      id: req.deviceId,
+      name: req.device.name,
+      platform: req.device.platform,
+      online,
+      info,
+      lastSeen: lastSeen || req.device.lastSeenAt,
+      bridgeVersion: BRIDGE_VERSION,
+    }),
+  });
 });
 
 bridgeRouter.get('/poll', requireBridge, (req, res) => {

@@ -112,6 +112,34 @@ test('what a company does not accept is left out, and the question is asked agai
   assert.ok(events.some((e) => e.type === 'status' && /cannot use tools/.test(e.message)));
 });
 
+test('some companies want the thinking of every earlier step back, others refuse it', async () => {
+  const sent = [];
+  let answerTo;
+  globalThis.fetch = async (url, init) => {
+    const [, step] = JSON.parse(init.body).messages;
+    sent.push(step.reasoning_content);
+    const refusal = answerTo(step.reasoning_content);
+    return refusal ? Response.json({ error: { message: refusal } }, { status: 400 }) : sse('ok');
+  };
+  const after = async (thinking) => {
+    sent.length = 0;
+    const own = [mine()];
+    const call = { id: 'a', type: 'function', function: { name: 'f', arguments: '{}' } };
+    const messages = [{ role: 'user', content: 'hi' }, { role: 'assistant', content: null, tool_calls: [call], thinking }, { role: 'tool', tool_call_id: 'a', content: '1' }];
+    const events = await ask({ model: own[0].id, own, tools, messages });
+    assert.ok(events.some((e) => e.type === 'text' && e.text === 'ok'));
+    assert.deepEqual(own[0].levels, ['low', 'high'], 'its thinking level is not what was refused');
+    return [...sent];
+  };
+  // DeepSeek and Kimi, when another model made the earlier step: https://api-docs.deepseek.com/guides/thinking_mode.md
+  for (const refusal of ['The `reasoning_content` in the thinking mode must be passed back to the API.', 'thinking is enabled but reasoning_content is missing in assistant tool call message at index 1']) {
+    answerTo = (thinking) => !thinking && refusal;
+    assert.deepEqual(await after(undefined), [undefined, ' ']);
+  }
+  answerTo = (thinking) => thinking && 'messages.1.assistant.reasoning_content: Extra inputs are not permitted';
+  assert.deepEqual(await after({ model: mine().id, sent: { reasoning_content: 'So.' } }), ['So.', undefined]);
+});
+
 test('a model whose account was removed: Auto answers and says so', async () => {
   globalThis.fetch = async () => sse('hello');
   const events = await ask({ model: `own:${ID}/gone`, own: [] });

@@ -1,6 +1,10 @@
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
+
+const NATIVE_FETCH = globalThis.fetch;
 
 // Reads public web pages and files, and nothing on this server or its network.
 
@@ -89,9 +93,10 @@ export async function assertPublicUrl(urlObj) {
   if (!bare || bare === 'localhost' || bare.endsWith('.localhost') || bare.endsWith('.local') || bare.endsWith('.internal')) {
     throw finalError('Local and private network addresses are blocked.');
   }
-  if (net.isIP(bare)) {
+  const literalFamily = net.isIP(bare);
+  if (literalFamily) {
     if (isPrivateIp(bare)) throw finalError('Local and private network addresses are blocked.');
-    return;
+    return { address: bare, family: literalFamily };
   }
   let records;
   try {
@@ -103,6 +108,90 @@ export async function assertPublicUrl(urlObj) {
   for (const rec of records) {
     if (isPrivateIp(rec.address)) throw finalError('Local and private network addresses are blocked.');
   }
+  return { address: records[0].address, family: records[0].family || net.isIP(records[0].address) || 4 };
+}
+
+/**
+ * Performs an HTTP(S) request pinned to a previously validated IP (preventing DNS-rebinding TOCTOU SSRF)
+ * while preserving the original Host header and TLS SNI. When unit tests stub `globalThis.fetch`, delegates
+ * to the stub so mocked tests keep working without real sockets.
+ */
+export async function fetchPinned(urlObj, pinned, init = {}) {
+  if (globalThis.fetch !== NATIVE_FETCH) return globalThis.fetch(urlObj, init);
+  const u = urlObj instanceof URL ? urlObj : new URL(String(urlObj));
+  const isHttps = u.protocol === 'https:';
+  const mod = isHttps ? https : http;
+  const hostHeader = u.port ? `${u.hostname}:${u.port}` : u.hostname;
+  const headers = {};
+  if (init.headers) {
+    if (init.headers instanceof Headers) init.headers.forEach((v, k) => { headers[k] = v; });
+    else Object.assign(headers, init.headers);
+  }
+  if (!Object.keys(headers).some((k) => k.toLowerCase() === 'host')) headers.Host = hostHeader;
+  const body = init.body;
+  return new Promise((resolve, reject) => {
+    const req = mod.request(
+      {
+        protocol: u.protocol,
+        hostname: u.hostname,
+        port: u.port || (isHttps ? 443 : 80),
+        path: `${u.pathname}${u.search}`,
+        method: init.method || 'GET',
+        headers,
+        servername: isHttps ? u.hostname.replace(/^\[|\]$/g, '') : undefined,
+        lookup: (_h, opts, cb) => {
+          if (typeof opts === 'function') return opts(null, pinned.address, pinned.family);
+          if (opts?.all) return cb(null, [{ address: pinned.address, family: pinned.family }]);
+          return cb(null, pinned.address, pinned.family);
+        },
+        signal: init.signal,
+      },
+      (res) => {
+        const status = res.statusCode || 500;
+        const respHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (Array.isArray(v)) for (const item of v) respHeaders.append(k, item);
+          else if (v !== undefined) respHeaders.set(k, String(v));
+        }
+        const nullBody = [101, 204, 205, 304].includes(status);
+        const stream = nullBody
+          ? null
+          : new ReadableStream({
+              start(controller) {
+                res.on('data', (chunk) => controller.enqueue(new Uint8Array(chunk)));
+                res.on('end', () => controller.close());
+                res.on('error', (err) => controller.error(err));
+              },
+              cancel() {
+                res.destroy();
+              },
+            });
+        if (nullBody) res.resume();
+        resolve(new Response(stream, { status, statusText: res.statusMessage || '', headers: respHeaders }));
+      },
+    );
+    req.on('error', reject);
+    if (body != null) {
+      if (typeof body === 'string' || Buffer.isBuffer(body) || body instanceof Uint8Array) req.end(body);
+      else if (typeof body.getReader === 'function') {
+        (async () => {
+          try {
+            const reader = body.getReader();
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              req.write(Buffer.from(value));
+            }
+            req.end();
+          } catch (err) {
+            req.destroy(err);
+          }
+        })();
+      } else req.end(String(body));
+    } else {
+      req.end();
+    }
+  });
 }
 
 export function combineSignal(signal, timeoutMs) {
@@ -143,9 +232,9 @@ const BROWSER_UA =
 const reached = new Map(); // name of a site -> the name under which it answers
 
 async function siteAnswers(host) {
-  await assertPublicUrl(new URL(`https://${host}`));
+  const pinned = await assertPublicUrl(new URL(`https://${host}`));
   return new Promise((resolve, reject) => {
-    const socket = tls.connect({ host, servername: host, port: 443, timeout: 2500, rejectUnauthorized: false }, () => {
+    const socket = tls.connect({ host: pinned.address, servername: host, port: 443, timeout: 2500, rejectUnauthorized: false }, () => {
       const wrongName = tls.checkServerIdentity(host, socket.getPeerCertificate());
       socket.destroy();
       if (wrongName) reject(wrongName);
@@ -206,10 +295,10 @@ async function fetchPublic(url, { signal, timeoutMs = 16000, headers = {}, maxRe
     throw finalError('That does not look like a valid URL.');
   }
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    await assertPublicUrl(current);
+    const pinned = await assertPublicUrl(current);
     let res;
     try {
-      res = await fetch(current, {
+      res = await fetchPinned(current, pinned, {
         method: 'GET',
         redirect: 'manual',
         signal: combineSignal(signal, timeoutMs),
