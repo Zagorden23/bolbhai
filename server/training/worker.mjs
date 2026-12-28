@@ -118,6 +118,7 @@ try {
       emaDecay: cfg.emaDecay ?? 0.992,
       noise: cfg.noise,
       hardMine: cfg.hardMine ?? 0.08,
+      smooth: cfg.smooth ?? 0.05,
       ewc,
       oodCap,
       warm,

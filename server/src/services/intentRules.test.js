@@ -98,9 +98,27 @@ test('regression guards prevent cross-domain rule hijacks (air-quality papers, D
     ['locate my excel sheet in my hard disk', 'myfiles'],
     ['search for my setup files on pictures', 'myfiles'],
     ['i must not forget to recharge the wifi on 26 january', 'remind'],
+    ['আমার ল্যাপটপে সেটিংস খুলে ওয়াইফাই বন্ধ করো', 'device'],
+    ['post a new status on facebook saying that i am enjoying the nice weather', 'account'],
+    ['email mom and ask how the weather is there', 'account'],
+    ['एक दिन पहले मुझे याद दिलाएं मेरी कार बाकि है', 'remind'],
+    ['वॉल्यूम को पैंतीस प्रतिशत में बदलें', 'device'],
   ]) {
     const r = rulePosterior(text);
     assert.equal(r.active, true, text);
     assert.equal(r.top, kind, `${text} -> got ${r.top} (${r.cues.map((c) => c.name).join(',')})`);
+  }
+
+  for (const text of [
+    'बैठक में भाग लेने वाले ग्राहकों पर शोध करें',
+    'আমি কখনো কখনো মনোযোগ দিই',
+    'বন্ধু আপনার ভালবাসার ইভেন্ট যোগ করছে',
+    'resume my audio book from karl pilkington',
+    'ok google tweet what a jerk the owner is',
+  ]) {
+    const r = rulePosterior(text);
+    assert.ok(!r.cues.some((c) => c.name.startsWith('calc-')), `${text} must not trigger calc (${r.cues.map((c) => c.name).join(',')})`);
+    assert.ok(!r.cues.some((c) => c.name === 'doc-type'), `${text} must not trigger doc-type`);
+    assert.ok(!r.cues.some((c) => c.name === 'web-entity' || c.name === 'web-search-verb'), `${text} must not trigger wake-word web cue`);
   }
 });

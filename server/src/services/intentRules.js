@@ -18,7 +18,7 @@ const CUES = [
 
   // ---------- file ----------
   ['file', 'pdf', 3.6, /\bpdf\b/iu],
-  ['file', 'doc-type', 3.2, /\b(?:pptx?|power\s?point|docx?|word\s+(?:file|template)|excel(?:\s+template)?|xlsx?|spreadsheet|e-?books?|ncert|textbook|syllabus|notes|worksheet|admit\s+card|hall\s+ticket|question\s+papers?|sample\s+papers?|previous\s+year\s+(?:paper|question)|books?|novels?|resume\s+template|biodata\s+format)\b/iu],
+  ['file', 'doc-type', 3.2, /\b(?:pptx?|power\s?point|docx?|word\s+(?:file|template)|excel(?:\s+template)?|xlsx?|spreadsheet|e-?books?|ncert|textbook|syllabus|notes|worksheet|admit\s+card|hall\s+ticket|question\s+papers?|sample\s+papers?|previous\s+year\s+(?:paper|question)|(?<!audio\s)books?(?!\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b)|novels?|resume\s+template|biodata\s+format)\b/iu],
   ['file', 'file-convert', 4.4, /\bconvert\b[\s\S]{0,40}\b(?:google\s+(?:sheet|doc|slides?)|sheet|spreadsheet|document|file|doc|pdf|image|word|excel|pptx?)\b[\s\S]{0,20}\b(?:to|into|as)\b[\s\S]{0,20}\b(?:pdf|excel|word|pptx?|power\s?point|slides?|presentation|docx?|xlsx?|csv|html|markdown|image|png|jpe?g)\b/iu],
   ['file', 'template', 4.2, /\b(?:word|excel|ppt|resume|invoice|certificate|biodata|leave)\s+(?:template|format)\b/iu],
   ['file', 'doc-ask', 3.4, /\b(?:file|book|pdf|notes|syllabus|ppt|presentation|ebook|template)\b.*\b(?:chahiye|chahie|do|dao|de|bhejo|chai|lagbe|venum|kavali|download|find|send|get|dijiye)\b/iu],
@@ -32,9 +32,9 @@ const CUES = [
   ['play', 'play-verb', 2.8, /\b(?:chalao|chala|bajao|baja|shonao|sunao|lagao|laga\s+do|play\s+koro)\b/iu],
   ['play', 'play-en', 2.2, /\bplay\b(?!\s+(?:here|with|store|wright|station|ground|role))/iu],
   ['play', 'bn-music', 3.4, /(?:গান|সঙ্গীত|গানবাজনা|ভিডিও|সিনেমা|ছবি|ট্রেইলার)/u],
-  ['play', 'bn-play-verb', 2.8, /(?:চালাও|চালান|বাজাও|শোনাও|শুনাও|দেখাও|লাগাও)/u],
+  ['play', 'bn-play-verb', 2.8, /(?:চালাও|চালান|বাজাও|শোনাও|শুনাও|লাগাও)/u],
   ['play', 'hi-music', 3.4, /(?:गाना|गाने|गीत|संगीत|म्यूजिक|फिल्म|मूवी|वीडियो|ट्रेलर)/u],
-  ['play', 'hi-play-verb', 2.8, /(?:चलाओ|चला\s*दो|बजाओ|सुनाओ|दिखाओ|लगाओ)/u],
+  ['play', 'hi-play-verb', 2.8, /(?:चलाओ|चला\s*दो|बजाओ|सुनाओ|लगाओ)/u],
 
   // ---------- song_id ----------
   ['song_id', 'song-id-explicit', 7.2, /\b(?:which\s+song\s+is\s+(?:this|that)|what\s+song\s+is\s+(?:this|that)|identify\s+(?:this|the)\s+song|find\s+(?:the\s+)?(?:original\s+)?song\s+(?:name|from\s+lyrics)|(?:tell|give)\s+me\s+(?:the\s+)?(?:original\s+)?song\s+name|song\s+name\s+(?:for|of)\b|original\s+song(?:'s)?\s+name|name\s+of\s+(?:the|this)\s+song|song\s+from\s+(?:these\s+)?lyrics|what\s+is\s+(?:the\s+)?(?:original\s+)?song\s+name|guess\s+(?:this|the)\s+song|whose\s+song\s+is\s+this|which\s+song\s+has\s+(?:the\s+)?(?:line|lyrics))\b/iu],
@@ -48,12 +48,12 @@ const CUES = [
   ['weather', 'weather-bn', 6.8, /(?:আবহাওয়া|আজকের\s*আবহাওয়া|বৃষ্টি\s*হবে\s*কি|তাপমাত্রা\s*কত|এখন\s*গরম\s*কত|ওয়েদার\s*(?:কেমন|বলো|ডেটা|কী))/u],
 
   // ---------- web ----------
-  // "google" is a search verb only when it is not naming one of Google's services/product brands
-  // ("google sheet to excel", "google pay", "google classroom", "google play").
-  ['web', 'web-entity', 3.0, /\b(?:google(?!\s+(?:sheet|sheets|doc|docs|document|documents|drive|classroom|forms?|slides?|maps|translate|meet|gmail|calendar|photos|keep|chrome|apps?\s+script|pay|play|workspace|home|assistant|one|fi|voice|lens|store|ads?)\b)|search|look\s+up|browse|internet|wikipedia|news|headlines?|sensex|nifty|bitcoin|crypto|stock\s+market|share\s+market|exchange\s+rate|gold\s+rate|silver\s+rate|price|prices|vilai|rate|dam|score|scores|match\s+result|election|results?|links?|websites?|official\s+site|site)\b/iu],
+  // "google" is a search verb only when it is not a wake-word ("ok/hi/hey google")
+  // or a Google product brand ("google sheet to excel", "google pay", "google classroom").
+  ['web', 'web-entity', 3.0, /(?<!\b(?:ok|okay|hi|hey)\s+)\b(?:google(?!\s+(?:sheet|sheets|doc|docs|document|documents|drive|classroom|forms?|slides?|maps|translate|meet|gmail|calendar|photos|keep|chrome|apps?\s+script|pay|play|workspace|home|assistant|one|fi|voice|lens|store|ads?)\b)|search|look\s+up|browse|internet|wikipedia|news|headlines?|sensex|nifty|bitcoin|crypto|stock\s+market|share\s+market|exchange\s+rate|gold\s+rate|silver\s+rate|price|prices|vilai|rate|dam|score|scores|match\s+result|election|results?|links?|websites?|official\s+site|site)\b/iu],
   // "search google scholar and youtube for physics videos" is a web search, even when the query
   // mentions videos; a play command or local-folder target in the same sentence does not belong to web.
-  ['web', 'web-search-verb', 3.0, /\b(?:search|google(?!\s+(?:sheet|sheets|doc|docs|document|documents|drive|classroom|forms?|slides?|maps|translate|meet|gmail|calendar|photos|keep|chrome|apps?\s+script|pay|play|workspace|home|assistant|one|fi|voice|lens|store|ads?)\b)|browse|look\s+up)\b(?![\s\S]*\b(?:play|chalao|bajao|sunao|shonao|gaana|song|my\s+(?:pc|laptop|computer|hard\s+disk|files?|setup\s+files?|desktop|downloads|documents|pictures|videos)|on\s+(?:pictures|desktop|downloads|documents|videos))\b)/iu],
+  ['web', 'web-search-verb', 3.0, /(?<!\b(?:ok|okay|hi|hey)\s+)\b(?:search|google(?!\s+(?:sheet|sheets|doc|docs|document|documents|drive|classroom|forms?|slides?|maps|translate|meet|gmail|calendar|photos|keep|chrome|apps?\s+script|pay|play|workspace|home|assistant|one|fi|voice|lens|store|ads?)\b)|browse|look\s+up)\b(?![\s\S]*\b(?:play|chalao|bajao|sunao|shonao|gaana|song|my\s+(?:pc|laptop|computer|hard\s+disk|files?|setup\s+files?|desktop|downloads|documents|pictures|videos)|on\s+(?:pictures|desktop|downloads|documents|videos))\b)/iu],
   ['web', 'web-url', 3.8, /https?:\/\/[^\s<>"']+/iu],
   ['web', 'web-live', 2.2, /\b(?:today|aaj|aja|inniku|abhi|right\s+now|nowadays|current|currently|latest|live|recent|ekhon|this\s+week|this\s+month|yesterday|kal\s+ka)\b/iu],
   ['web', 'web-question', 1.8, /\b(?:kitna|kitne|koto|kemon|how\s+much|who\s+won|kaun\s+jeeta|kab\s+hai|kobe|kobe\s+hobe|date\s+ki|date\s+kya|ghoshona|result\s+kya|vilai\s+enna)\b/iu],
@@ -77,7 +77,10 @@ const CUES = [
   ['screen', 'camera-capture', 4.6, /\b(?:webcam|web\s?cam|take\s+a\s+(?:photo|picture|selfie)(?:\s+(?:with|from|on|using))?\s+(?:my\s+|the\s+)?(?:webcam|camera)|open\s+(?:the\s+)?camera(?:\s+app)?)\b/iu],
 
   // ---------- device ----------
-  // The network knows these orders by itself. Loose words for them did harm: "what is a battery made of" is no order.
+  // Explicit native device-control orders (volume, mute, brightness, wifi, bluetooth, dark mode),
+  // even when phrased as "open settings and turn off wifi". Guarded against info/paper/web-app queries.
+  ['device', 'device-toggle', 7.4, /(?<!\b(?:make|build|create|design|develop|code|write|papers?|research|studies)\s+(?:a\s+|an\s+|me\s+|on\s+|about\s+)?)\b(?:(?:turn|switch|toggle|put|set)\s+(?:on|off)?\s*(?:the\s+|my\s+)?(?:wi-?fi|bluetooth|dark\s*mode|light\s*mode|mute|unmute|brightness|volume|sound)|(?:wi-?fi|bluetooth|dark\s*mode|light\s*mode|brightness|volume|sound)\s+(?:(?:on|off)(?!\s+(?:\d|the\b|my\b|this\b|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan\w*|feb\w*|mar\w*|apr\w*|may\b|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*))|up|down|to\s+\d|at\s+\d|full|max|min|toggle|band\s+kar|chalu\s+kar|bondho\s+kor|chalu\s+kor)|(?:mute|unmute)\s+(?:the\s+|my\s+)?(?:laptop|pc|computer|desktop|speakers?|audio|sound|volume|music|song|media))\b(?!.*\b(?:whatsapp|group|papers?|security|page|website|app|how\s+does|what\s+is|why\s+does)\b)/iu],
+  ['device', 'device-toggle', 7.4, /(?:ওয়াইফাই|ব্লুটুথ|ডার্ক\s*মোড|ব্রাইটনেস|ভলিউম|সাউন্ড|আওয়াজ|মিউট|আনমিউট|সঙ্গীত|সঙ্গীতটা|গানটা).{0,36}(?:বন্ধ\s*কর|চালু\s*কর|অফ\s*কর|অন\s*কর|বাড়া|কমা|ফুল|মিউট|আনমিউট|কম\s*কর|বদলা)|(?:वाईफाई|वाई-फाई|ब्लूटूथ|डार्क\s*मोड|ब्राइटनेस|वॉल्यूम|आवाज़|आवाज|साउंड|मात्रा|म्यूट|अनम्यूट).{0,36}(?:बंद\s*कर|चालू\s*कर|ऑफ़\s*कर|ऑन\s*कर|बढ़ा|कम\s*कर|घटा|फुल|म्यूट|अनम्यूट|बदल)/u],
   // Only when the sentence is nothing but the order ("ideas for my next video" is none), and more than the two cues for play together ("agla gaana lagao").
   ['device', 'device-media', 10, /^\W*(?:(?:please|pls|hey|ok(?:ay)?|now|just|abhi|zara|ekhon|karjak|bolbhai|(?:can|could)\s+you)\W+)*(?:(?:play\s*\/?\s*pause|pause|resume|stop|(?:(?:play|skip\s+to|go\s+to)\s+)?(?:the\s+)?(?:next|previous|prev)|skip)\s+(?:(?:the|this|my)\s+)?(?:music|songs?|video|track|playback|media|audio)|(?:music|song|video|gaana|gana|gaan)(?:\s*ta)?\s+(?:ko\s+)?(?:roko|rok\s+do|(?:band|pause|stop)\s+(?:karo|kar\s+do)|bondho\s+(?:koro|kore\s+dao)|thamao|thamiye\s+dao)|(?:agla|agle|pichla|pichle|porer|ager)\s+(?:gaana|gana|gaan|song|video)(?:\s*ta)?(?:\s+(?:chalao|chala\s+do|lagao|laga\s+do|bajao|chaliye\s+dao|dao|do))?)(?:\W+(?:please|pls|now|abhi|ekhon|bhai|(?:on|in)\s+(?:my|the)\s+\w+))*\W*$/iu],
   ['device', 'device-media', 10, /^(?:(?:अगला|पिछला)\s+(?:गाना|वीडियो)(?:\s+(?:चला|लगा|बजा)\S*(?:\s+(?:दो|दीजिए))?)?|(?:गाना|गाने|म्यूजिक|वीडियो)\s+(?:को\s+)?(?:रोको|रोक\s+(?:दो|दीजिए)|बंद\s+(?:करो|कर\s+(?:दो|दीजिए)))|(?:পরের|আগের)\s+(?:গান|ভিডিও)(?:টা)?(?:\s+(?:চাল|লাগ|বাজ|দাও)\S*(?:\s+দাও)?)?|(?:গান|মিউজিক|ভিডিও)(?:টা)?\s+(?:থাম\S*(?:\s+দাও)?|বন্ধ\s*কর\S*(?:\s+দাও)?))[\s.!।]*$/u],
@@ -119,20 +122,21 @@ const CUES = [
   ['talk', 'talk-stable-knowledge', 7.0, /\b(?:what|who|when|where|why|how)\b[\s\S]{0,70}\b(?:capital\s+of|currency\s+of|president\s+of|prime\s+minister\s+of|population\s+of|area\s+of|tallest|longest|largest|smallest|deepest|highest|fastest|oldest|youngest|inventor\s+of|author\s+of|founder\s+of|meaning\s+of|definition\s+of|difference\s+between|photosynthesis|mitosis|gravity|speed\s+of\s+light|boiling\s+point|melting\s+point|world\s+war|independence\s+day|who\s+wrote|who\s+invented|who\s+discovered|how\s+does\s+[\p{L}\s-]{2,40}\s+work)\b/iu],
   ['talk', 'talk-greeting', 4.4, /^(?:hi+|hello+|hey+|yo|thanks?|thank\s+you|bye+|good\s+(?:morning|afternoon|evening|night)|how\s+are\s+you|what'?s\s+up|whats\s+up|sup)\b[\s!,.?]*$/iu],
   ['talk', 'talk-help', 4.4, /\bhelp\s+me\s+(?:think|decide|choose|plan|brainstorm|understand|figure\s+(?:it|this|that)?\s*out|reason)\b/iu],
-  ['talk', 'hi-talk', 2.8, /(?:मतलब|समझाओ|बताओ|बोलो|लिखो|कविता|कहानी|निबंध|पत्र|अनुवाद|सारांश)/u],
-  ['talk', 'bn-talk', 2.8, /(?:মতলব|মানে|বোঝাও|বলো|লেখো|গল্প|কবিতা|রচনা|প্রবন্ধ|চিঠি|অনুবাদ|সারাংশ)/u],
+  ['talk', 'hi-talk', 2.8, /(?:मतलब|समझाओ|बताओ|लिखो|कविता|कहानी|निबंध|पत्र|अनुवाद|सारांश)/u],
+  ['talk', 'bn-talk', 2.8, /(?:মতলব|মানে|বোঝাও|লেখো|গল্প|কবিতা|রচনা|প্রবন্ধ|চিঠি|অনুবাদ|সারাংশ)/u],
 
   // ---------- calc ----------
   // Arithmetic symbols count only in math shapes (a number with %, or numbers joined by an operator),
   // so slashes in URLs and prepositions like "into French" do not turn a request into a calculation.
-  ['calc', 'calc-formula', 4.2, /\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*[+*/=×÷]\s*[-+]?\d+|(?:\b(?:calculate|compute|solve|evaluate|percent(?:age)?|pratishat|interest|emi|average|mean|median|sum\s+of|square\s+root|sqrt|factorial|multiply|divide|kitna\s+hoga|din\s+baad|days?\s+(?:between|after|from|until))\b)|(?:प्रतिशत|ब्याज|औसत|वर्गमूल|শতাংশ|সুদ|গড়|বর্গমূল)/iu],
-  ['calc', 'calc-date-math', 6.6, /\b(?:din|dinon)\s+(?:baad|pehle|pahle)\b|(?:\d+\s*)?(?:दिन|দিন)\s*(?:बाद|पहले|পরে|আগে)/iu],
-  ['calc', 'calc-arith', 3.2, /\b(?:jog|biyog|guna|bhag|gun\s+karo|bhag\s+karo|hisab|hisaab)\b|\b\d+\s*(?:plus|minus|times|into)\s*\d+\b|(?:जोड़|गुणा|भाग)|(?:যোগ|গুণ|ভাগ)/iu],
+  ['calc', 'calc-formula', 4.2, /\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*[+*/=×÷]\s*[-+]?\d+|(?:\b(?:calculate|compute|solve|evaluate|percent(?:age)?|pratishat|interest|emi|average|mean|median|sum\s+of|square\s+root|sqrt|factorial|multiply|divide|kitna\s+hoga|days?\s+(?:between|after|from|until))\b)|(?:प्रतिशत|ब्याज|औसत|वर्गमूल|শতাংশ|সুদ|গড়|বর্গমূল)/iu],
+  ['calc', 'calc-date-math', 6.6, /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|sixty|ninety|ek|do|teen|char|paanch|das|bees|tees|ek\s+saptah)\s+(?:din|dinon|days?)\s+(?:baad|pehle|pahle|after|before|from)\b|(?:(?:\d+|[०-९]+|[০-৯]+)\s*)(?:दिन|দিন)\s*(?:बाद|पहले|পরে|আগে)/iu],
+  ['calc', 'calc-arith', 3.2, /\b(?:jog|biyog|guna|bhag|gun\s+karo|bhag\s+karo|hisab|hisaab)\b|\b\d+\s*(?:plus|minus|times|into)\s*\d+\b/iu],
+  ['calc', 'calc-arith-indic', 3.2, /(?<![\p{L}\p{M}])(?:जोड़|गुणा|भाग|যোগ|গুণ|ভাগ)(?![\p{L}\p{M}])/u],
 
   // ---------- remind ----------
   ['remind', 'remind-en', 4.2, /\b(?:remind\s+me|reminder|set\s+(?:a\s+)?reminder|create\s+(?:a\s+)?schedule|schedule\s+(?:a|an|my|this)|dont\s+let\s+me\s+forget|don'?t\s+let\s+me\s+forget|i\s+must\s+not\s+forget|wake\s+me\s+up|every\s+(?:day|morning|evening|night|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|daily|weekly|monthly|each\s+day|tomorrow\s+(?:at|morning|evening)|today\s+(?:at|evening)|tonight\s+at|in\s+\d+\s+(?:minutes?|hours?|days?)|roz|roj|protidin|proti\s+(?:din|sokal|bikel|rat|sombar|mongolbar|budhbar|brihospotibar|shukrobar|shonibar|robibar)|har\s+(?:din|subah|shaam|raat|somvar|ravivar|mangalvar|budhvar|guruvar|shukravar|shanivar|itvar)|kal\s+(?:subah|shaam|raat|morning|evening)|yaad\s+dilao|yaad\s+dilana|yaad\s+dila|mone\s+koriye\s+(?:dio|debe|dao))\b/iu],
   ['remind', 'remind-bn', 4.2, /(?:প্রতি\s+(?:দিন|সকাল|বিকেল|রাত|সপ্তাহ|মাস|রবিবার|সোমবার|মঙ্গলবার|বুধবার|বৃহস্পতিবার|শুক্রবার|শনিবার)|রোজ|প্রতিদিন|মনে\s*করিয়ে\s*দিও|মনে\s*করিয়ে\s*দিবে|মনে\s*করিয়ে\s*দেবে|রিমাইন্ডার|সময়\s*মতো)/u],
-  ['remind', 'remind-hi', 4.2, /(?:हर\s+(?:दिन|सुबह|शाम|रात|हफ्ते|महीने|सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रविवार)|(?<![\p{L}\p{M}])(?:रोज़|रोज|प्रतिदिन)(?![\p{L}\p{M}])|याद\s*दिलाना|याद\s*दिलाओ|रिमाइंडर)/u],
+  ['remind', 'remind-hi', 4.2, /(?:हर\s+(?:दिन|सुबह|शाम|रात|हफ्ते|महीने|सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रविवार)|(?<![\p{L}\p{M}])(?:रोज़|रोज|प्रतिदिन)(?![\p{L}\p{M}])|याद\s*दिला(?:एं|ए|ना|ओ|दें|दो|दे|दीजिए)?|रिमाइंडर)/u],
 
   // ---------- remember ----------
   ['remember', 'remember-explicit', 4.2, /\b(?:remember\s+(?:that|this|my|me\b)|memorize|memorise|keep\s+(?:this\s+)?in\s+mind|save\s+(?:this|that|my\s+(?:roll|blood|address|shoe|anniversary|birthday))(?:\s+(?:to|in)\s+memory)?|store\s+(?:this|that|my\s+)|note\s+(?:this|that)\s+down|note\s+down|my\s+name\s+is|call\s+me|i\s+prefer|i\s+am\s+allergic|i'?m\s+allergic|my\s+favou?rite|yaad\s+rakho|yaad\s+rakhna|yaad\s+rahe|mujhe\s+yaad|mera\s+naam|meri\s+pasand|mujhe\s+pasand|mone\s+(?:rekho|rakhbe|rakho)|dhyan\s+rakhna)\b/iu],
@@ -173,8 +177,10 @@ export function rulePosterior(text) {
     return { top: 'other', score: 0, margin: 0, scores, raw, cues: [], active: false };
   }
   const lower = clean.toLowerCase();
+  const hasIndicDigits = /[\d০-৯०-९]/u.test(clean);
   for (const [kind, name, weight, re] of CUES) {
     if (!cachedKinds.includes(kind)) continue;
+    if (name === 'calc-arith-indic' && !hasIndicDigits) continue;
     if (re.test(clean) || re.test(lower)) {
       raw[kind] += weight;
       cues.push({ kind, name, weight });
@@ -185,12 +191,13 @@ export function rulePosterior(text) {
     return { top: 'other', score: 0, margin: 0, scores, raw, cues, active: false, strong: false };
   }
   const names = new Set(cues.map((c) => c.name));
+  const hasRemind = names.has('remind-en') || names.has('remind-hi') || names.has('remind-bn');
+  const hasAccountMsg = /\b(?:post\s+(?:a\s+)?(?:new\s+)?status|tweet|email\s+\w+|send\s+(?:an?\s+)?email|whatsapp\s+\w+|dm\s+\w+)\b/iu.test(clean);
   const weatherBlocked =
+    hasAccountMsg ||
     names.has('build-request') ||
     names.has('translate-request') ||
-    names.has('remind-en') ||
-    names.has('remind-hi') ||
-    names.has('remind-bn') ||
+    hasRemind ||
     names.has('research-paper') ||
     names.has('paper-word') ||
     names.has('research-word') ||
@@ -202,8 +209,30 @@ export function rulePosterior(text) {
     names.has('hi-doc') ||
     names.has('bn-doc');
   if (weatherBlocked && raw.weather > 0) raw.weather *= 0.2;
+  // Reminder phrases like "1 day before my anniversary, remind me" are reminders, not date math.
+  if (hasRemind && raw.calc > 0) raw.calc *= 0.15;
+  // Relative percent changes to volume/sound/brightness are device controls, not arithmetic.
+  const hasDeviceWord = /\b(?:volume|sound|audio|speaker|mute|unmute|brightness|backlight|wi-?fi|bluetooth|dark\s*mode|light\s*mode)\b|(?:वॉल्यूम|आवाज़|आवाज|साउंड|मात्रा|ब्राइटनेस|म्यूट|वाईफाई|ওয়াইফাই|ব্লুটুথ|ভলিউম|সাউন্ড|ব্রাইটনেস|মিউট)/iu.test(clean);
+  const hasMathOp = /\b(?:gst|emi|interest|tax|discount|profit|loss|average|mean|median|sum|ratio|square|root|solve|calculate|compute)\b|[+*/=×÷]/iu.test(clean);
+  if (hasDeviceWord && !hasMathOp && raw.calc > 0) raw.calc *= 0.15;
+  const deviceBlocked =
+    hasRemind ||
+    names.has('build-request') ||
+    (names.has('build-verb') && /\b(?:page|site|website|app|ui|button|switch|component|feature|html|css|react|script|code|extension|widget)\b/iu.test(clean)) ||
+    names.has('research-paper') ||
+    names.has('paper-word') ||
+    names.has('research-word') ||
+    names.has('hi-paper') ||
+    names.has('bn-paper');
+  if (deviceBlocked && names.has('device-toggle') && raw.device > 0) raw.device *= 0.12;
+  if (names.has('device-toggle') && !deviceBlocked && raw.device > 0) {
+    // Device-setting toggle overrides incidental "open settings" (screen) or "music/audio" (play) nouns.
+    if (raw.screen > 0) raw.screen *= 0.2;
+    if (raw.play > 0 && !names.has('play-en')) raw.play *= 0.25;
+  }
+  const hasDateMath = names.has('calc-date-math') && !hasRemind && !hasDeviceWord;
   const strong =
-    names.has('calc-date-math') ||
+    hasDateMath ||
     names.has('my-device-file') ||
     names.has('talk-stable-knowledge') ||
     names.has('translate-request') ||
@@ -214,6 +243,7 @@ export function rulePosterior(text) {
     names.has('song-id-bn') ||
     names.has('uninstall-app') ||
     names.has('camera-capture') ||
+    (names.has('device-toggle') && !deviceBlocked) ||
     names.has('device-media') ||
     ((names.has('weather-explicit') || names.has('weather-hi') || names.has('weather-bn')) && !weatherBlocked) ||
     (names.has('build-request') && names.has('build-verb'));
@@ -232,7 +262,8 @@ export function rulePosterior(text) {
   const top = ranked[0][0];
   const score = ranked[0][1];
   const second = ranked[1]?.[1] ?? 0;
-  return { top, score, margin: score - second, scores, raw, cues, active: true, strong };
+  const topCueCount = cues.filter((c) => c.kind === top).length;
+  return { top, score, margin: score - second, topCueCount, scores, raw, cues, active: true, strong };
 }
 
 /** Convenience: top rule kind (or 'other') and whether any rule fired. */

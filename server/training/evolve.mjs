@@ -237,15 +237,16 @@ export async function deployCandidate({
   };
 }
 
-// Warm-start search pools: gentle mutation + low LR + CosFace margin + EMA + EWC keeps champion knowledge while improving it.
-const noisePool = [0, 0.004, 0.008, 0.012, 0.002, 0.006];
-const lrPool = [0.0028, 0.0022, 0.0034, 0.0018, 0.0025, 0.0030];
-const embPool = [2.2, 1.8, 2.5, 1.6, 2.0, 2.4];
-const hardPool = [0.10, 0.14, 0.06, 0.16, 0.08, 0.12];
-const dropPool = [0.42, 0.48, 0.38, 0.46, 0.44, 0.40];
-const ewcPool = [0.035, 0.025, 0.045, 0.020, 0.030, 0.040];
-const marginPool = [0.08, 0.12, 0.06, 0.10, 0.14, 0.08];
-const emaPool = [0.992, 0.994, 0.990, 0.995, 0.992, 0.988];
+// Warm-start search pools: mix ultra-gentle polish (for NLL/ECE calibration gains) with gentle mutation + EWC exploration.
+const noisePool = [0, 0.002, 0.004, 0, 0.001, 0.006];
+const lrPool = [0.0006, 0.0012, 0.0020, 0.0009, 0.0016, 0.0026];
+const embPool = [1.4, 1.8, 2.2, 1.2, 1.6, 2.0];
+const hardPool = [0.06, 0.10, 0.14, 0.04, 0.08, 0.12];
+const dropPool = [0.36, 0.42, 0.46, 0.34, 0.40, 0.44];
+const ewcPool = [0.06, 0.04, 0.03, 0.08, 0.05, 0.025];
+const marginPool = [0.06, 0.08, 0.10, 0.05, 0.08, 0.12];
+const emaPool = [0.994, 0.992, 0.990, 0.996, 0.994, 0.992];
+const smoothPool = [0.03, 0.04, 0.05, 0.02, 0.04, 0.05];
 
 export function scoreOf(m) {
   if (!m?.tests) return -Infinity;
@@ -255,18 +256,21 @@ export function scoreOf(m) {
   const rtCheck = rt.check?.accuracy ?? pureCheck;
   const rtTest = rt.tests?.accuracy ?? pureTest;
   const theirs = m.theirs?.accuracy ?? pureCheck;
+  const rtTheirs = rt.theirs?.accuracy ?? theirs;
   const accuracy =
-    pureCheck * 0.22 + pureTest * 0.24 + rtCheck * 0.2 + rtTest * 0.24 + theirs * 0.1;
+    pureCheck * 0.18 + pureTest * 0.2 + rtCheck * 0.18 + rtTest * 0.2 + theirs * 0.12 + rtTheirs * 0.12;
   const nll =
-    (m.check?.nll ?? m.tests.nll) * 0.3 +
-    m.tests.nll * 0.3 +
+    (m.check?.nll ?? m.tests.nll) * 0.25 +
+    m.tests.nll * 0.25 +
     (rt.check?.nll ?? m.check?.nll ?? m.tests.nll) * 0.2 +
-    (rt.tests?.nll ?? m.tests.nll) * 0.2;
+    (rt.tests?.nll ?? m.tests.nll) * 0.15 +
+    (rt.theirs?.nll ?? m.theirs?.nll ?? m.check?.nll ?? m.tests.nll) * 0.15;
   const ece =
-    (m.check?.ece ?? m.tests.ece) * 0.3 +
-    m.tests.ece * 0.3 +
+    (m.check?.ece ?? m.tests.ece) * 0.25 +
+    m.tests.ece * 0.25 +
     (rt.check?.ece ?? m.check?.ece ?? m.tests.ece) * 0.2 +
-    (rt.tests?.ece ?? m.tests.ece) * 0.2;
+    (rt.tests?.ece ?? m.tests.ece) * 0.15 +
+    (rt.theirs?.ece ?? m.theirs?.ece ?? m.check?.ece ?? m.tests.ece) * 0.15;
   // Penalize overconfidence on unseen OOD languages so the network stays calibrated and humble.
   const oodExcess = Math.max(0, (m.ood?.maxSure ?? 0) - 0.52);
   return Number((accuracy - nll * 0.08 - ece * 0.05 - oodExcess * 0.25).toFixed(6));
@@ -545,7 +549,7 @@ async function runEvolution() {
         outFile: path.join(lineageDir, `gen${gen}_cand${i}.bin`),
         batch: 32,
         gamma: 1.5,
-        smooth: 0.05,
+        smooth: smoothPool[i % smoothPool.length],
         weightDecay: 2e-4,
       });
     }
@@ -611,6 +615,9 @@ async function runEvolution() {
       }
       if (br.tests && cr.tests && br.tests.accuracy < cr.tests.accuracy - 0.02) {
         return `runtime test.tsv regressed (${br.tests.accuracy.toFixed(4)} < ${cr.tests.accuracy.toFixed(4)} - 0.02)`;
+      }
+      if (br.theirs && cr.theirs && br.theirs.accuracy < cr.theirs.accuracy - 0.005) {
+        return `runtime MASSIVE regressed (${br.theirs.accuracy.toFixed(4)} < ${cr.theirs.accuracy.toFixed(4)} - 0.005)`;
       }
       return '';
     };
@@ -743,11 +750,15 @@ async function runEvolution() {
               check: r.metrics.check ? { accuracy: r.metrics.check.accuracy, nll: r.metrics.check.nll, ece: r.metrics.check.ece } : null,
               tests: { accuracy: r.metrics.tests.accuracy, nll: r.metrics.tests.nll, ece: r.metrics.tests.ece },
               ood: r.metrics.ood ? { maxSure: r.metrics.ood.maxSure, meanSure: r.metrics.ood.meanSure } : null,
+              theirs: r.metrics.theirs ? { accuracy: r.metrics.theirs.accuracy, nll: r.metrics.theirs.nll, ece: r.metrics.theirs.ece } : null,
               runtime: {
                 check: r.metrics.runtime?.check
                   ? { accuracy: r.metrics.runtime.check.accuracy, nll: r.metrics.runtime.check.nll, ece: r.metrics.runtime.check.ece }
                   : null,
                 tests: { accuracy: r.metrics.runtime.tests.accuracy, nll: r.metrics.runtime.tests.nll, ece: r.metrics.runtime.tests.ece },
+                theirs: r.metrics.runtime?.theirs
+                  ? { accuracy: r.metrics.runtime.theirs.accuracy, nll: r.metrics.runtime.theirs.nll, ece: r.metrics.runtime.theirs.ece }
+                  : null,
               },
             }
           : null,

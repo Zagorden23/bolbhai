@@ -638,8 +638,10 @@ function blendWithRules(neural, rules) {
   let ni = 0;
   for (let i = 1; i < neural.length; i += 1) if (neural[i] > neural[ni]) ni = i;
   const agree = rules.top === KINDS[ni];
+  const topCueCount = rules.topCueCount ?? (rules.cues?.filter((c) => c.kind === rules.top).length || 0);
   const sharp = Math.max(rules.score, rules.margin);
-  const alpha = Math.min(0.9, Math.max(0, ((sharp - 0.28) / 0.42) * 0.95));
+  const rawAlpha = Math.min(0.9, Math.max(0, ((sharp - 0.28) / 0.42) * 0.95));
+  const alpha = topCueCount >= 2 || rules.strong ? rawAlpha : Math.min(0.55, rawAlpha);
 
   if (agree) {
     // Agreeing weak rules never dilute an already confident neural posterior.
@@ -656,15 +658,20 @@ function blendWithRules(neural, rules) {
     return out.map((v) => v / (total || 1));
   }
 
-  // Only a strong cluster of disagreeing rule cues may overrule a genuinely uncertain neural posterior.
-  // Explicit structural constructions (e.g. "make ... ppt", "45 दिन बाद ...", "translate ...",
-  // "find the pdf ... on my laptop") may also correct a confidently wrong neural guess.
+  // Only explicit structural constructions or multi-cue clusters may overrule the neural posterior.
+  // A single ambiguous keyword (e.g. "music", "book", "google") must never hijack a confident prediction.
   const topNeural = neural[ni];
-  if (topNeural >= 0.9 && !rules.strong) return neural;
   if (rules.score < 0.5) return neural;
-  if (topNeural >= 0.78 && rules.score < 0.84) return neural;
-  if (topNeural >= 0.5 && rules.score < 0.62) return neural;
-  const a = Math.min(0.9, 0.72 + (rules.score - 0.5) * 0.6);
+  if (!rules.strong) {
+    if (topCueCount < 2) {
+      if (topNeural >= 0.42 || rules.score < 0.85) return neural;
+    } else {
+      if (topNeural >= 0.78 || rules.score < 0.72) return neural;
+    }
+  }
+  const a = rules.strong
+    ? Math.min(0.9, 0.74 + (rules.score - 0.5) * 0.5)
+    : Math.min(0.82, 0.58 + (rules.score - 0.5) * 0.5);
   const ruleSharp = sharpenRuleScores(rules, 2.2);
   let total = 0;
   const out = neural.map((p, i) => {

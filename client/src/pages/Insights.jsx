@@ -140,11 +140,33 @@ function Learned({ learned, onSetUp, onDismiss }) {
   const brain = cog?.brain || null;
   const leaders = Array.isArray(cog?.banditLeaders) ? cog.banditLeaders : [];
   const transitions = Array.isArray(cog?.topTransitions) ? cog.topTransitions : [];
+  const weakIntents = Array.isArray(cog?.weakIntents) ? cog.weakIntents : [];
+  const DIAG_LABELS = {
+    tool_failure: 'tool errors',
+    dead_link: 'dead links',
+    loop: 'repeats',
+    incomplete: 'step limit',
+    user_reject: 'bad ratings',
+    slipped: 'bad tool calls',
+    escalated: 'escalations',
+    corrected: 'self-corrections',
+  };
+  const weakSummary = weakIntents.map((w) => {
+    const reasons = Object.entries(w.diag || {})
+      .filter(([, n]) => n > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([k, n]) => `${n} ${DIAG_LABELS[k] || k.replaceAll('_', ' ')}`)
+      .join(', ');
+    return `${w.kind} (${Math.round(num(w.reliability) * 100)}%${reasons ? `: ${reasons}` : ''})`;
+  });
   const facts = [
     orders > 0 && `From ${amount(orders, ['order', 'orders'])} of yours, BolBhai learned what you mean and which way works.`,
     brain?.totalMemories > 0 &&
       `Bi-hemispheric memory links ${amount(brain.totalMemories, ['engram', 'engrams'])} (${brain.leftCount} Left analytical, ${brain.rightCount} Right holistic${brain.bilateralCount ? `, ${brain.bilateralCount} Bilateral` : ''}) across ${amount(brain.totalSynapses, ['synapse', 'synapses'])} and ${amount(brain.callosalBridges, ['Corpus Callosum bridge', 'Corpus Callosum bridges'])}${brain.totalStimulations ? ` (${amount(brain.totalStimulations, ['stimulation', 'stimulations'])})` : ''}.`,
     cog?.adaptations > 0 && `UnderstandNet v${cog.neuralVersion || 3} has adapted across ${amount(cog.adaptations, ['interaction', 'interactions'])} to predict your workflows faster.`,
+    weakSummary.length > 0 &&
+      `Auto mode is currently raising effort and adding self-checks on: ${weakSummary.join(', ')}.`,
     transitions.length > 0 && `Common follow-up flows learned: ${transitions.map((t) => `${t.from} → ${t.to}`).join(', ')}.`,
     leaders.length > 0 && `Top-performing AI models learned per task: ${leaders.slice(0, 3).map((l) => `${l.kind} (${l.leader})`).join(', ')}.`,
     habits.busyFrom != null && `You are usually busiest from ${hourLabel(habits.busyFrom)} to ${hourLabel((habits.busyFrom + 3) % 24)}.`,

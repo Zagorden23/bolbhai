@@ -299,6 +299,11 @@ in @app {make a new file|bold the first line|insert a table|draw a circle|open a
 {agla|pichla} {gaana|song|video} {lagao|chalao|laga do}
 {gaan|music|video} {ta |}{thamao|thamiye dao|bondho koro|pause koro}
 {porer|ager} {gaan|video} {ta |}{chalao|dao|lagao}
+{open settings and|go to settings and|open control panel and} {turn on|turn off|switch on|switch off|enable|disable|toggle} {wi-fi|wifi|bluetooth|dark mode|light mode|night light} {on @pc|}
+{settings|setting} {khol ke|kholkar|open karke} {wifi|bluetooth|dark mode|light mode} {on karo|off karo|band karo|chalu karo|band kar do|on kar do}
+{settings|setting} {khule|open kore} {wifi|bluetooth|dark mode|light mode} {on koro|off koro|bondho koro|chalu koro|bondho kore dao|on kore dao}
+{सेटिंग्स|सेटिंग} {खोलकर|खोल के} {वाईफाई|ब्लूटूथ|डार्क मोड|लाइट मोड} {बंद करो|चालू करो|ऑन करो|ऑफ करो|बंद कर दो|चालू कर दो}
+{আমার @pc এ |}{সেটিংস|সেটিং} {খুলে|ওপেন করে} {ব্লুটুথ|ডার্ক মোড|লাইট মোড|ব্রাইটনেস|সাউন্ড} {বন্ধ করো|চালু করো|কম করো|বাড়াও|অন করো|অফ করো|বন্ধ করে দাও}
 
 [myfiles]
 {find|locate|search for|look for|where is|where are} my @file {in|on} {@folder|@pc|my hard disk}
@@ -447,6 +452,8 @@ amar {phone|laptop|mobile|tv} {garam hoy keno|eto slow keno|charge hoy na keno|b
 {টেলিফোন|রেডিও|বাল্ব|কম্পিউটার|টেলিভিশন} {কে তৈরি করেন|কবে আবিষ্কার হয়|কে প্রথম বানান}
 {mere|hamare|apne} {agle|pichle|naye} {vlog|gaane|project|channel|reel|short film} {ke liye|ka} {ek |}{accha sa |}{naam|idea|caption|topic} {do|batao|socho}
 amar {porer|notun|ager} {vlog|gaan|project|channel|reel} {er jonno|er} {ekta |}{bhalo |}{naam|idea|caption|topic} {dao|bolo|bhabo}
+{kemon acho|bhalo acho|ki korcho|tumi ki ki kaj paro|amar sathe kotha bolo|tumi ki bangla bojho|tumi kon model}
+{kaise ho|tum kya kya kar sakte ho|mere sath baat karo|kya tum hindi samajhte ho|aap kaun ho|aapki kya capabilities hain}
 
 [calc]
 {what is|whats|calculate|compute|how much is|solve} {25 + 37|340 / 8|12 * 19|15% of 2400|7 to the power 5|the square root of 1764|99 - 47.5|3/4 + 5/6|45 percent of 900|2x + 5 = 17|the factorial of 12}
@@ -525,6 +532,17 @@ remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorro
 {yes|yeah|ok|okay|sure|no|nope|yes do it|go ahead|continue|carry on|do it|please do|not now|leave it|stop|cancel|wait|again|try again|once more}
 {the second one|the first link|that one|both|all of them|the last one|not this one|something else|another one|more|show more|@n more|next|skip this|previous one}
 {this is wrong|thats not what i asked|it does not work|the link is broken|you gave old ones|wrong answer|this is not correct|you did not do it|no it is not done|it did not change|nothing happened|still not done|stop clicking randomly|why did you stop|check again|fix this|you opened the wrong app|you clicked the next app|you opened chrome instead of youtube|that is not youtube|stop opening it in chrome browser|wrong icon clicked|wrong window opened}
+{you opened|it opened|you launched|you started} {the wrong|a different|@app instead of @taskbarapp} {app|window|browser|tab|icon|program}
+{thats not|that is not|this is not|it is not|not the} {the right |}@taskbarapp {app|window|icon|browser|tab|}
+{stop opening|dont open|never open} @taskbarapp {in|inside|with} {chrome|edge|firefox|the browser|brave}
+{wrong|incorrect|different} {app|icon|button|window|tab|setting|folder} {opened|clicked|selected|changed|was opened}
+{aapne|tumne} {galat|doosra} {@app|app|icon|browser|window} {khol diya|click kar diya|chaloo kar diya}
+{ye|yeh} @taskbarapp {nahi hai|app nahi hai|nahi khula}
+{आपने|तुमने} {गलत|दूसरा} {ऐप|आइकन|ब्राउज़र|विंडो} {खोल दिया|क्लिक कर दिया}
+{tumi |}{bhul|onno} {@app|app|icon|browser|window} {khulecho|khule diyecho|click korecho}
+{eta|eita} @taskbarapp {noy|na|app noy}
+{তুমি |}{ভুল|অন্য} {অ্যাপ|আইকন|ব্রাউজার|উইন্ডো} {খুলেছ|খুলে ফেলেছ|ক্লিক করেছ|ক্লিক করে দিয়েছ}
+{এটা|ওটা} {সঠিক অ্যাপ নয়|আমার বলা অ্যাপ নয়|আলাদা অ্যাপ|ভুল উইন্ডো}
 {what|why|how|really|are you sure|what do you mean|what happened|is it done|done|finished|and then|so what now|anything else|go on}
 {make it|change it to|do it} {shorter|longer|bigger|simpler|cleaner|darker|lighter|in blue|in hindi|in bengali|in english|step by step|as a table|with bullet points}
 {only|just} {the first @n|the top @n|from @year|since @year|from @pub|without ads|with links|the summary|part 2|page 3|the second point}
