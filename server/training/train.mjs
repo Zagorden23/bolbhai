@@ -17,7 +17,8 @@ import {
 } from './engine.mjs';
 
 const here = (name) => new URL(name, import.meta.url);
-const PER_LINE = Number(process.env.PER_LINE || 110);
+const PER_LINE = Number(process.env.PER_LINE || 120);
+const OOD_CAP = process.env.OOD_CAP === '0' ? null : Number(process.env.OOD_CAP || 0.52);
 const WARM = Boolean(process.env.INIT);
 const ROUNDS = Number(process.env.ROUNDS || (WARM ? 5 : 14));
 const SEED = Number(process.env.SEED || 11);
@@ -70,9 +71,9 @@ const { net: trained } = trainNet(net, learn, {
   onEpoch: process.env.VERBOSE ? (e) => console.log(`  epoch ${e.round}/${ROUNDS}: loss ${e.loss.toFixed(3)}, hard ${e.hard}, ${e.elapsedMs}ms`) : null,
 });
 
-const calib = calibrateTemperature(trained, check.length ? check : tests);
-if (trained.proto) console.log(`calibrated temperature: ${calib.toFixed(2)}`);
 const packedNet = quantized(trained);
+const calib = calibrateTemperature(packedNet, check.length ? check : tests, { maxOodSure: OOD_CAP });
+if (packedNet.proto) console.log(`calibrated temperature: ${calib.toFixed(2)}`);
 if (check.length) {
   reportSet(packedNet, check, 'Lines it never saw (pure neural)');
   reportRuntimeSet(packedNet, check, 'Lines it never saw (runtime + rules)');

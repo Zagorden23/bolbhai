@@ -67,11 +67,23 @@ try {
     ewc,
   });
   const calibrationSet = data.check.length ? data.check : data.tests;
-  const temperature = calibrateTemperature(trained, calibrationSet);
   const qnet = quantized(trained);
+  const oodCap = cfg.oodCap ?? null;
+  const temperature = calibrateTemperature(qnet, calibrationSet, { maxOodSure: oodCap });
   const artifact = pack(qnet);
   fs.mkdirSync(path.dirname(cfg.outFile), { recursive: true });
-  fs.writeFileSync(cfg.outFile, artifact);
+  const tmpOut = `${cfg.outFile}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(tmpOut, artifact);
+    fs.renameSync(tmpOut, cfg.outFile);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpOut, { force: true });
+    } catch {
+      /* best-effort cleanup */
+    }
+    throw err;
+  }
 
   const check = summarize(data.check.length ? evaluateNet(qnet, data.check) : null);
   const theirs = summarize(data.theirs.length ? evaluateNet(qnet, data.theirs) : null);
@@ -107,6 +119,7 @@ try {
       noise: cfg.noise,
       hardMine: cfg.hardMine ?? 0.08,
       ewc,
+      oodCap,
       warm,
       parentFile: cfg.parentFile || null,
     },

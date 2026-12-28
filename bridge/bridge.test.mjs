@@ -6,7 +6,8 @@ import path from 'node:path';
 import http from 'node:http';
 import { inflateSync } from 'node:zlib';
 import { androidBackend, androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, parseControlsTsv, parseInstalledAppsTsv, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
-  changeablePath, connectionStore, isPrivateHostIp, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel } from './bolbhai-bridge.mjs';
+  changeablePath, connectionStore, isPrivateHostIp, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel, VERSION } from './bolbhai-bridge.mjs';
+import { runLiveChecks } from './live-check.mjs';
 
 test('an old command that the server refuses leaves the good saved connection alone', (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'bb-link-'));
@@ -1191,4 +1192,75 @@ test('bridge hardening: IPv6 SSRF parser, macOS -- separator, Android leading mi
   run.stop();
   const res = await run({ id: 's1', runId: 'r1', fresh: true, action: 'setting', setting: 'volume', value: 45 });
   assert.equal(res.settings[0].reached, true);
+});
+
+test('live-check: runs all 10 read-only checks without calling any mutating action or setting.set', async () => {
+  const mutated = [];
+  const failWrite = (name) => async () => {
+    mutated.push(name);
+    throw new Error(`read-only check called ${name}`);
+  };
+  const tbTsv = [
+    'Button\tStart\t10\t960\t30\t40\t\ttaskbar',
+    'Button\tYouTube pinned\t411\t960\t29\t40\t\ttaskbar',
+    'Button\tWhatsApp pinned\t440\t960\t29\t40\t\ttaskbar',
+  ].join('\n');
+  const appsTsv = [
+    'Notepad\tshell:AppsFolder\\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App',
+    'Calculator\tshell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App',
+    'Settings\tshell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel',
+  ].join('\n');
+  const installedTsv = 'Notepad\tMicrosoft\t11.0\tStore\nGit\tGit\t2.47\tControlPanel';
+  const native = {
+    async call(line) {
+      if (line === 'apps') return Buffer.from(appsTsv).toString('base64');
+      if (line === 'taskbar') return Buffer.from(tbTsv).toString('base64');
+      if (line.startsWith('findui ')) return Buffer.from('Button\tStart\t10\t960\t30\t40\t\ttaskbar').toString('base64');
+      if (line.startsWith('installed_apps ')) return Buffer.from(installedTsv).toString('base64');
+      if (line === 'focus') return `Code\t${Buffer.from('bolbhai - Visual Studio Code').toString('base64')}`;
+      if (line === 'geo') return '22.57260 88.36390 120';
+      if (line.startsWith('shot ')) return '1280 800 /9j/';
+      if (line === 'setting volume') return '42';
+      if (line === 'setting mute') return 'off';
+      if (line === 'setting brightness') return '';
+      if (line === 'setting dark_mode') return 'on';
+      if (line === 'setting wifi') return 'on';
+      if (line === 'setting bluetooth') return 'off';
+      if (line === 'setting battery') return '95% plugged in';
+      mutated.push(line);
+      throw new Error(`unexpected native op: ${line}`);
+    },
+  };
+  const base = windowsBackend(native, { width: 1920, height: 1200, monitors: 1 });
+  const guarded = {
+    ...base,
+    move: failWrite('move'),
+    click: failWrite('click'),
+    drag: failWrite('drag'),
+    scroll: failWrite('scroll'),
+    type: failWrite('type'),
+    key: failWrite('key'),
+    open: failWrite('open'),
+    settings: Object.fromEntries(
+      Object.entries(base.settings).map(([k, h]) => [k, { ...(h.get ? { get: h.get } : {}), set: failWrite(`setting.set:${k}`) }]),
+    ),
+  };
+
+  const report = await runLiveChecks(guarded, { native, platform: 'win32' });
+  assert.equal(report.version, VERSION);
+  assert.equal(report.ok, true, JSON.stringify(report.checks));
+  assert.equal(report.passed, 10);
+  assert.equal(report.failed, 0);
+  assert.equal(report.skipped, 0);
+  assert.deepEqual(mutated, []);
+
+  // Broken screen & empty taskbar must fail loudly rather than passing silently.
+  const bad = await runLiveChecks({
+    ...guarded,
+    screen: { width: 0, height: 0 },
+    taskbar: async () => [],
+  }, { native, platform: 'win32' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.checks.find((c) => c.name === 'screen').ok, false);
+  assert.equal(bad.checks.find((c) => c.name === 'taskbar').ok, false);
 });

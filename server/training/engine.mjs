@@ -42,7 +42,7 @@ export function loadData({
   ordersPath = here('orders.txt'),
   testPath = here('test.tsv'),
   massiveFolder = null,
-  perLine = Number(process.env.PER_LINE || 110),
+  perLine = Number(process.env.PER_LINE || 120),
   all = false,
   seed = Number(process.env.DATA_SEED || 7),
 } = {}) {
@@ -776,8 +776,18 @@ export function evaluateOod(net, samples = OOD_SAMPLES) {
   };
 }
 
-/** Finds the softmax temperature >= 1 minimizing NLL on a held-out calibration set. */
-export function calibrateTemperature(net, set) {
+/**
+ * Finds the softmax temperature >= 1 minimizing NLL on a held-out calibration set.
+ * When `maxOodSure` is provided (e.g. 0.52), raises T up to `maxT` if needed so
+ * out-of-distribution confidence stays bounded (`evaluateOod(net).maxSure <= maxOodSure`).
+ */
+export function calibrateTemperature(net, set, {
+  maxOodSure = null,
+  oodSamples = OOD_SAMPLES,
+  minT = 1.0,
+  maxT = 2.6,
+  step = 0.05,
+} = {}) {
   if (!net?.proto || !set?.length) return net?.temperature || 1;
   const rawNet = { ...net, temperature: 1 };
   const samples = [];
@@ -788,12 +798,10 @@ export function calibrateTemperature(net, set) {
     samples.push({ right, logits: Array.from(fwd.logits) });
   }
   if (!samples.length) return 1;
-  let bestT = 1;
-  let bestNll = Infinity;
-  // Never sharpen past the trained temperature: on unseen languages/phrases a sharper softmax
-  // makes an unsure guess look confident enough to trigger a hint.
-  for (let ti = 100; ti <= 260; ti += 5) {
-    const T = ti / 100;
+  const start = Math.max(100, Math.round(minT * 100));
+  const end = Math.max(start, Math.round(maxT * 100));
+  const stride = Math.max(1, Math.round(step * 100));
+  const nllAt = (T) => {
     let nll = 0;
     for (const s of samples) {
       let mx = -Infinity;
@@ -805,9 +813,43 @@ export function calibrateTemperature(net, set) {
       for (const v of s.logits) sumExp += Math.exp(v / T - mx);
       nll -= s.logits[s.right] / T - mx - Math.log(sumExp);
     }
+    return nll;
+  };
+  let bestT = start / 100;
+  let bestNll = Infinity;
+  // Never sharpen past the trained temperature: on unseen languages/phrases a sharper softmax
+  // makes an unsure guess look confident enough to trigger a hint.
+  for (let ti = start; ti <= end; ti += stride) {
+    const T = ti / 100;
+    const nll = nllAt(T);
     if (nll < bestNll) {
       bestNll = nll;
       bestT = T;
+    }
+  }
+  if (maxOodSure != null && Number.isFinite(maxOodSure) && maxOodSure > 0) {
+    const oodMaxAt = (T) => evaluateOod({ ...net, temperature: T }, oodSamples).maxSure;
+    const startOod = oodMaxAt(bestT);
+    if (startOod > maxOodSure) {
+      let fallbackT = bestT;
+      let fallbackOod = startOod;
+      let fallbackNll = bestNll;
+      let cappedT = null;
+      for (let ti = Math.round(bestT * 100) + stride; ti <= end; ti += stride) {
+        const T = ti / 100;
+        const oodMax = oodMaxAt(T);
+        if (oodMax <= maxOodSure) {
+          cappedT = T;
+          break;
+        }
+        const nll = nllAt(T);
+        if (oodMax < fallbackOod - 1e-6 || (Math.abs(oodMax - fallbackOod) <= 1e-6 && nll < fallbackNll)) {
+          fallbackOod = oodMax;
+          fallbackNll = nll;
+          fallbackT = T;
+        }
+      }
+      bestT = cappedT ?? fallbackT;
     }
   }
   net.temperature = bestT;

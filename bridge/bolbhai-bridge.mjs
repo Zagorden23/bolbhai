@@ -3423,6 +3423,8 @@ async function main() {
   }
 }
 
+export { VERSION };
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((err) => {
     console.error(err.message);
