@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import { isProd } from '../config.js';
+import { isProd, OPENROUTER_API_KEY } from '../config.js';
 import { requireAuth } from '../middleware/auth.js';
 import { connectionStatus, finishConnect, startConnect } from '../services/openRouter.js';
+import { findModel } from '../services/providers.js';
 import { asyncHandler } from '../utils/validate.js';
 import { log } from '../utils/logger.js';
 
@@ -50,6 +51,9 @@ openRouterRouter.delete(
   '/',
   asyncHandler(async (req, res) => {
     req.user.openRouterKey = undefined;
+    if (!OPENROUTER_API_KEY && findModel(req.user.prefs?.defaultModel)?.provider === 'openrouter') {
+      req.user.prefs.defaultModel = '';
+    }
     await req.user.save();
     res.json({ user: req.user.toPublic() });
   }),

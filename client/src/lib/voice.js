@@ -191,7 +191,8 @@ export function startDictation(on) {
         end();
         return;
       }
-      const { text } = await api.post('/voice/transcribe', { audio: toBase64(wavOf(trimmed)) });
+      const languages = [...new Set((navigator.languages || [navigator.language || '']).map((l) => String(l || '').split('-')[0].toLowerCase()).filter(Boolean))].slice(0, 6);
+      const { text } = await api.post('/voice/transcribe', { audio: toBase64(wavOf(trimmed)), languages });
       if (ended) return;
       if (text) on.text(text);
       end(text ? '' : 'I did not hear any words. Please try again a little closer to the microphone.');

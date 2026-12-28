@@ -134,6 +134,7 @@ test('Live Voice exposes identify_song, get_weather, find_ui/installed_apps guid
   assert.ok(decls.some((f) => f.name === 'get_weather'), 'get_weather must be registered in Live Voice');
   const computerDecl = decls.find((f) => f.name === 'computer');
   const actionEnum = computerDecl.parameters.properties.steps.items.properties.action.enum;
+  assert.ok(actionEnum.includes('taskbar'));
   assert.ok(actionEnum.includes('find_ui'));
   assert.ok(actionEnum.includes('installed_apps'));
   const { setting, value, change } = computerDecl.parameters.properties.steps.items.properties;

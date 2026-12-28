@@ -133,7 +133,10 @@ voiceRouter.post(
   '/transcribe',
   perUser(60, 'Too many voice messages. Please wait a few minutes.'),
   asyncHandler(async (req, res) => {
-    res.json({ text: await transcribe(req.body?.audio) });
+    const rawLangs = Array.isArray(req.body?.languages) ? req.body.languages : [];
+    const extra = rawLangs.map((l) => String(l || '').trim().toLowerCase().slice(0, 8)).filter((l) => /^[a-z]{2,3}$/.test(l));
+    const languages = [...new Set(['en', 'bn', 'hi', ...extra])];
+    res.json({ text: await transcribe(req.body?.audio, { languages }) });
   }),
 );
 

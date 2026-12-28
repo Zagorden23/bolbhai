@@ -302,7 +302,8 @@ const WAV_BASE64 = /^UklGR[A-Za-z0-9+/]+={0,2}$/;
 
 // Words a speech model would otherwise mishear (product names, Bengali/Hindi cues, common apps & artists).
 const VOCABULARY = [
-  'BolBhai', 'Karjak', 'Autopilot', 'YouTube', 'Spotify', 'Control Panel', 'Grok Bot', 'GrokBot',
+  'BolBhai', 'Karjak', 'Autopilot', 'YouTube', 'Spotify', 'WhatsApp', 'Google Chrome', 'Microsoft Edge',
+  'Visual Studio Code', 'File Explorer', 'Control Panel', 'Taskbar', 'Grok Bot', 'GrokBot', 'Stitch', 'Zoom', 'Discord',
   'Kolkata', 'Barasat', 'Howrah', 'Siliguri', 'Salt Lake', 'Durgapur', 'Kalyani', 'Bengali', 'Bangla',
   'abohawa', 'mausam', 'gaana', 'gaan', 'Arijit Singh', 'Anupam Roy', 'Rabindra Sangeet', 'Shreya Ghoshal',
 ];
