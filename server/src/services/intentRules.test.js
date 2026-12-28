@@ -103,6 +103,10 @@ test('regression guards prevent cross-domain rule hijacks (air-quality papers, D
     ['email mom and ask how the weather is there', 'account'],
     ['एक दिन पहले मुझे याद दिलाएं मेरी कार बाकि है', 'remind'],
     ['वॉल्यूम को पैंतीस प्रतिशत में बदलें', 'device'],
+    ['এক দিন আগে আমাকে মনে করিয়ে দিও বিল জমা দিতে হবে', 'remind'],
+    ['tell me the weather in barcelona in two days from now', 'weather'],
+    ['post a quick update on twitter saying the weather looks lovely today', 'account'],
+    ['which track has the line we found love in a hopeless place', 'song_id'],
   ]) {
     const r = rulePosterior(text);
     assert.equal(r.active, true, text);
@@ -113,6 +117,8 @@ test('regression guards prevent cross-domain rule hijacks (air-quality papers, D
     'बैठक में भाग लेने वाले ग्राहकों पर शोध करें',
     'আমি কখনো কখনো মনোযোগ দিই',
     'বন্ধু আপনার ভালবাসার ইভেন্ট যোগ করছে',
+    'what does turbulence mean',
+    'মাসুদ হতে আমার কি কোনো নতুন ইমেইল আছে',
     'resume my audio book from karl pilkington',
     'ok google tweet what a jerk the owner is',
   ]) {

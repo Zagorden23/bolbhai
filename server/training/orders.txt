@@ -273,6 +273,7 @@ in @app {make a new file|bold the first line|insert a table|draw a circle|open a
 {check|what is|tell me|how much} {my |the |}{battery|battery level|battery percentage|charge}{ is left| right now| on @pc|}
 {is my|is the} {laptop|pc|device|phone} {charging|plugged in} {right now|and what is the battery|}
 {pause|resume|play pause|toggle} {the |}{music|song|video|media|playback|audio}
+{resume|continue|unpause} {playing |}{the |my |}{music|song|video|audio|playback|track}
 {next|skip|previous|prev} {song|track|music|video}
 {lock} {my |the |}{pc|laptop|computer|screen|device|system}
 {open} {the |my |}{wifi|bluetooth|sound|audio|display|battery|power|storage|notifications|update|network|touchpad|mouse|language} settings{ on @pc|}
@@ -533,9 +534,12 @@ remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorro
 {the second one|the first link|that one|both|all of them|the last one|not this one|something else|another one|more|show more|@n more|next|skip this|previous one}
 {this is wrong|thats not what i asked|it does not work|the link is broken|you gave old ones|wrong answer|this is not correct|you did not do it|no it is not done|it did not change|nothing happened|still not done|stop clicking randomly|why did you stop|check again|fix this|you opened the wrong app|you clicked the next app|you opened chrome instead of youtube|that is not youtube|stop opening it in chrome browser|wrong icon clicked|wrong window opened}
 {you opened|it opened|you launched|you started} {the wrong|a different|@app instead of @taskbarapp} {app|window|browser|tab|icon|program}
-{thats not|that is not|this is not|it is not|not the} {the right |}@taskbarapp {app|window|icon|browser|tab|}
+{not that|wrong} @taskbarapp {icon|window|tab|app|}, {not what i meant|i meant another one|thats wrong}
+{i did not|i never|didnt} ask for {@app|that window|this browser|that icon}
+{thats not|that is not|this is not|it is not|not} {the right |}@taskbarapp {app|window|icon|browser|tab|}
 {stop opening|dont open|never open} @taskbarapp {in|inside|with} {chrome|edge|firefox|the browser|brave}
 {wrong|incorrect|different} {app|icon|button|window|tab|setting|folder} {opened|clicked|selected|changed|was opened}
+{nope|no}, {that is|thats|this is} {still |}not {the right |my |}@taskbarapp {app|window|icon|tab|}
 {aapne|tumne} {galat|doosra} {@app|app|icon|browser|window} {khol diya|click kar diya|chaloo kar diya}
 {ye|yeh} @taskbarapp {nahi hai|app nahi hai|nahi khula}
 {आपने|तुमने} {गलत|दूसरा} {ऐप|आइकन|ब्राउज़र|विंडो} {खोल दिया|क्लिक कर दिया}

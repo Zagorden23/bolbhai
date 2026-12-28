@@ -1,0 +1,67 @@
+# Strictly unseen adversarial multilingual benchmark (zero overlap with orders.txt or test.tsv).
+# Tests hard edge cases: pure complaints vs re-open orders, Indic homographs, wake-words,
+# settings+device toggles, percentage volume changes, audiobooks vs PDFs, multi-clause conflicts.
+papers	collect 6 peer-reviewed studies on solid state batteries published after 2023 with doi
+papers	২০২৫ সালের পর প্রকাশিত বায়ু দূষণ নিয়ে কয়েকটা জার্নাল পেপার দাও
+papers	ग्रीन हाइड्रोजन पर हाल के शोध पत्रों के लिंक दो
+file	find a clean printable pdf timetable template for semester exams
+file	class 11 physics optics handwritten revision notes pdf chahiye
+file	ক্লাস ১২ এর রসায়ন সাজেশন পিডিএফ ডাউনলোড করতে দাও
+play	put on some soft lo-fi instrumental study beats on youtube
+play	shreya ghoshal ke purane romantic gaane sunao
+play	হঠাৎ বৃষ্টি হলে রবীন্দ্রসঙ্গীত চালাও ইউটিউবে
+play	resume my audio book of dune chapter three
+song_id	which track has the line we found love in a hopeless place
+song_id	ei gaan tar asol naam ki mone ache na: ekhon onek raat
+song_id	ये कौन सा गाना है जिसकी लाइन है तू ही मेरी शब है
+weather	is there any chance of heavy rain near siliguri tonight
+weather	আগামীকাল সকালের দিকে বারাসাতে বৃষ্টি নামবে কি
+weather	क्या आज रात पुणे में तापमान गिरेगा
+web	compare current prices of flagship android phones in india right now
+web	সস্তা ভালো গেমিং মাউস ২০০০ টাকার মধ্যে দেখাও
+web	आज के सोने के भाव और निफ्टी का हाल बताओ
+web	show me street food festivals happening near jaipur this weekend
+screen	launch the discord desktop application, not the website in brave
+screen	check what apps are currently sitting on my windows taskbar
+screen	which pinned icon sits immediately to the right of notepad on taskbar
+screen	কন্ট্রোল প্যানেল থেকে পুরনো ভিএলসি সফটওয়্যারটা আনইনস্টল করো
+screen	ভুলটা ঠিক করো, ব্রাউজার না খুলে হোয়াটসঅ্যাপ ডেস্কটপ অ্যাপটা খোলো
+screen	टास्कबार पर क्रोम के बगल में कौन सा ऐप पिन है
+myfiles	locate my tax receipt pdf inside my documents folder on this laptop
+myfiles	আমার পিসির ডাউনলোড ফোল্ডার থেকে পুরনো ইনস্টলার ফাইলগুলো সরাও
+myfiles	लैपटॉप के डेस्कटॉप फोल्डर में कौन सी पीडीएफ फाइलें रखी हैं
+account	post a quick update on twitter saying the weather looks lovely today
+account	email my professor asking whether tomorrow's rain delays the lab
+account	ok google check if priya sent any unread message on instagram
+account	আমার জিমেল ইনবক্সে কলেজের নতুন নোটিশ এসেছে কিনা দেখো
+account	स्विगी से रात के खाने के लिए मसाला डोसा ऑर्डर कर दो
+build	build a single-page interactive expense tracker with a dark mode toggle
+build	একটা সহজ পোমোডোরো টাইমার ওয়েব অ্যাপ বানিয়ে দাও
+build	मेरी कॉफी शॉप के लिए एक सुंदर मेनू कार्ड डिजाइन करो
+talk	why do people say participating in meetings drains focus
+talk	আমি কখনো কখনো মনোযোগ দিয়ে পড়ি কিন্তু ভুলে যাই
+talk	बैठक में भाग लेने वाले नए कर्मचारियों के लिए एक स्वागत संदेश लिखो
+talk	what is the scientific difference between fission and fusion
+talk	translate please hold on a minute into spanish
+talk	tumi ki amake banglay shahajjo korte paro
+calc	how many days remain between 14 march and 29 september
+calc	3750 টাকার ১৮ শতাংশ জিএসটি কত টাকা হবে
+calc	चार हज़ार पर नौ प्रतिशत ब्याज दो साल में कितना बनेगा
+remind	two days before my flight next friday remind me to pack the charger
+remind	এক দিন আগে আমাকে মনে করিয়ে দিও বিল জমা দিতে হবে
+remind	अगले सोमवार सुबह आठ बजे मुझे दवा लेने की याद दिलाएं
+remember	keep in mind that I prefer concise tables over long essays
+remember	মনে রেখো আমি চা এর চেয়ে কফি বেশি পছন্দ করি
+remember	याद रखना कि मेरा लैपटॉप विंडोज 11 पर चलता है
+device	open windows settings and switch off wi-fi right now
+device	सिस्टम प्रेफरेंस में जाकर वाई-फाई तुरंत डिसेबल कर दो
+device	decrease the laptop speaker volume by twenty percent
+device	ভলিউমটা পঁয়ত্রিশ শতাংশে নামিয়ে দাও
+device	ম্যাজিক নয়, ডার্ক মোড চালু করে দাও
+device	pause the current video playback please
+other	nah, that is completely the wrong program, I didn't want slack
+other	wrong application opened, I did not ask for microsoft edge
+other	তুমি ভুল আইকনে ক্লিক করেছো, এটা ডিসকর্ড নয়
+other	आपने गलत विंडो खोल दी, यह नोटपैड नहीं है
+other	keep the same answer, just rewrite the second bullet shorter
+other	nahi yaar ye galat app khul gaya

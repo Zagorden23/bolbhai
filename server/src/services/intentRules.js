@@ -37,7 +37,7 @@ const CUES = [
   ['play', 'hi-play-verb', 2.8, /(?:चलाओ|चला\s*दो|बजाओ|सुनाओ|लगाओ)/u],
 
   // ---------- song_id ----------
-  ['song_id', 'song-id-explicit', 7.2, /\b(?:which\s+song\s+is\s+(?:this|that)|what\s+song\s+is\s+(?:this|that)|identify\s+(?:this|the)\s+song|find\s+(?:the\s+)?(?:original\s+)?song\s+(?:name|from\s+lyrics)|(?:tell|give)\s+me\s+(?:the\s+)?(?:original\s+)?song\s+name|song\s+name\s+(?:for|of)\b|original\s+song(?:'s)?\s+name|name\s+of\s+(?:the|this)\s+song|song\s+from\s+(?:these\s+)?lyrics|what\s+is\s+(?:the\s+)?(?:original\s+)?song\s+name|guess\s+(?:this|the)\s+song|whose\s+song\s+is\s+this|which\s+song\s+has\s+(?:the\s+)?(?:line|lyrics))\b/iu],
+  ['song_id', 'song-id-explicit', 7.2, /\b(?:which\s+(?:song|track|tune)\s+is\s+(?:this|that)|what\s+(?:song|track|tune)\s+is\s+(?:this|that)|identify\s+(?:this|the)\s+(?:song|track)|find\s+(?:the\s+)?(?:original\s+)?song\s+(?:name|from\s+lyrics)|(?:tell|give)\s+me\s+(?:the\s+)?(?:original\s+)?song\s+name|song\s+name\s+(?:for|of)\b|original\s+song(?:'s)?\s+name|name\s+of\s+(?:the|this)\s+song|song\s+from\s+(?:these\s+)?lyrics|what\s+is\s+(?:the\s+)?(?:original\s+)?song\s+name|guess\s+(?:this|the)\s+song|whose\s+song\s+is\s+this|which\s+(?:song|track|tune)\s+has\s+(?:the\s+)?(?:line|lyrics))\b/iu],
   ['song_id', 'song-id-hi', 7.2, /\b(?:ye\s+kaunsa\s+gaana|kaunsa\s+gaana\s+hai|kis\s+gaane\s+ki\s+line|is\s+gaane\s+ka\s+(?:asli\s+|original\s+)?naam|gaane\s+ka\s+naam\s+batao|ye\s+line\s+kis\s+gaane)\b|(?:कौन\s*सा\s*गाना|गाने\s*का\s*(?:असली\s*)?नाम|किस\s*गाने\s*की\s*लाइन)/iu],
   ['song_id', 'song-id-bn', 7.2, /\b(?:eta\s+kon\s+gaan|kon\s+gaan\s+eta|ei\s+gaan(?:\s*ta|ta|er)?\s+(?:asli\s+|original\s+)?naam|gaan\s*tar\s+naam\s+ki|ei\s+line\s*ta\s+kon\s+gaan|gaan\s+ta\s+chinte|kon\s+gaan\s+er\s+line)\b|(?:কোন\s*গান\s*এটা|এটা\s*কোন\s*গান|গানটার\s*(?:আসল\s*)?নাম\s*কী|এই\s*লাইনটা\s*কোন\s*গানের|গানটা\s*খুঁজে\s*বের\s*করো)/iu],
   ['song_id', 'song-id-lyrics', 4.4, /\b(?:lyrics?\s+(?:goes?|says?|are)|sung\s+line|random\s+line\s+of\s+a\s+song|hummed\s+song)\b/iu],
@@ -128,7 +128,7 @@ const CUES = [
   // ---------- calc ----------
   // Arithmetic symbols count only in math shapes (a number with %, or numbers joined by an operator),
   // so slashes in URLs and prepositions like "into French" do not turn a request into a calculation.
-  ['calc', 'calc-formula', 4.2, /\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*[+*/=×÷]\s*[-+]?\d+|(?:\b(?:calculate|compute|solve|evaluate|percent(?:age)?|pratishat|interest|emi|average|mean|median|sum\s+of|square\s+root|sqrt|factorial|multiply|divide|kitna\s+hoga|days?\s+(?:between|after|from|until))\b)|(?:प्रतिशत|ब्याज|औसत|वर्गमूल|শতাংশ|সুদ|গড়|বর্গমূল)/iu],
+  ['calc', 'calc-formula', 4.2, /\d+(?:[.,]\d+)?\s*%|\d+(?:[.,]\d+)?\s*[+*/=×÷]\s*[-+]?\d+|(?:\b(?:calculate|compute|solve|evaluate|percent(?:age)?|pratishat|interest|emi|average|mean\s+of|arithmetic\s+mean|median|sum\s+of|square\s+root|sqrt|factorial|multiply|divide|kitna\s+hoga|days?\s+(?:between|after|from|until))\b)|(?<![\p{L}\p{M}])(?:प्रतिशत|ब्याज|औसत|वर्गमूल|শতাংশ|সুদ|গড়|বর্গমূল)(?![\p{L}\p{M}])/iu],
   ['calc', 'calc-date-math', 6.6, /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|fifty|sixty|ninety|ek|do|teen|char|paanch|das|bees|tees|ek\s+saptah)\s+(?:din|dinon|days?)\s+(?:baad|pehle|pahle|after|before|from)\b|(?:(?:\d+|[०-९]+|[০-৯]+)\s*)(?:दिन|দিন)\s*(?:बाद|पहले|পরে|আগে)/iu],
   ['calc', 'calc-arith', 3.2, /\b(?:jog|biyog|guna|bhag|gun\s+karo|bhag\s+karo|hisab|hisaab)\b|\b\d+\s*(?:plus|minus|times|into)\s*\d+\b/iu],
   ['calc', 'calc-arith-indic', 3.2, /(?<![\p{L}\p{M}])(?:जोड़|गुणा|भाग|যোগ|গুণ|ভাগ)(?![\p{L}\p{M}])/u],
@@ -192,7 +192,7 @@ export function rulePosterior(text) {
   }
   const names = new Set(cues.map((c) => c.name));
   const hasRemind = names.has('remind-en') || names.has('remind-hi') || names.has('remind-bn');
-  const hasAccountMsg = /\b(?:post\s+(?:a\s+)?(?:new\s+)?status|tweet|email\s+\w+|send\s+(?:an?\s+)?email|whatsapp\s+\w+|dm\s+\w+)\b/iu.test(clean);
+  const hasAccountMsg = /\b(?:post\s+(?:a\s+)?(?:new\s+)?status|(?:post|share|upload|publish)\b.{0,32}\b(?:on|to)\s+(?:my\s+)?(?:twitter|facebook|instagram|linkedin|whatsapp|telegram)\b|tweet|email\s+\w+|send\s+(?:an?\s+)?email|whatsapp\s+\w+|dm\s+\w+)\b/iu.test(clean);
   const weatherBlocked =
     hasAccountMsg ||
     names.has('build-request') ||
@@ -209,12 +209,14 @@ export function rulePosterior(text) {
     names.has('hi-doc') ||
     names.has('bn-doc');
   if (weatherBlocked && raw.weather > 0) raw.weather *= 0.2;
-  // Reminder phrases like "1 day before my anniversary, remind me" are reminders, not date math.
-  if (hasRemind && raw.calc > 0) raw.calc *= 0.15;
+  // Reminder/weather phrases like "1 day before my anniversary" or "weather in two days from now" are not date math.
+  if ((hasRemind || ((names.has('weather-explicit') || names.has('weather-hi') || names.has('weather-bn')) && !weatherBlocked)) && raw.calc > 0) raw.calc *= 0.15;
   // Relative percent changes to volume/sound/brightness are device controls, not arithmetic.
   const hasDeviceWord = /\b(?:volume|sound|audio|speaker|mute|unmute|brightness|backlight|wi-?fi|bluetooth|dark\s*mode|light\s*mode)\b|(?:वॉल्यूम|आवाज़|आवाज|साउंड|मात्रा|ब्राइटनेस|म्यूट|वाईफाई|ওয়াইফাই|ব্লুটুথ|ভলিউম|সাউন্ড|ব্রাইটনেস|মিউট)/iu.test(clean);
-  const hasMathOp = /\b(?:gst|emi|interest|tax|discount|profit|loss|average|mean|median|sum|ratio|square|root|solve|calculate|compute)\b|[+*/=×÷]/iu.test(clean);
+  const hasMathOp = /\b(?:gst|emi|interest|tax|discount|profit|loss|average|mean\s+of|arithmetic\s+mean|median|sum\s+of|ratio|square\s+root|sqrt|solve|calculate|compute)\b|(?<![\p{L}\p{M}])(?:ब्याज|औसत|वर्गमूल|সুদ|গড়|বর্গমূল)(?![\p{L}\p{M}])|[+*/=×÷]/iu.test(clean);
   if (hasDeviceWord && !hasMathOp && raw.calc > 0) raw.calc *= 0.15;
+  // Explicit finance/arithmetic phrases ("प्रतिशत ब्याज", "শতাংশ জিএসটি") beat generic "कितना"/"কত" web cues.
+  if (hasMathOp && !hasDeviceWord && !hasRemind && names.has('calc-formula') && raw.web > 0) raw.web *= 0.2;
   const deviceBlocked =
     hasRemind ||
     names.has('build-request') ||
@@ -230,7 +232,8 @@ export function rulePosterior(text) {
     if (raw.screen > 0) raw.screen *= 0.2;
     if (raw.play > 0 && !names.has('play-en')) raw.play *= 0.25;
   }
-  const hasDateMath = names.has('calc-date-math') && !hasRemind && !hasDeviceWord;
+  const hasWeather = (names.has('weather-explicit') || names.has('weather-hi') || names.has('weather-bn')) && !weatherBlocked;
+  const hasDateMath = names.has('calc-date-math') && !hasRemind && !hasDeviceWord && !hasWeather;
   const strong =
     hasDateMath ||
     names.has('my-device-file') ||
@@ -244,6 +247,7 @@ export function rulePosterior(text) {
     names.has('uninstall-app') ||
     names.has('camera-capture') ||
     (names.has('device-toggle') && !deviceBlocked) ||
+    (names.has('calc-formula') && hasMathOp && !hasDeviceWord && !hasRemind) ||
     names.has('device-media') ||
     ((names.has('weather-explicit') || names.has('weather-hi') || names.has('weather-bn')) && !weatherBlocked) ||
     (names.has('build-request') && names.has('build-verb'));
