@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.7.3';
+const VERSION = '2.7.4';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -210,8 +210,9 @@ public static class BB {
         Array.Sort(sorted);
         floor = Math.Max(15, Math.Min(600, sorted[(int)((sorted.Length - 1) * 0.15)]));
       }
+      // In those first 200 ms nothing counts as a voice: the room is not known yet, and a fan would be taken for speech.
       double gate = Spoke ? Math.Max(38, floor * 1.8) : Math.Max(55, floor * 2.6);
-      if (Level > gate) { voiced++; still = 0; lastVoiceByte = (int)all.Length; } else still++;
+      if (Pieces > 4 && Level > gate) { voiced++; still = 0; lastVoiceByte = (int)all.Length; } else still++;
       if (voiced >= 4) Spoke = true;
       else if (still > 8) voiced = 0; // that was a click or a knock
     }
