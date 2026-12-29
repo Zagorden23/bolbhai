@@ -880,7 +880,8 @@ export async function runAgent({
       if (!stepText.trim() || step === maxSteps - 1 || checkPasses >= 2) break;
       const unsure = newLinks(stepText, providerMessages);
       const complexVerify = effort !== 'low' && (constraintChecklist.length >= 2 || (interpretation?.intents?.length || 0) >= 2);
-      const check = policy.forceCheck || checksItself(effort, level) || complexVerify;
+      const simpleTalk = taskKind === 'talk' && !blocks.some((b) => b.type === 'tool') && !unsure.length && stepText.length <= 400;
+      const check = (!simpleTalk && policy.forceCheck) || checksItself(effort, level) || complexVerify;
       if (!check && !unsure.length) break;
       emit({ type: 'status', message: 'Checking the answer…' });
       dead = await deadLinks(unsure, signal);

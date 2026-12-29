@@ -25,6 +25,8 @@ const kindOf = (text) => {
 export const wantsFetching = (text) => ['papers', 'file', 'play', 'weather', 'song_id'].includes(kindOf(text));
 // The same goes for work on the user's computer or in their accounts, also when it is put as a question.
 const wantsWork = (text) => ['screen', 'myfiles', 'account', 'build'].includes(kindOf(text));
+// Short casual chat, single native device settings, and simple math do not need deep reasoning.
+const QUICK_KINDS = new Set(['talk', 'device', 'calc']);
 
 export function autoEffort({ mode = 'agent', text = '', attachments = 0 } = {}) {
   const hard = HARD.test(text) || text.length > 700;
@@ -32,7 +34,7 @@ export function autoEffort({ mode = 'agent', text = '', attachments = 0 } = {}) 
   if (mode === 'research' || mode === 'create') return 'high';
   if (mode === 'guide') return hard || fetching ? 'medium' : 'low';
   if (mode === 'chat') return hard ? 'high' : attachments || fetching ? 'medium' : 'low';
-  if (mode === 'agent' && !hard && !attachments && !fetching && !wantsWork(text) && text.length <= 160 && QUICK.test(text)) return 'low';
+  if (mode === 'agent' && !hard && !attachments && !fetching && !wantsWork(text) && text.length <= 160 && (QUICK.test(text) || QUICK_KINDS.has(kindOf(text)))) return 'low';
   return hard ? 'high' : 'medium'; // agent, act
 }
 

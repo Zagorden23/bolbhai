@@ -785,7 +785,7 @@ async function* parseJsonResponse(res, candidate, messages, state) {
 
 // How long a model may stay silent before the next one takes over. Easy questions are answered in seconds or not at
 // all; only deep thinking may be quiet for longer. Once a model has begun to answer, it gets at least a minute.
-const PATIENCE_MS = { low: 10_000, medium: 25_000, high: 90_000 };
+const PATIENCE_MS = { low: 10_000, medium: 12_000, high: 90_000 };
 function silenceMs(candidate, effort, begun) {
   let patience = PATIENCE_MS[effort] || 180_000;
   if (effort === 'low' && SOURCES[candidate.provider]) patience = 5_000; // these start in about a second, Google in up to five
