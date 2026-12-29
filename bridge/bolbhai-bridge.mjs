@@ -1221,7 +1221,7 @@ public static class BB {
         using (var font = new Font("Georgia", 16 * u, FontStyle.Bold | FontStyle.Italic, GraphicsUnit.Pixel)) {
           var box = new RectangleF(mx - 20 * u, my - 20 * u, 40 * u, 41 * u);
           using (var b = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.DrawString("K", font, b, new RectangleF(box.X + u, box.Y + u, box.Width, box.Height), centred);
-          using (var b = new SolidBrush(Color.FromArgb(255, 200, 0))) g.DrawString("K", font, b, box, centred); // deep yellow
+          using (var b = new SolidBrush(Color.FromArgb(255, 162, 0))) g.DrawString("K", font, b, box, centred); // deep yellow with orangish tone
         }
         if (State == "ask" || State == "new" || off) { // a sign too, for whoever does not see the difference between green and red
           var dot = new RectangleF(side - 25 * u, 1 * u, 22 * u, 22 * u);

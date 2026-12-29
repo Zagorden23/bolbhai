@@ -1155,6 +1155,16 @@ export async function runAgent({
     }
   }
 
+  // The AI gave up, but what it saved before that is there. Without this the user only sees the error.
+  if (status === 'error') {
+    const saved = new Map(blocks.filter((b) => ['create_artifact', 'update_artifact'].includes(b.name) && b.status === 'done' && b.display?.artifact).map(({ display: { artifact } }) => [artifact.id, artifact.title]));
+    if (saved.size) {
+      const text = `Saved in your Library as far as I came: ${[...saved].map(([id, title]) => `[${title}](artifact:${id})`).join(', ')}. Say "go on" later, and I check it and finish what is missing.`;
+      blocks.push({ type: 'text', text });
+      emit({ type: 'delta', text: `\n\n${text}` });
+    }
+  }
+
   const toolErrorCount = blocks.filter((b) => b.type === 'tool' && b.status === 'error').length;
   const slipCount = [...calls.values()].reduce((total, made) => total + (Number(made.slips) || 0), 0);
   const reflection = reflectRun({

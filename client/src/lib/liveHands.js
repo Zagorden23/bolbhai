@@ -138,7 +138,7 @@ export function liveHands({ screen, say, on }) {
       ask({ ...question, cloud, expiresAt: now + QUESTION_MS, said: '' });
       tell(`This is the screen now. The next step has not happened, because it needs the yes of the user: ${question.title}. Ask them in one short question whether to do it, and wait for their answer.`);
     } else if (rejected) tell('The user said no, so it was not done. Ask in one short sentence what they want instead.');
-    else if (error) tell(`${failed ? `"${failed}" did not work, and nothing after it was done` : 'It did not work'}: ${error} This is the screen now.${wish()} ${/^There is no app called/.test(error) ? 'Tell the user that in one short sentence, and do nothing else for it.' : 'Try another way, or tell the user.'}`);
+    else if (error) tell(`${failed ? `"${failed}" did not work, and nothing after it was done` : 'It did not work'}: ${error} This is the screen now.${wish()} ${/^There is no app called/.test(error) ? 'If they asked for a site, such as Gmail or Instagram, without saying "app", open its web address now. Otherwise tell the user that in one short sentence, and do nothing else for it.' : 'Try another way, or tell the user.'}`);
     else if (settings?.length) tell(`${inWords(outcome({ settings, settingsSummary }))}${wish()}`);
     else if (Array.isArray(taskbar)) {
       const summary = taskbar.length

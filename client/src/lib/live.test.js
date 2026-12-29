@@ -586,8 +586,9 @@ test('an app that is not there is told to the user, instead of being looked for 
   t.turn(false);
   await t.run(1000);
   assert.match(t.turns()[0], /There is no app called "Spotify"/);
-  assert.match(t.turns()[0], /Tell the user/);
+  assert.match(t.turns()[0], /tell the user/i);
   assert.doesNotMatch(t.turns()[0], /Try another way/);
+  assert.match(t.turns()[0], /Gmail/, 'what is no app at all may be a website');
   t.act = async () => ({ did: [], matches: [] });
   t.computer([{ action: 'find_ui', target: 'Spotify', text: 'Spotify' }]);
   t.turn(false);

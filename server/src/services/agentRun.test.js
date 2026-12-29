@@ -180,6 +180,18 @@ test('a long document that breaks off is saved as far as it came, and goes on fr
   assert.ok(told.content.includes(String(docs[0]._id)) && told.content.includes(content.slice(-20)), 'it is told where to go on');
 });
 
+test('when every AI gives up after a document was saved, the user is told that it is there', async (t) => {
+  const refused = Array.from({ length: 40 }, () => () => new Response('{"error":{"message":"no"}}', { status: 400 }));
+  const { out, docs, shown } = await runWith(t, [use('create_artifact', { title: 'Book', kind: 'markdown', content: BOOK }), ...refused]);
+  assert.equal(out.status, 'error');
+  const text = out.blocks.at(-1).text;
+  assert.ok(text.includes(`[Book](artifact:${docs[0]._id})`), text);
+  assert.ok(shown.includes(text));
+  const nothing = await runWith(t, refused);
+  assert.equal(nothing.out.status, 'error');
+  assert.ok(!nothing.out.blocks.some((b) => /Library/.test(b.text || '')));
+});
+
 test('a change that breaks off changes nothing, and the model is told to make it again', async (t) => {
   const seed = { userId: user._id, title: 'Book', kind: 'markdown', content: BOOK };
   const { docs, sent } = await runWith(t, [([doc]) => use('update_artifact', `{"id":"${doc._id}","content":"${'new text '.repeat(200)}`, 'length'), words({ content: 'Sorry.' })], { seed });
