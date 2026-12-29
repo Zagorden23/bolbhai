@@ -42,7 +42,7 @@ import Orrery from '../components/Orrery.jsx';
 import { EFFORTS, isPcModel, LEVELS, modelName, useBridge } from '../lib/models.js';
 import { useApp } from '../context/AppContext.jsx';
 import { api } from '../lib/api.js';
-import { clearCachedLocation, syncBrowserLocation } from '../lib/location.js';
+import { clearCachedLocation, setManualLocation, syncBrowserLocation } from '../lib/location.js';
 import { cn, downloadBlob, formatDateTime, initials } from '../lib/utils.js';
 
 const AVATAR_COLORS = ['#bf9274', '#d69674', '#e6ceb0', '#9de8b8', '#9b6c4f', '#aac9f0', '#d8bdf5', '#b68260', '#ffaac6', '#ff8985'];
@@ -264,6 +264,8 @@ export default function Settings() {
   const [prefsError, setPrefsError] = useState('');
   const [prefsSaved, setPrefsSaved] = useState(false);
   const [geoBusy, setGeoBusy] = useState(false);
+  const [cityDraft, setCityDraft] = useState('');
+  const [cityBusy, setCityBusy] = useState(false);
   const [chosenMode, setChosenMode] = useState(''); // shown until the next status check confirms it
   const computerMode = chosenMode || bridge?.mode;
 
@@ -843,7 +845,7 @@ export default function Settings() {
                         checked={prefs.autoScreenContext}
                         onChange={(v) => setPrefs((p) => ({ ...p, autoScreenContext: v }))}
                       />
-                      <div className={cn('pref-toggle-row', prefs.locationAccess && 'is-on')}>
+                      <div className={cn('pref-toggle-row', prefs.locationAccess && 'is-on')} style={{ flexWrap: 'wrap' }}>
                         <span className="pref-toggle-icon tint-mint">
                           <MapPin size={17} />
                         </span>
@@ -852,9 +854,9 @@ export default function Settings() {
                           <span>
                             {prefs.locationAccess
                               ? user?.prefs?.location?.label
-                                ? `Active: ${user.prefs.location.label} — shared with Voice, Chat, weather forecasts, and your Cloud Computer browser.`
-                                : 'Enabled — share your browser GPS so Voice, Chat, weather forecasts, and your Cloud Computer browser know your location.'
-                              : 'Off — BolBhai will not store or share your GPS location.'}
+                                ? `Active (${user.prefs.location.source === 'manual' ? 'pinned city' : 'GPS'}): ${user.prefs.location.label} — shared with Voice, Chat, weather forecasts, and your Cloud Computer browser.`
+                                : 'Enabled — share real GPS on mobile, or pin your town/city below on a laptop/desktop so weather and local time stay exact.'
+                              : 'Off — BolBhai will not store or share your location.'}
                           </span>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -862,10 +864,10 @@ export default function Settings() {
                             <button
                               type="button"
                               className="btn btn-outline btn-sm"
-                              disabled={geoBusy}
+                              disabled={geoBusy || cityBusy}
                               onClick={async () => {
                                 setGeoBusy(true);
-                                const res = await syncBrowserLocation({ prompt: true });
+                                const res = await syncBrowserLocation({ prompt: true, forceRefresh: true });
                                 setGeoBusy(false);
                                 if (res?.error) notify(res.error, 'error');
                                 else if (res?.user) {
@@ -894,6 +896,44 @@ export default function Settings() {
                             </span>
                           </label>
                         </div>
+                        {prefs.locationAccess ? (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginTop: 10, paddingLeft: 42 }}>
+                            <input
+                              type="text"
+                              className="input"
+                              style={{ flex: 1, minHeight: 34, padding: '6px 10px', fontSize: 13 }}
+                              value={cityDraft}
+                              onChange={(e) => setCityDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  e.currentTarget.nextElementSibling?.click();
+                                }
+                              }}
+                              placeholder="Pin exact town/city (e.g. Hasnabad, North 24 Parganas)"
+                              maxLength={120}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              disabled={cityBusy || geoBusy || cityDraft.trim().length < 2}
+                              onClick={async () => {
+                                setCityBusy(true);
+                                const res = await setManualLocation(cityDraft);
+                                setCityBusy(false);
+                                if (res?.error) notify(res.error, 'error');
+                                else if (res?.user) {
+                                  setUser(res.user);
+                                  setCityDraft('');
+                                  notify(`Pinned location: ${res.location?.label || cityDraft}`, 'success');
+                                }
+                              }}
+                            >
+                              {cityBusy ? <Loader2 size={13} className="spin" /> : null}
+                              Pin town
+                            </button>
+                          </div>
+                        ) : null}
                       </div>
                       <ToggleRow
                         icon={ShieldCheck}

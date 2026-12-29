@@ -523,9 +523,25 @@ export async function fetchWeather({ lat, lon, label = '', timezone = '', days =
   throw new Error(lastErr?.message || 'Weather services are temporarily unavailable. Please try again in a moment.');
 }
 
+export const MAX_DEVICE_ACCURACY_M = 5_000;
+export const MAX_GPS_ACCURACY_M = 15_000;
+
+/**
+ * Returns true when a location fix is a coarse network/IP-gateway estimate (e.g. Windows 50 km fallback)
+ * rather than genuine GPS/Wi-Fi triangulation or an explicit manual city pin.
+ */
+export function isCoarseLocation(loc) {
+  if (!loc || typeof loc !== 'object') return false;
+  if (loc.source === 'manual') return false;
+  if (!Number.isFinite(loc.accuracy)) return false;
+  const limit = loc.source === 'device' ? MAX_DEVICE_ACCURACY_M : MAX_GPS_ACCURACY_M;
+  return loc.accuracy > limit;
+}
+
 function locationQuality(loc, now = Date.now()) {
   if (!loc) return -Infinity;
-  const sourceWeight = loc.source === 'gps' ? 30 : loc.source === 'manual' ? 24 : 10;
+  if (loc.source === 'manual') return 42; // user-pinned town/city stays authoritative unless fresh real GPS arrives
+  const sourceWeight = loc.source === 'gps' ? 30 : 10;
   const acc = Number.isFinite(loc.accuracy) ? loc.accuracy : loc.source === 'gps' ? 500 : 15_000;
   const accScore = acc <= 100 ? 15 : acc <= 1000 ? 10 : acc <= 5000 ? 4 : acc <= 25_000 ? -4 : -14;
   const ageHrs = loc.updatedAt ? Math.max(0, (now - Date.parse(loc.updatedAt)) / 3_600_000) : 24;
@@ -535,17 +551,23 @@ function locationQuality(loc, now = Date.now()) {
 
 /**
  * Resolves the best permitted location across live request GPS, saved user prefs, and online device bridges.
- * Prefers high-accuracy GPS (e.g. iPhone/browser) over coarse IP/device fixes.
+ * Rejects coarse ISP/IP-gateway fixes (> 5 km desktop device, > 15 km browser) so a laptop without GPS never
+ * reports a wrong city hundreds of kilometers away.
  */
 export function effectiveLocation(user, requestLocation = null, devices = []) {
   if (user?.prefs?.locationAccess === false) return null;
-  const reqLoc = normalizeLocation(requestLocation);
-  const savedLoc = normalizeLocation(user?.prefs?.location);
+  const rawReq = normalizeLocation(requestLocation);
+  const reqLoc = rawReq && !isCoarseLocation(rawReq) ? rawReq : null;
+  const rawSaved = normalizeLocation(user?.prefs?.location);
+  const savedLoc = rawSaved && !isCoarseLocation(rawSaved) ? rawSaved : null;
   const deviceLoc = (Array.isArray(devices) ? devices : [])
     .filter((d) => d?.online && d?.location)
     .map((d) => normalizeLocation({ ...d.location, source: 'device' }))
-    .find(Boolean);
+    .find((loc) => loc && !isCoarseLocation(loc));
   if (reqLoc) {
+    if (savedLoc?.source === 'manual' && reqLoc.accuracy != null && reqLoc.accuracy > 2000) {
+      return savedLoc;
+    }
     if (!reqLoc.label && savedLoc?.label && Math.hypot(reqLoc.lat - savedLoc.lat, reqLoc.lon - savedLoc.lon) < 0.01) {
       return { ...reqLoc, label: savedLoc.label };
     }
@@ -558,14 +580,20 @@ export function effectiveLocation(user, requestLocation = null, devices = []) {
 }
 
 /**
- * Persists a fresh GPS/device fix onto user.prefs.location (when locationAccess is on) so all surfaces share it.
- * Never lets a coarse desktop `device` fix overwrite a recent accurate browser/iPhone `gps` fix.
+ * Persists a fresh GPS/device/manual fix onto user.prefs.location (when locationAccess is on) so all surfaces share it.
+ * Rejects coarse IP-gateway estimates and never lets a coarse desktop/browser fix overwrite a manual pin or accurate GPS.
  */
 export async function rememberLocation(user, rawLocation, fallbackTz = '') {
   if (!user?._id || user.prefs?.locationAccess === false) return null;
   const loc = normalizeLocation(rawLocation, fallbackTz);
   if (!loc) return null;
-  const prev = normalizeLocation(user.prefs?.location);
+  const rawPrev = normalizeLocation(user.prefs?.location);
+  const prev = rawPrev && !isCoarseLocation(rawPrev) ? rawPrev : null;
+  if (isCoarseLocation(loc)) return prev;
+  if (loc.source !== 'manual' && prev?.source === 'manual') {
+    const incomingPreciseGps = loc.source === 'gps' && loc.accuracy != null && loc.accuracy <= 2000;
+    if (!incomingPreciseGps) return prev;
+  }
   if (loc.source === 'device' && prev?.source === 'gps') {
     const prevAgeMs = prev.updatedAt ? Date.now() - Date.parse(prev.updatedAt) : Infinity;
     const prevAccurate = prev.accuracy == null || prev.accuracy <= 5000;
@@ -590,12 +618,13 @@ export function describeLocationContext({ location, timezone, now, locationAcces
   if (locationAccess === false) {
     return `Current local time: ${timeStr}. Location sharing is turned off in the user's Settings; ask for a city when they want local weather, or mention they can turn Location access on in Settings.`;
   }
-  if (location) {
+  if (location && !isCoarseLocation(location)) {
     const place = location.label ? `${location.label} (${location.lat.toFixed(3)}, ${location.lon.toFixed(3)})` : `${location.lat.toFixed(3)}, ${location.lon.toFixed(3)}`;
     const accNote = location.accuracy != null && location.accuracy > 5000 ? ` (approximate ±${Math.round(location.accuracy / 1000)} km)` : '';
-    return `Current local time: ${timeStr}. User's live location (shared via ${location.source}${accNote}): ${place}. You HAVE their location and local time — NEVER guess a different city name or web-scrape weather; call \`get_weather\` directly (omit \`place\` for their live GPS, or pass \`place\` if they name or correct a location).`;
+    const src = location.source === 'manual' ? 'pinned city' : location.source;
+    return `Current local time: ${timeStr}. User's live location (${src}${accNote}): ${place}. You HAVE their location and local time — NEVER guess a different city name or web-scrape weather; call \`get_weather\` directly (omit \`place\` for their saved location, or if they say they are in a different place, call \`get_weather\` with \`place\` and \`save_as_my_location: true\` to update it immediately).`;
   }
-  return `Current local time: ${timeStr}. Location access is enabled, waiting for a browser/device GPS fix. If the user asks for local weather right now, call \`get_weather\` directly (or pass \`place\` if they state a location; never guess a city name or web-scrape weather).`;
+  return `Current local time: ${timeStr}. Location access is enabled, but this device has not provided an accurate GPS fix yet (desktop/laptop IP estimates are ignored when inaccurate). If the user asks for local weather without naming a place, ask for their town/city once (or mention Settings → Device location); as soon as they tell you their town/city, call \`get_weather\` with \`place\` and \`save_as_my_location: true\` so it stays pinned.`;
 }
 
 export function _clearLocationCaches() {

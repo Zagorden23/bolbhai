@@ -7,6 +7,7 @@ import {
   effectiveLocation,
   fetchWeather,
   geocodePlace,
+  isCoarseLocation,
   normalizeLocation,
   rememberLocation,
   reverseGeocode,
@@ -208,4 +209,66 @@ test('fetchWeather falls back to MET Norway and wttr.in when Open-Meteo is down,
   const eff = effectiveLocation(fakeUser, null, [{ online: true, location: coarseBridge }]);
   assert.equal(eff.label, 'Salt Lake, Kolkata');
   assert.equal(eff.source, 'gps');
+});
+
+test('rejects coarse Windows 50km IP fallback fixes, resolves Hasnabad North 24 Parganas, and pins manual location via get_weather', async () => {
+  const jalpaiguriIp = normalizeLocation({
+    lat: 26.3826,
+    lon: 88.7589,
+    accuracy: 50000,
+    label: 'Malkanihat, Jalpaiguri District, West Bengal, India',
+    source: 'device',
+  });
+  const jalpaiguriBrowser = normalizeLocation({
+    lat: 26.3826,
+    lon: 88.7589,
+    accuracy: 50000,
+    source: 'gps',
+  });
+  assert.equal(isCoarseLocation(jalpaiguriIp), true);
+  assert.equal(isCoarseLocation(jalpaiguriBrowser), true);
+  // Even when a coarse 50km fix was previously saved or sent by the bridge, effectiveLocation refuses to surface it
+  assert.equal(
+    effectiveLocation({ prefs: { locationAccess: true, location: jalpaiguriBrowser } }, jalpaiguriBrowser, [{ online: true, location: jalpaiguriIp }]),
+    null,
+  );
+
+  // Hasnabad, North 24 Parganas resolves accurately in English & Bengali
+  const h1 = lookupLocalPlace('Hasnabad, North 24 Parganas');
+  const h2 = lookupLocalPlace('হাসনাবাদ');
+  assert.equal(h1.label, 'Hasnabad, North 24 Parganas, West Bengal, India');
+  assert.equal(h2.label, 'Hasnabad, North 24 Parganas, West Bengal, India');
+  assert.ok(Math.abs(h1.lat - 22.57073) < 0.01 && Math.abs(h1.lon - 88.91693) < 0.01);
+
+  // Manual pin via get_weather({ place, save_as_my_location: true }) persists and cannot be overwritten by coarse GPS
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('air-quality-api.open-meteo.com')) return Response.json({ current: { us_aqi: 95, pm2_5: 32, pm10: 55 } });
+    if (u.includes('api.open-meteo.com')) {
+      return Response.json({
+        timezone: 'Asia/Kolkata',
+        current: { temperature_2m: 20.6, apparent_temperature: 22.0, relative_humidity_2m: 85, precipitation: 0, weather_code: 0, wind_speed_10m: 6, is_day: 0 },
+        daily: { time: ['2026-12-29'], weather_code: [0], temperature_2m_max: [27], temperature_2m_min: [18], precipitation_probability_max: [2] },
+      });
+    }
+    throw new Error(`Unexpected URL: ${u}`);
+  };
+  const user = { _id: 'u-hasnabad', prefs: { locationAccess: true, location: jalpaiguriBrowser } };
+  const res = await executeTool('get_weather', { place: 'Hasnabad, North 24 Parganas', save_as_my_location: true, days: 1 }, {
+    mode: 'chat',
+    user,
+    timezone: 'Asia/Kolkata',
+  });
+  assert.equal(res.isError, false);
+  const parsed = JSON.parse(res.content);
+  assert.equal(parsed.location, 'Hasnabad, North 24 Parganas, West Bengal, India');
+  assert.equal(parsed.savedAsLocation, true);
+  assert.equal(user.prefs.location.source, 'manual');
+  assert.equal(user.prefs.location.label, 'Hasnabad, North 24 Parganas, West Bengal, India');
+
+  // A subsequent coarse 50km IP fix or 5km laptop Wi-Fi fix must NOT replace the pinned Hasnabad location
+  const afterCoarse = await rememberLocation(user, jalpaiguriBrowser);
+  assert.equal(afterCoarse.label, 'Hasnabad, North 24 Parganas, West Bengal, India');
+  const afterRough = await rememberLocation(user, { lat: 22.65, lon: 88.89, accuracy: 4000, source: 'gps' });
+  assert.equal(afterRough.label, 'Hasnabad, North 24 Parganas, West Bengal, India');
 });

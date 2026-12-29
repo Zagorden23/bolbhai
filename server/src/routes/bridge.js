@@ -21,7 +21,7 @@ import {
   stopRuns,
 } from '../services/desktopBridge.js';
 import { User } from '../models/User.js';
-import { normalizeLocation, rememberLocation } from '../services/location.js';
+import { isCoarseLocation, normalizeLocation, rememberLocation } from '../services/location.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
 import { desktopCommand, screenAnswer } from '../services/tools.js';
 import { NO_PICTURES, picturesAllowed } from '../services/traffic.js';
@@ -212,10 +212,12 @@ bridgeRouter.get('/device-doctor', requireBridge, (req, res) => {
 
 bridgeRouter.get('/poll', requireBridge, (req, res) => {
   const tz = req.query.tz ? normalizeTimezone(String(req.query.tz)) : '';
-  const loc =
+  const rawLoc =
     req.query.lat !== undefined && req.query.lon !== undefined
       ? normalizeLocation({ lat: req.query.lat, lon: req.query.lon, accuracy: req.query.acc, timezone: tz, source: 'device' })
       : null;
+  // Drop coarse ISP/IP-gateway desktop fixes (> 5 km, e.g. Windows 50 km fallback) before storing on bridgeStatus.
+  const loc = rawLoc && !isCoarseLocation(rawLoc) ? rawLoc : null;
   const info = {
     screen: cleanString(req.query.screen, 20),
     platform: cleanString(req.query.platform, 20),

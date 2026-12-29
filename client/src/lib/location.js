@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { localTimezone } from './utils.js';
 
 const FRESH_MS = 10 * 60 * 1000;
+const MAX_GPS_ACCURACY_M = 15_000;
 const GRANTED_KEY = 'bb:geo_granted';
 let cached = null;
 let cachedAt = 0;
@@ -117,9 +118,17 @@ export async function requestBrowserLocation({ prompt = false, forceRefresh = fa
   if (res.pos) {
     const loc = toLoc(res.pos);
     writeGrantedFlag(true);
-    // Do not replace a fresh accurate fix with a wildly coarse cell/IP fallback (> 30 km).
-    if (fresh && fresh.accuracy != null && fresh.accuracy <= 2000 && loc.accuracy != null && loc.accuracy > 30_000) {
+    // Do not replace a fresh accurate fix with a wildly coarse cell/IP fallback (> 15 km).
+    if (fresh && fresh.accuracy != null && fresh.accuracy <= 2000 && loc.accuracy != null && loc.accuracy > MAX_GPS_ACCURACY_M) {
       return fresh;
+    }
+    // Desktop/laptop browsers without GPS often fall back to ISP IP geolocation (±25-100 km off, often another district).
+    if (loc.accuracy != null && loc.accuracy > MAX_GPS_ACCURACY_M) {
+      if (!prompt) return fresh || null;
+      const km = Math.round(loc.accuracy / 1000);
+      return {
+        error: `This device only reported an approximate network estimate (±${km} km), not real GPS. Enter your town or city manually in Settings so weather and local time stay exact.`,
+      };
     }
     cached = loc;
     cachedAt = Date.now();
@@ -149,5 +158,26 @@ export async function syncBrowserLocation({ prompt = false, forceRefresh = false
     return { location: loc, user: saved?.user };
   } catch (err) {
     return prompt ? { error: err?.message || 'Could not save location.' } : { location: res };
+  }
+}
+
+/** Pins a manual town/city (e.g. "Hasnabad, North 24 Parganas") on the user's account and syncs it to the Cloud Computer. */
+export async function setManualLocation(place) {
+  const query = String(place || '').trim();
+  if (query.length < 2) return { error: 'Enter a town or city name (for example: Hasnabad, North 24 Parganas).' };
+  try {
+    const saved = await api.patch('/account/prefs', {
+      locationAccess: true,
+      locationQuery: query,
+      timezone: localTimezone(),
+    });
+    const loc = saved?.user?.prefs?.location || null;
+    if (loc) {
+      cached = loc;
+      cachedAt = Date.now();
+    }
+    return { location: loc, user: saved?.user };
+  } catch (err) {
+    return { error: err?.message || 'Could not find that town or city.' };
   }
 }

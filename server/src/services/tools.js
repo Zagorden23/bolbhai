@@ -8,10 +8,10 @@ import { invalidateUserHabits } from './habits.js';
 import { Schedule } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
-import { cloudCommand } from './cloudComputer.js';
+import { cloudCommand, syncCloudLocation } from './cloudComputer.js';
 import { computerMode, deviceId, listDevices } from './computers.js';
 import { describeHits, describeMeasuredSettings, misclickedHit, notForDevice, SETTINGS, settingCommand, unmoved, wrongWindowOpened } from './deviceSettings.js';
-import { effectiveLocation, fetchWeather, geocodePlace } from './location.js';
+import { effectiveLocation, fetchWeather, geocodePlace, rememberLocation } from './location.js';
 import { isDocument, MAX_DOCUMENT, readDocument } from './docText.js';
 import { readHtml } from './pageText.js';
 import { implFindPapers } from './papers.js';
@@ -137,12 +137,13 @@ export const TOOL_SPECS = {
   },
   get_weather: {
     description:
-      'Get the exact current local time, live weather conditions, and multi-day forecast (up to 7 days). Omit `place` to use the user\'s live GPS/device location automatically; pass `place` (city or region name) only when asking about another location.',
+      'Get the exact current local time, live weather conditions, and multi-day forecast (up to 7 days). Omit `place` to use the user\'s saved/GPS location automatically; pass `place` when asking about a named city or when the user corrects their own location (set `save_as_my_location: true` when the user states where they currently live/are).',
     parameters: {
       type: 'object',
       properties: {
-        place: { type: 'string', description: 'Optional city/region name (e.g. "Kolkata" or "Tokyo"). Leave empty for the user\'s current location.' },
+        place: { type: 'string', description: 'Optional town/city/region name (e.g. "Hasnabad, North 24 Parganas" or "Tokyo"). Leave empty for the user\'s current saved location.' },
         days: { type: 'integer', description: 'Number of forecast days (1-7). Default 3.' },
+        save_as_my_location: { type: 'boolean', description: 'Set true ONLY when the user explicitly tells you where they are or corrects their home/current location so BolBhai remembers it for future weather and time.' },
       },
     },
   },
@@ -1366,9 +1367,21 @@ async function implGetWeather(args, ctx) {
   const days = clampInt(args.days, 1, 7, 3);
   const place = cleanString(args.place || '', 100);
   let target = null;
+  let savedAsHome = false;
   if (place) {
     target = await geocodePlace(place, { signal: ctx.signal, timezone: ctx.timezone });
     if (!target) throw new Error(`Could not find a place named "${place}". Check the spelling or include the state/country.`);
+    if (args.save_as_my_location === true && ctx.user?._id && ctx.user?.prefs?.locationAccess !== false) {
+      const saved = await rememberLocation(
+        ctx.user,
+        { lat: target.lat, lon: target.lon, label: target.label, accuracy: 0, source: 'manual', timezone: target.timezone || ctx.timezone },
+        target.timezone || ctx.timezone,
+      );
+      if (saved) {
+        savedAsHome = true;
+        syncCloudLocation(ctx.user, saved).catch(() => {});
+      }
+    }
   } else {
     const devices = ctx.user ? await listDevices(ctx.user).catch(() => []) : [];
     const loc = effectiveLocation(ctx.user, ctx.location, devices);
@@ -1376,13 +1389,14 @@ async function implGetWeather(args, ctx) {
       throw new Error(
         ctx.user?.prefs?.locationAccess === false
           ? 'Location access is off in Settings. Turn on Location & GPS in Settings or tell me a city name.'
-          : 'No GPS or device location has been shared yet. Click the Location button in Karjak Live or Settings to share browser GPS, or name a city.',
+          : 'No accurate GPS or pinned location is set yet (coarse desktop IP estimates are ignored so we never report the wrong district). Tell me your town/city (e.g. "I am in Hasnabad, North 24 Parganas") or pin it in Settings → Device location.',
       );
     }
     const fallbackTz = ctx.timezone && ctx.timezone !== 'UTC' ? ctx.timezone : '';
     target = { lat: loc.lat, lon: loc.lon, label: loc.label, timezone: loc.timezone || fallbackTz };
   }
   const weather = await fetchWeather({ ...target, days, signal: ctx.signal });
+  if (savedAsHome) weather.savedAsLocation = true;
   return {
     content: weather,
     display: { weather },

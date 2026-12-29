@@ -26,7 +26,7 @@ import { forgetBridge, stopRuns } from '../services/desktopBridge.js';
 import { abortUserRuns } from '../services/runs.js';
 import { abortUserScheduleRuns } from '../services/scheduler.js';
 import { cancelApprovalsForUser } from '../services/safetyGate.js';
-import { normalizeLocation, reverseGeocode } from '../services/location.js';
+import { geocodePlace, isCoarseLocation, normalizeLocation, reverseGeocode } from '../services/location.js';
 import { COMPUTER_MODES } from '../services/computers.js';
 import { log } from '../utils/logger.js';
 import { isProd, SESSION_COOKIE } from '../config.js';
@@ -108,12 +108,23 @@ accountRouter.patch(
     }
     if (prefs.locationAccess === false) {
       prefs.location = null;
+    } else if (typeof b.locationQuery === 'string' && b.locationQuery.trim()) {
+      const hit = await geocodePlace(b.locationQuery.trim(), { timezone: cleanString(b.timezone || '', 60) });
+      if (!hit) throw new HttpError(400, `Could not find "${cleanString(b.locationQuery, 80)}". Try adding the district or state.`);
+      prefs.location = normalizeLocation({ ...hit, accuracy: 0, source: 'manual', updatedAt: new Date().toISOString() }, hit.timezone);
     } else if (b.location !== undefined) {
       if (b.location === null) {
         prefs.location = null;
       } else {
         const loc = normalizeLocation(b.location);
         if (!loc) throw new HttpError(400, 'Invalid location coordinates.');
+        if (isCoarseLocation(loc)) {
+          const km = Math.round(loc.accuracy / 1000);
+          throw new HttpError(
+            400,
+            `Your device only reported a rough network estimate (±${km} km), not real GPS. Enter your town or city manually instead.`,
+          );
+        }
         if (!loc.label) loc.label = await reverseGeocode(loc.lat, loc.lon);
         prefs.location = loc;
       }

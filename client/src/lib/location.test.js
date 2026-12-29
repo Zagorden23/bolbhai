@@ -132,3 +132,24 @@ test('PERMISSION_DENIED clears bb:geo_granted and does not retry standard accura
   assert.equal(calls, 1);
   assert.equal(store.has('bb:geo_granted'), false);
 });
+
+test('rejects coarse desktop IP geolocation (>15km) instead of saving a wrong district', async () => {
+  mockBrowser({
+    ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    permissions: { query: async () => ({ state: 'granted' }) },
+    geolocation: {
+      getCurrentPosition(ok) {
+        ok({ coords: { latitude: 26.3826, longitude: 88.7589, accuracy: 50000 } });
+      },
+    },
+  });
+
+  // Silent background refresh ignores the 50km IP guess completely
+  assert.equal(await requestBrowserLocation({ prompt: false }), null);
+  assert.equal(cachedLocation(), null);
+
+  // Explicit user click reports a clear actionable error telling them to pin their town manually
+  const prompted = await requestBrowserLocation({ prompt: true });
+  assert.match(prompted.error, /approximate network estimate \(±50 km\)/i);
+  assert.equal(cachedLocation(), null);
+});

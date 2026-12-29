@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.5.1';
+const VERSION = '2.5.2';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -184,10 +184,10 @@ public static class BB {
     return clean.Length > max ? clean.Substring(0, max) : clean;
   }
 
-  // Bounded read-only Windows Location query (returns "lat lon acc" or "" if Location Services is off/unavailable).
+  // Bounded read-only Windows Location query (returns "lat lon acc" or "" if Location Services is off or only has a coarse IP guess > 5 km).
   static string Geo() {
     try {
-      using (var w = new GeoCoordinateWatcher(GeoPositionAccuracy.Default)) {
+      using (var w = new GeoCoordinateWatcher(GeoPositionAccuracy.High)) {
         w.TryStart(false, TimeSpan.FromMilliseconds(1500));
         var sw = Stopwatch.StartNew();
         while (w.Position.Location.IsUnknown && sw.ElapsedMilliseconds < 1500 && w.Permission != GeoPositionPermission.Denied)
@@ -195,6 +195,7 @@ public static class BB {
         var c = w.Position.Location;
         if (c.IsUnknown || double.IsNaN(c.Latitude) || double.IsNaN(c.Longitude)) return "";
         double acc = (double.IsNaN(c.HorizontalAccuracy) || c.HorizontalAccuracy <= 0) ? -1 : c.HorizontalAccuracy;
+        if (acc <= 0 || acc > 5000) return ""; // reject coarse ISP/IP-gateway estimates (e.g. 50 km) that point hundreds of km away
         return string.Format(CultureInfo.InvariantCulture, "{0:F5} {1:F5} {2:F0}", c.Latitude, c.Longitude, acc);
       }
     } catch { return ""; }
@@ -1761,7 +1762,9 @@ export function windowsBackend(native, screen) {
     geo: async () => {
       const raw = await native.call('geo').catch(() => '');
       const [lat, lon, acc] = String(raw || '').trim().split(/\s+/).map(Number);
-      return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon, ...(Number.isFinite(acc) && acc > 0 ? { accuracy: acc } : {}) } : null;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+      if (Number.isFinite(acc) && acc > 5000) return null; // never send coarse IP-routed location estimates
+      return { lat, lon, ...(Number.isFinite(acc) && acc > 0 ? { accuracy: acc } : {}) };
     },
     taskbar: async () =>
       parseControlsTsv(Buffer.from(await native.call('taskbar'), 'base64').toString('utf8'), 50).map((c) => ({
