@@ -766,7 +766,7 @@ const HINTS = {
   ],
   web: [['web_search', 'needs something from the live web: call `web_search`']],
   screen: [['desktop', 'wants an app opened or something done/identified on their computer screen or taskbar: use `desktop`, beginning with "open" (for named apps), "taskbar" (for taskbar icons), or "screenshot"/"find_ui"']],
-  myfiles: [['files', 'is about files on their own computer: use `files`, beginning with "find" or "list", not the screen']],
+  myfiles: [['files', 'is about files on their own computer: use `files`, beginning with "find" or "list" (for temp or junk files "clear_temp"), not the screen']],
   account: [
     ['desktop', 'is about one of their accounts: open that website with `desktop` first. When it asks for a sign-in, call `ask_sign_in`'],
     ['ask_sign_in', 'is about one of their accounts: call `ask_sign_in` for that website, then go on'],

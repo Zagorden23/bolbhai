@@ -96,6 +96,10 @@ const CUES = [
   ['myfiles', 'hi-local', 4.8, /(?:कंप्यूटर|डाउनलोड|डेस्कटॉप|डॉक्यूमेंट्स|फोल्डर|फ़ोल्डर|डी\s*ड्राइव|रीसायकल\s*बिन).*(?:क्या\s+है|क्या\s+क्या\s+है|फाइल|फ़ाइल|फोटो|हटाओ|डिलीट|ढूंढो|दिखाओ|खोजो|बताओ|डालो|मूव|कॉपी|रखो)/u],
   ['myfiles', 'bn-local', 4.8, /(?:ফোল্ডার|ফাইল|ড্রাইভ|ডাউনলোড|ডেস্কটপ|রিসাইকেল\s*বিন).*(?:কী\s*আছে|কি\s*আছে|কোথায়|খুঁজে|মুছে|সরিয়ে|খোলো|দেখাও|বলো|ডিলিট|রাখো|কপি)/u],
 
+  // "Open File Explorer and remove all temp files" names an app, but it is about the files.
+  ['myfiles', 'temp-files', 12, /\b(?:delete|remove|clear|clean|empty|erase|wipe|hata\w*|saaf|saf|mucho|muche|muchhe|poriskar|soriye)\b[\s\S]{0,40}\b(?:temp(?:orary)?|tmp|junk)\b%?\s*(?:files?|folders?)\b|\b(?:temp(?:orary)?|tmp|junk)\b%?\s*(?:files?|folders?)\b[\s\S]{0,40}\b(?:delete|remove|clear|clean|empty|erase|wipe|hata\w*|saaf|saf|mucho|muche|muchhe|poriskar|soriye)\b/iu],
+  ['myfiles', 'temp-files', 12, /(?:টেম্প|টেম্পোরারি)\S*\s*(?:ফাইল|ফোল্ডার)\S*.{0,30}(?:মুছ|মোছ|ডিলিট|সরা|সরি|পরিষ্কার|ক্লিয়ার|ক্লিয়ার)|(?:टेम्प|टेंप|टेम्परेरी|टेंपरेरी)\S*\s*(?:फ़ाइल|फाइल|फ़ाइल|फोल्डर|फ़ोल्डर)\S*.{0,30}(?:हटा|डिलीट|मिटा|साफ|साफ़|क्लियर)/u],
+
   // ---------- account ----------
   ['account', 'account-site', 3.8, /\b(?:gmail|e-?mails?|inbox|unread|whatsapp(?!\s+(?:desktop|app|application|icon))|instagram|insta|facebook|linkedin|twitter|telegram(?!\s+(?:desktop|app|application|icon))|snapchat|swiggy|zomato|flipkart|amazon|myntra|meesho|blinkit|zepto|irctc|makemytrip|redbus|paytm|phonepe|gpay|google\s*pay|netflix|hotstar|classroom|portal|digilocker|naukri|internshala|bookmyshow|log\s*in|sign\s*in|my\s+account|order\s+(?:status|kahan|track)|notifications?)\b/iu],
   ['account', 'login-context', 10.0, /(?:\b(?:college|university|campus|school|office|institute)\b.{0,28}\b(?:login|log\s*in|sign\s*in|account)\b|\b(?:login|log\s*in|sign\s*in)\s+(?:hai|ache|is\s+there|my)\b|\b(?:mere|mera|amar)\s+(?:college|university|campus)\s+(?:ka|er)\s+(?:login|account)\b)/iu],

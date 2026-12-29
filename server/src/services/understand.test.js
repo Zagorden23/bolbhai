@@ -90,6 +90,16 @@ test('16-class UnderstandNet v3 routes native device controls (including typos &
   assert.match(hintFor('increse thr sevice sound fully', every), /device_control/);
 });
 
+test('clearing temporary files is work for the file tool, also when File Explorer is named', () => {
+  for (const text of [
+    'open file explorer and remove all temp files and clear it asap', 'remove all temp files', 'clear temp files', 'delete the temporary files from my pc', 'clean %temp% folder',
+    'temp files delete koro', 'temp file sab hata do', 'saare junk files saaf karo', 'টেম্প ফাইল মুছে দাও', 'टेंप फाइल हटा दो',
+  ]) assert.match(hintFor(text, every), /`files`.*clear_temp/, text);
+  for (const text of ['open file explorer', 'what is a temp file', 'write a poem about temporary things', 'delete the junk mails in my gmail', 'what is the temp in kolkata']) {
+    assert.doesNotMatch(hintFor(text, every), /`files`/, text);
+  }
+});
+
 test('stopping the music or skipping a song is for the device, asking for a song is not', () => {
   const kinds = (list) => Object.fromEntries(list.map((text) => [text, understand(text)?.kind]));
   const all = (list, kind) => Object.fromEntries(list.map((text) => [text, kind]));

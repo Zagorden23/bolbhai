@@ -40,7 +40,7 @@ function fakeBridge(t, answer, info = { files: true, boot: 'f1' }) {
 }
 
 test('opening, moving and deleting always need a yes, even with Guard off; looking never does', () => {
-  for (const action of ['open', 'move', 'delete', 'download', 'Delete', undefined]) assert.equal(needsApproval('files', { action }, false), true, String(action));
+  for (const action of ['open', 'move', 'delete', 'clear_temp', 'download', 'Delete', undefined]) assert.equal(needsApproval('files', { action }, false), true, String(action));
   for (const action of ['find', 'list']) assert.equal(needsApproval('files', { action }, true), false);
 });
 
@@ -60,6 +60,26 @@ test('the question shows the exact path and how much is in it, and nothing runs 
   assert.equal((await executeTool('files', args, ctx)).isError, true, 'one yes is for one change');
   assert.deepEqual(seen.map((c) => c.op), ['facts', 'delete']);
   assert.equal((await executeTool('files', { action: 'find', query: 'x' }, { ...ctx, unattended: true })).isError, true);
+});
+
+test('clearing temporary files is one question with how much it is, and one yes', async (t) => {
+  let found = { files: 1234, size: 2 * 1024 ** 3 };
+  const seen = fakeBridge(t, (cmd) => ({ ok: true, path: 'C:\\Users\\Asha\\AppData\\Local\\Temp', ...found, ...(cmd.op === 'clear_temp' && { done: true }) }), { files: true, version: '99.0.0', boot: 'f6' });
+  const args = { action: 'clear_temp' };
+  const { title, detail } = await fileQuestion(user, args);
+  assert.equal(title, 'Clear the old temporary files on your computer?');
+  assert.match(detail, /^C:\\Users\\Asha\\AppData\\Local\\Temp\n1,234 files, 2\.0 GB.*Recycle Bin/s);
+  const ctx = { mode: 'agent', user };
+  assert.equal((await executeTool('files', args, ctx)).isError, true);
+  assert.deepEqual(seen.map((c) => c.op), ['temp'], 'nothing is cleared without a yes');
+  ctx.userApproved = true;
+  assert.match((await executeTool('files', args, ctx)).content, /1,234 files, 2\.0 GB.*Recycle Bin/s);
+  assert.deepEqual(seen.map((c) => c.op), ['temp', 'clear_temp']);
+
+  found = { files: 0, size: 0 };
+  await assert.rejects(fileQuestion(user, args), /no old temporary files/i, 'nobody is asked about nothing');
+  fakeBridge(t, assert.fail, { files: true, version: '2.7.5', boot: 'f7' });
+  await assert.rejects(fileQuestion(user, args), /older version/);
 });
 
 test('a refusal from the computer and an older bridge are both explained', async (t) => {

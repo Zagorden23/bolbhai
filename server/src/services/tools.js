@@ -404,11 +404,11 @@ export const TOOL_SPECS = {
   },
   files: {
     description:
-      'Work with files and folders on the user\'s OWN connected computer (never the cloud one): find by name, list a folder, open, move or rename, delete to the Recycle Bin, or save a document from the web in its Downloads folder. Exact and fast, so use it instead of clicking through a file manager. The app itself asks the user, with the exact path, before anything is opened, moved, deleted or saved, so do not ask first yourself. Never guess a path: find it first. When several things fit, ask which one is meant before changing any.',
+      'Work with files and folders on the user\'s OWN connected computer (never the cloud one): find by name, list a folder, open, move or rename, delete to the Recycle Bin, clear the old temporary files in one go (clear_temp, whenever the user wants temp or junk files gone), or save a document from the web in its Downloads folder. Exact and fast, so use it instead of clicking through a file manager. The app itself asks the user, with the exact path, before anything is opened, moved, deleted or saved, so do not ask first yourself. Never guess a path: find it first. When several things fit, ask which one is meant before changing any.',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['find', 'list', 'open', 'move', 'delete', 'download'] },
+        action: { type: 'string', enum: ['find', 'list', 'open', 'move', 'delete', 'clear_temp', 'download'] },
         device: { type: 'string', description: 'Name of the connected computer to use. Left out: the selected one.' },
         query: { type: 'string', description: 'For action=find: one or two words from the name, e.g. "fifa 27". Not the words "file" or "folder".' },
         path: { type: 'string', description: 'Full path, e.g. "D:\\Games\\old.zip". For find: the drive or folder to search, e.g. "D:\\" (left out: all drives).' },

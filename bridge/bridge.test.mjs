@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -1137,7 +1137,7 @@ const DESK = {
  * A PC with a taskbar, whose windows come to the front as on a real one. `running` says how many windows an app has,
  * `opens` which app comes up instead of another, and `behind` that new windows stay behind the one in front.
  */
-function deskPc({ installed = Object.keys(DESK).filter((n) => n !== 'Riot Client'), bar = ['WhatsApp', 'YouTube', 'Google Chrome', 'Riot Client', 'Visual Studio Code'], running = {}, front = '', opens = {}, behind = false, covered = false, game = false } = {}) {
+function deskPc({ installed = Object.keys(DESK).filter((n) => n !== 'Riot Client'), bar = ['WhatsApp', 'YouTube', 'Google Chrome', 'Riot Client', 'Visual Studio Code'], running = {}, front = '', opens = {}, behind = false, covered = false, game = false, folder = [] } = {}) {
   const state = { front, running: { ...running }, started: [], clicks: [], lists: 0, cursor: [500, 500] };
   const b64 = (text) => Buffer.from(text).toString('base64');
   const left = (i) => 200 + i * 30; // 30 of the 1000 wide, side by side, 950 to 1000 from the top
@@ -1152,7 +1152,8 @@ function deskPc({ installed = Object.keys(DESK).filter((n) => n !== 'Riot Client
     if (op === 'apps') return b64(installed.map((n) => `${n}\tshell:AppsFolder\\${DESK[n][0]}`).join('\n'));
     if (op === 'taskbar' || op === 'findui' || op === 'controls') return b64(rows());
     if (op === 'hit') return b64(state.hit || '');
-    if (op === 'icons') return Number(b) >= 950 && !covered ? b64(rows()) : '';
+    if (op === 'icons' && Number(b) < 950) return b64(folder.map((name, i) => ['ListItem', name, 100, 200 + i * 31, 500, 26, '', 'list'].join('\t')).join('\n'));
+    if (op === 'icons') return !covered ? b64(rows()) : '';
     if (op === 'focus') return state.front ? [DESK[state.front][1], b64(DESK[state.front][2]), b64(DESK[state.front][0])].join('\t') : 'explorer';
     if (op === 'open') {
       const target = Buffer.from(a, 'base64').toString();
@@ -1285,6 +1286,61 @@ test('on the taskbar the name decides, not the place: never the icon next to it'
   const start = deskPc();
   await start.run({ id: 'a', runId: 'r', steps: [{ action: 'click', x: 10, y: 975, label: 'Start button' }] });
   assert.deepEqual(start.state.clicks, [[10, 975]]);
+});
+
+test('in a folder the name decides too: Temp, and never the row above it', async () => {
+  const folder = ['AMDAcp_v6.0.2.118', 'AMDAcp_v6.0.2.124', 'Program Files', 'Program Files (x86)', 'Recovery', 'Temp', 'tmp', 'Windows'];
+  const row = (name) => 200 + folder.indexOf(name) * 31 + 13;
+  const click = async (y, label) => {
+    const pc = deskPc({ folder });
+    const seen = await pc.run({ id: 'a', runId: 'r', pace: 'fast', steps: [{ action: 'double_click', x: 150, y, label }] });
+    return [pc.state.clicks[0], seen.error];
+  };
+  for (const label of ['Temp', 'Temp folder', 'the Temp folder in File Explorer', 'Temp files folder']) {
+    assert.deepEqual(await click(row('Recovery'), label), [[150, row('Temp')], ''], `${label}: aimed at Recovery`);
+    assert.deepEqual(await click(row('Temp') - 15, label), [[150, row('Temp')], ''], `${label}: aimed between two rows`);
+    assert.deepEqual(await click(row('Temp') + 4, label), [[150, row('Temp') + 4], ''], `${label}: aimed right`);
+  }
+  for (const [label, name] of [['tmp folder', 'tmp'], ['Program Files folder', 'Program Files'], ['Program Files (x86)', 'Program Files (x86)'], ['Windows folder', 'Windows'], ['recov', 'Recovery']]) {
+    assert.deepEqual(await click(row('AMDAcp_v6.0.2.118'), label), [[150, row(name)], ''], label);
+  }
+  assert.deepEqual(await click(row('Recovery'), 'the fifth folder'), [[150, row('Recovery')], ''], 'a label without a name goes where it points');
+  assert.deepEqual(await click(row('Windows'), 'files'), [[150, row('Windows')], '']);
+  const [nothing, why] = await click(row('Recovery'), 'AMDAcp folder');
+  assert.equal(nothing, undefined);
+  assert.match(why, /"Recovery".*not "AMDAcp folder".*AMDAcp_v6\.0\.2\.118, AMDAcp_v6\.0\.2\.124/s);
+});
+
+test('old temporary files go to the Recycle Bin as one folder, and what is new or in use stays', async (t) => {
+  const temp = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'bolbhai-temp-')));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const now = Date.now() + 3 * 86_400_000; // everything here was made three days ago, and some of it is still written to
+  for (const name of ['old.tmp', 'setup/a/b.log', 'new.tmp', 'running/old.dll', 'running/deep/new.log', 'link/x.txt']) {
+    mkdirSync(path.dirname(path.join(temp, name)), { recursive: true });
+    writeFileSync(path.join(temp, name), 'x'.repeat(100));
+    if (name.includes('new')) utimesSync(path.join(temp, name), now / 1000, now / 1000);
+  }
+  symlinkSync(os.homedir(), path.join(temp, 'link', 'home'), 'junction');
+  const tools = { temp, windows: true, now };
+  const seen = await fileAction({ op: 'temp' }, tools);
+  assert.deepEqual([seen.path, seen.files, seen.size], [temp, 2, 200]);
+  assert.deepEqual(readdirSync(temp).sort(), ['link', 'new.tmp', 'old.tmp', 'running', 'setup'], 'looking changes nothing');
+
+  let binned;
+  const out = await fileAction({ op: 'clear_temp' }, { ...tools, recycle: async (p) => { binned = readdirSync(p).sort(); rmSync(p, { recursive: true }); } });
+  assert.deepEqual([binned, out.files, out.size, out.done], [['old.tmp', 'setup'], 2, 200, true]);
+  assert.deepEqual(readdirSync(temp).sort(), ['link', 'new.tmp', 'running'], 'also what leads out of the folder');
+  assert.ok(existsSync(path.join(temp, 'running', 'old.dll')), 'a folder in use stays whole');
+
+  assert.equal((await fileAction({ op: 'temp' }, tools)).files, 0);
+  const unpacked = path.join(temp, 'unpacked-today.dll');
+  writeFileSync(unpacked, 'x');
+  utimesSync(unpacked, 1, 1);
+  assert.equal((await fileAction({ op: 'temp' }, { ...tools, now: Date.now() })).files, 0, 'its date is old, but it came just now');
+  rmSync(unpacked);
+  await assert.rejects(fileAction({ op: 'clear_temp' }, { ...tools, recycle: assert.fail }), /no old temporary files/);
+  await assert.rejects(fileAction({ op: 'temp' }, { temp, windows: false }), /only on Windows/);
+  if (process.platform === 'win32') await assert.rejects(fileAction({ op: 'temp' }, { temp: os.homedir(), windows: true }), /protected/, 'whatever TEMP says');
 });
 
 test('the names of the icons: as the user reads them, with the middle of each and whether it runs', async () => {

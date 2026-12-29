@@ -139,7 +139,9 @@ export const describeHits = (hits) =>
       const [a, b] = [name, wanted].map((v) => v.toLowerCase());
       const meant = a && b && !a.includes(b) && !b.includes(a) ? `, meant for "${wanted}",` : ''; // "compose" and "New mail" may be the same: the AI judges
       const state = stuck(hit) ? `, state UNCHANGED at ${now}` : now === 'gone' ? ', which is gone now' : before && now && before !== now ? `, ${before} -> ${now}` : now ? `, ${now}` : '';
-      return `step ${Number(hit.step) || 1}${meant} landed on the ${KINDS[hit.role]}${name ? ` "${name}"` : ''}${state}`;
+      // Aimed by eye, the row next to it is hit again and again.
+      const again = meant && ['ListItem', 'DataItem', 'TreeItem'].includes(hit.role) ? ` (if that is the wrong one: go back, and take the place that find_ui gives for "${wanted}", never this place again)` : '';
+      return `step ${Number(hit.step) || 1}${meant} landed on the ${KINDS[hit.role]}${name ? ` "${name}"` : ''}${state}${again}`;
     })
     .join('; ');
 

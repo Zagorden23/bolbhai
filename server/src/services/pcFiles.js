@@ -2,12 +2,15 @@ import { cleanString } from '../utils/validate.js';
 import { assertPublicUrl } from '../utils/web.js';
 import { deviceId } from './computers.js';
 import { bridgeStatus, sendDesktopCommand } from './desktopBridge.js';
+import { isVersionOlder } from './doctor.js';
 import { checkFile } from './webFiles.js';
 
 // Files on one of the user's own connected computers. The bridge there does the work and refuses protected places;
 // here every change waits for the user's yes, with the exact path and how much is in it.
 const LOOKS = ['find', 'list'];
-const CHANGES = ['open', 'move', 'delete', 'download'];
+const CHANGES = ['open', 'move', 'delete', 'clear_temp', 'download'];
+
+const SLOW = { download: 200_000, temp: 60_000, clear_temp: 120_000 };
 
 export const changesFiles = (args) => !LOOKS.includes(args?.action);
 
@@ -18,12 +21,14 @@ const sizeText = (bytes) => {
   return `${i ? bytes.toFixed(1) : bytes} ${units[i]}`;
 };
 
+const amountOf = ({ files, size }) => `${Number(files).toLocaleString('en')} file${files === 1 ? '' : 's'}, ${sizeText(size)}`;
+
 /** The computer that is meant, or an error when it cannot do this. */
 async function computerFor(user, args) {
   const device = await deviceId(user, args.device);
   const { online, info } = bridgeStatus(device);
   if (online && ['android', 'chromeos'].includes(info?.platform)) throw new Error('Files on a phone, tablet or Chromebook cannot be handled this way. Use the `desktop` tool on its screen.');
-  if (online && (!info?.files || (args.action === 'download' && !info.live))) {
+  if (online && (!info?.files || (args.action === 'download' && !info.live) || (args.action === 'clear_temp' && isVersionOlder(info.version, '2.7.6')))) {
     throw new Error(
       'The bridge running on the user\'s computer is an older version that cannot do this with files. Ask them to open Karjak Live → My Computer, disconnect it, press Connect again, and run the new command.',
     );
@@ -34,7 +39,7 @@ async function computerFor(user, args) {
 async function send(user, args, command, signal) {
   const { device, info } = await computerFor(user, args);
   const label = `files: ${command.op} ${command.path || command.query || command.name || ''}`;
-  const out = await sendDesktopCommand(device, { action: 'files', label, ...command }, { signal, ...(command.op === 'download' && { timeoutMs: 200_000 }) });
+  const out = await sendDesktopCommand(device, { action: 'files', label, ...command }, { signal, ...(SLOW[command.op] && { timeoutMs: SLOW[command.op] }) });
   if (!out?.ok) throw new Error(cleanString(out?.error || 'The computer could not do that.', 400));
   const mac = info?.platform === 'darwin' || info?.platform === 'linux';
   return { ...out, bin: mac ? 'Trash' : 'Recycle Bin' };
@@ -57,6 +62,12 @@ export async function fileQuestion(user, args, signal) {
     const file = await webDocument(args.url, signal);
     return { title: `Save this in Downloads on ${cleanString(args.device, 40) || 'your computer'}?`, detail: `${file.name}${file.size ? ` · ${sizeText(file.size)}` : ''}\n${file.url}` };
   }
+  const where = cleanString(args.device, 40) || 'your computer';
+  if (args.action === 'clear_temp') {
+    const old = await send(user, args, { op: 'temp' }, signal);
+    if (!old.files) throw new Error('There are no old temporary files to clear on that computer. What is left there is newer than a day or in use.');
+    return { title: `Clear the old temporary files on ${where}?`, detail: `${old.path}\n${amountOf(old)}. They go to the ${old.bin}. What is newer than a day or in use stays.` };
+  }
   const facts = await send(
     user,
     args,
@@ -65,9 +76,8 @@ export async function fileQuestion(user, args, signal) {
   );
   const amount =
     facts.kind === 'folder'
-      ? `Folder with ${facts.complete ? '' : 'more than '}${Number(facts.files).toLocaleString('en')} file${facts.files === 1 ? '' : 's'}, ${sizeText(facts.size)}`
+      ? `Folder with ${facts.complete ? '' : 'more than '}${amountOf(facts)}`
       : `File, ${sizeText(facts.size)}`;
-  const where = cleanString(args.device, 40) || 'your computer';
   const titles = { open: `Open this on ${where}?`, move: `Move or rename this on ${where}?`, delete: `Move this to the ${facts.bin}?` };
   const on = args.device && args.action === 'delete' ? `On ${where}: ` : '';
   return { title: titles[args.action] || `Change this on ${where}?`, detail: `${on}${facts.path}${args.action === 'move' ? `\n→ ${facts.to || cleanString(args.to, 1000)}` : ''}\n${amount}` };
@@ -88,11 +98,15 @@ export async function implFiles(args, ctx) {
     const note = out.complete ? '' : action === 'find' ? 'The search stopped early (time or number of results). Give a folder in `path` to look deeper.' : 'Only the first 200 entries are shown.';
     return { content: { items, note }, display: { files: `${items.length} found${out.complete ? '' : ' so far'}` } };
   }
-  if (action === 'delete' && !out.done) {
+  if (['delete', 'clear_temp'].includes(action) && !out.done) {
     return {
       content: { ok: false, note: `Not deleted yet. The computer is probably asking something on its screen, usually because it is too big for the ${bin} or in use. The user has to answer there. Do not try again by yourself.` },
       display: { files: 'Your computer is asking on its screen' },
     };
+  }
+  if (action === 'clear_temp') {
+    const cleared = `${amountOf(out)}, moved to the ${bin}`;
+    return { content: { ok: true, result: `${cleared}. What was newer than a day or in use stayed. The space is free only after the user empties the ${bin}.`, path: out.path }, display: { files: cleared } };
   }
   const done = { open: 'Opened', move: 'Moved', delete: `In the ${bin}`, download: 'Saved' }[action];
   return { content: { ok: true, result: done, path: out.path, to: out.to }, display: { files: `${done}: ${out.to || out.path}` } };

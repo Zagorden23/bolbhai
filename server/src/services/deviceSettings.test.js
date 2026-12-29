@@ -85,6 +85,8 @@ test('what a click really landed on, in words; a program that tells nothing abou
   assert.equal(describeHits([null]), '');
   assert.equal(say({ role: 'Button', name: 'New mail', wanted: 'compose' }), 'step 1, meant for "compose", landed on the button "New mail"', 'the AI judges whether that is the same');
   assert.equal(say({ role: 'Button', name: 'WhatsApp', wanted: 'WhatsApp icon' }), 'step 1 landed on the button "WhatsApp"');
+  assert.match(say({ role: 'ListItem', name: 'Recovery', wanted: 'Temp folder' }), /^step 1, meant for "Temp folder", landed on the list item "Recovery" .*find_ui.*"Temp folder"/, 'and how not to do the same again');
+  assert.equal(say({ role: 'ListItem', name: 'Temp', wanted: 'Temp folder' }), 'step 1 landed on the list item "Temp"');
   const stuck = (hit) => unmoved([{ step: 1, ...hit }]);
   assert.equal(stuck({ role: 'Slider', name: 'Sound', before: '45%', now: '45%' }), true);
   assert.equal(stuck({ role: 'Button', name: 'Wi-Fi', before: 'on', now: 'on' }), true);

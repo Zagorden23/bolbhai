@@ -13,7 +13,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir, lstat, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, lstat, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import readline from 'node:readline';
@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.7.5';
+const VERSION = '2.7.6';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -447,10 +447,10 @@ public static class BB {
   }
 
   // Asks another program for something, but never waits long for it: one that hangs must not hold up the step.
-  static bool InTime(Action ask) {
+  static bool InTime(Action ask, int max = 250) {
     var asking = new Thread(() => { try { ask(); } catch { } }) { IsBackground = true };
     asking.Start();
-    return asking.Join(250);
+    return asking.Join(max);
   }
 
   static UIA.AutomationElement hit; // what the last click, drag or text landed on
@@ -526,11 +526,15 @@ public static class BB {
   // The window that one sees at (x, y).
   static IntPtr TopAt(int x, int y) { return GetAncestor(WindowFromPoint(new POINT { X = A.X + x, Y = A.Y + y }), 2); }
 
-  static List<UIA.AutomationElement> Icons(IntPtr window, UIA.ControlType type) {
+  static UIA.Condition OfType(UIA.ControlType type) { return new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, type); }
+  static List<UIA.AutomationElement> Icons(IntPtr window, UIA.ControlType type) { return Named(UIA.AutomationElement.FromHandle(window), OfType(type)); }
+
+  // Everything of that kind in it that shows and has a name, asked for at once.
+  static List<UIA.AutomationElement> Named(UIA.AutomationElement within, UIA.Condition kind) {
     var ask = new UIA.CacheRequest();
     foreach (var p in new[] { UIA.AutomationElement.NameProperty, UIA.AutomationElement.AutomationIdProperty, UIA.AutomationElement.ControlTypeProperty, UIA.AutomationElement.BoundingRectangleProperty, UIA.AutomationElement.IsOffscreenProperty }) ask.Add(p);
     using (ask.Activate())
-      return UIA.AutomationElement.FromHandle(window).FindAll(UIA.TreeScope.Descendants, new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, type))
+      return within.FindAll(UIA.TreeScope.Descendants, kind)
         .Cast<UIA.AutomationElement>().Where(el => !el.Cached.IsOffscreen && !string.IsNullOrWhiteSpace(el.Cached.Name)).ToList();
   }
 
@@ -544,13 +548,40 @@ public static class BB {
     }
   }
 
-  // The icons where (x, y) is: those of the taskbar or of the desktop. Nothing when another window covers that place.
+  static readonly HashSet<int> Lists = new HashSet<int> { UIA.ControlType.List.Id, UIA.ControlType.Tree.Id, UIA.ControlType.DataGrid.Id, UIA.ControlType.Table.Id };
+  static readonly HashSet<int> Buttons = new HashSet<int> { UIA.ControlType.Button.Id, UIA.ControlType.Hyperlink.Id, UIA.ControlType.CheckBox.Id, UIA.ControlType.RadioButton.Id, UIA.ControlType.ComboBox.Id, UIA.ControlType.Slider.Id };
+
+  // The rows of the list, tree or table at (x, y), such as the files in a folder, whose middle can be clicked. None on a button in a row, and none when it answers too slowly.
+  static List<UIA.AutomationElement> RowsAt(int x, int y) {
+    UIA.AutomationElement list = null;
+    List<UIA.AutomationElement> rows = null;
+    InTime(() => {
+      var el = UIA.AutomationElement.FromPoint(new System.Windows.Point(A.X + x, A.Y + y));
+      for (int i = 0; i < 8 && el != null && !Lists.Contains(el.Current.ControlType.Id); i++) {
+        if (Buttons.Contains(el.Current.ControlType.Id)) return;
+        el = UIA.TreeWalker.ControlViewWalker.GetParent(el);
+      }
+      if (el != null && Lists.Contains(el.Current.ControlType.Id)) list = el;
+    }, 600); // the first question after the start takes 250 ms
+    if (list != null) InTime(() => {
+      var room = list.Current.BoundingRectangle;
+      rows = Named(list, new UIA.OrCondition(OfType(UIA.ControlType.ListItem), OfType(UIA.ControlType.DataItem), OfType(UIA.ControlType.TreeItem)))
+        .Where(el => { var r = el.Cached.BoundingRectangle; return !r.IsEmpty && room.Contains(new System.Windows.Point(r.X + r.Width / 2, r.Y + r.Height / 2)); }).ToList();
+    }, 1200);
+    return rows ?? new List<UIA.AutomationElement>();
+  }
+
+  // The icons where (x, y) is: those of the taskbar or of the desktop, or the rows of a list in a window. Never those of something covered.
   static string IconsAt(int x, int y) {
     var top = TopAt(x, y);
     var sb = new StringBuilder();
     int count = 0;
     if (TaskbarHandles().Contains(top)) AppendIcons(sb, TaskbarIcons(top), "taskbar", ref count);
     else if (ClassOf(top) == "Progman" || ClassOf(top) == "WorkerW") AppendIcons(sb, Icons(DesktopListHandle(), UIA.ControlType.ListItem), "desktop", ref count);
+    else {
+      NotInGame();
+      AppendIcons(sb, RowsAt(x, y), "list", ref count);
+    }
     return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
   }
 
@@ -2293,11 +2324,11 @@ const cleanTaskbarTitle = (name) =>
     .trim();
 
 /** The things that have exactly this name, also when it is said with more words around it or without its maker. */
-function calledExactly(name, things) {
+function calledExactly(name, things, around = isNoise) {
   const said = words(name);
   const parts = said
     .flatMap((_, i) => said.slice(i).map((__, n) => [i, i + n + 1]))
-    .filter(([from, to]) => [...said.slice(0, from), ...said.slice(to)].every(isNoise))
+    .filter(([from, to]) => [...said.slice(0, from), ...said.slice(to)].every(around))
     .sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
   for (const [from, to] of parts) {
     for (const own of [joined, withoutMaker]) {
@@ -2325,6 +2356,20 @@ function called(name, things) {
     if (short.length) return short;
   }
   return [];
+}
+
+/* What people say around the name of a row in a list as well: "the Temp folder in File Explorer". */
+const ROW_NOISE = new Set(['folder', 'folders', 'directory', 'file', 'files', 'explorer', 'drive', 'item', 'row', 'entry', 'list', 'named', 'called', 'select', 'double']);
+const isRowNoise = (w) => isNoise(w) || ROW_NOISE.has(w);
+
+/** The rows of a list that a label may mean: by the whole name, else by its words, else by how those begin. */
+function rowsCalled(label, rows) {
+  const exact = calledExactly(label, rows, isRowNoise);
+  const want = words(label).filter((w) => !isRowNoise(w));
+  if (exact.length || !want.length) return exact;
+  const having = (fits) => rows.filter((r) => want.every((w) => words(r.name).some((x) => fits(x, w))));
+  const whole = having((x, w) => x === w);
+  return whole.length ? whole : having((x, w) => x.startsWith(w));
 }
 
 /** Whether this is the app itself and not a relative of it: "YouTube Music" is not what "YouTube" means. */
@@ -2480,7 +2525,7 @@ export function windowsBackend(native, screen, frontMs = 8_000) {
   const textOf = async (cmd) => Buffer.from(await native.call(cmd), 'base64').toString('utf8');
   const listOf = async (cmd, max) =>
     parseControlsTsv(await textOf(cmd), max).map(({ appId, ...c }) => ({ ...c, ...(c.scope === 'taskbar' ? { name: cleanTaskbarTitle(c.name) } : {}), cx: Math.min(1000, Math.round(c.x + c.w / 2)), cy: Math.min(1000, Math.round(c.y + c.h / 2)) }));
-  const iconsOf = async (cmd) => parseControlsTsv(await textOf(cmd), 200).map((c) => ({ ...c, name: cleanTaskbarTitle(c.name), windows: Number(/ - (\d+) /.exec(c.name)?.[1]) || 0 }));
+  const iconsOf = async (cmd) => parseControlsTsv(await textOf(cmd), 2000).map((c) => ({ ...c, name: cleanTaskbarTitle(c.name), windows: Number(/ - (\d+) /.exec(c.name)?.[1]) || 0 }));
   const middle = (c) => [Math.round(((c.x + c.w / 2) / 1000) * screen.width), Math.round(((c.y + c.h / 2) / 1000) * screen.height)];
   const focusInfo = async () => {
     const [app = '', ...rest] = String(await native.call('focus').catch(() => '')).split('\t');
@@ -2506,7 +2551,7 @@ export function windowsBackend(native, screen, frontMs = 8_000) {
     if (!icon || (onlyRunning && icon.windows !== 1)) return false; // with more windows it only shows small pictures of them
     const [x, y] = middle(icon);
     const there = await iconsOf(`icons ${x} ${y}`).catch(() => []);
-    if (!there.some((c) => c.name === icon.name)) return false;
+    if (!there.some((c) => c.scope === 'taskbar' && c.name === icon.name)) return false;
     return native.call(`click ${x} ${y} left 1 150`).then(() => true, () => false); // refused while a game is in front
   }
 
@@ -2596,12 +2641,22 @@ export function windowsBackend(native, screen, frontMs = 8_000) {
     key: (combo) => native.call(`keys ${keysToVk(combo).join(',')}`),
     /**
      * Where a click with this label goes. The taskbar's icons are tiny and side by side, and an AI that points by eye often
-     * hits the next one. So the name decides there: [x, y] of that icon, or undefined to click where it points.
+     * hits the next one, and so it does with the thin rows of a folder. So the name decides there: [x, y] of that icon or row,
+     * or undefined to click where it points.
      */
     async aim(x, y, label) {
       const icons = await iconsOf(`icons ${x} ${y}`).catch(() => []);
       const [nx, ny] = [(x / screen.width) * 1000, (y / screen.height) * 1000];
       const here = icons.find((c) => nx >= c.x && nx <= c.x + c.w && ny >= c.y && ny <= c.y + c.h);
+      if (icons[0]?.scope === 'list') {
+        const rows = rowsCalled(label, icons);
+        if (!rows.length || rows.includes(here)) return undefined;
+        const names = [...new Set(rows.map((c) => c.name))];
+        if (names.length > 1) throw new Error(`Nothing was clicked: at that place is ${here ? `"${here.name}"` : 'no row'}, not "${label}". Several rows there could be meant: ${names.join(', ')}. Click one by its whole name.`);
+        const far = (c) => Math.abs(c.y + c.h / 2 - ny);
+        const row = rows.reduce((a, b) => (far(b) < far(a) ? b : a)); // the same folder can stand twice at the side of File Explorer
+        return [nx >= row.x && nx <= row.x + row.w ? x : middle(row)[0], middle(row)[1]];
+      }
       const named = called(label, icons);
       if (!icons.length || named.includes(here) || words(label).every(isNoise)) return undefined;
       if (named.length === 1) return middle(named[0]);
@@ -3242,6 +3297,8 @@ const FIND_MS = 25_000;
 const FIND_MORE_MS = 4_000; // after the first hit; folders near the top are searched first
 const FACTS_MS = 4_000;
 const RECYCLE_WAIT_MS = 30_000;
+const TEMP_MS = 20_000;
+const DAY_MS = 86_400_000;
 const NOT_SEARCHED = /^(\$.*|system volume information|windows|node_modules|\.git)$/i;
 
 const lower = (p, pmod = path) => pmod.resolve(p).toLowerCase();
@@ -3575,6 +3632,53 @@ async function saveDocument({ url, name }, folder, allowLocal = false) {
   }
 }
 
+/**
+ * The old things in this user's own Temp folder: what nothing has been written to for a day, down to the last file in it.
+ * Whatever is newer, leads somewhere else by a link, or could not be looked through in time is left out.
+ */
+async function oldTemp({ temp = os.tmpdir(), windows = WINDOWS, now = Date.now() }) {
+  if (!windows) throw new Error('Temporary files can be cleared in one go only on Windows.');
+  const folder = changeablePath(temp);
+  const until = Date.now() + TEMP_MS;
+  const old = [];
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const item = { name: entry.name, files: 0, size: 0 };
+    const visit = (dir, e) => {
+      let s;
+      try {
+        s = lstatSync(path.join(dir, e.name));
+      } catch {
+        return 'stop'; // in use, or gone by now
+      }
+      if (s.isSymbolicLink() || Math.max(s.mtimeMs, s.birthtimeMs) > now - DAY_MS) return 'stop'; // unpacked files keep an old date, but came just now
+      if (s.isFile()) {
+        item.files += 1;
+        item.size += s.size;
+      }
+      return '';
+    };
+    if (visit(folder, entry) !== 'stop' && (!entry.isDirectory() || (await walk([path.join(folder, entry.name)], until - Date.now(), visit)))) old.push(item);
+  }
+  return { folder, old };
+}
+
+const sumOf = (items) => ({ files: items.reduce((n, i) => n + i.files, 0), size: items.reduce((n, i) => n + i.size, 0) });
+
+/** Puts the old temporary files into one folder and that into the Recycle Bin. What a program has open cannot be moved and stays. */
+async function clearTemp(tools) {
+  const { folder, old } = await oldTemp(tools);
+  if (!old.length) throw new Error('There are no old temporary files to clear.');
+  const bin = await mkdtemp(path.join(folder, 'old-temp-'));
+  const moved = [];
+  for (const item of old) await rename(path.join(folder, item.name), path.join(bin, item.name)).then(() => moved.push(item), () => {});
+  if (!moved.length) {
+    await rmdir(bin);
+    throw new Error('Every old temporary file is in use right now, so nothing was cleared.');
+  }
+  await (tools.recycle || recycle)(bin);
+  return { ok: true, path: folder, ...sumOf(moved), done: !existsSync(bin) };
+}
+
 /** One file action. `tools` are the parts that really change something, so tests can replace them. */
 export async function fileAction(cmd, tools = {}) {
   switch (cmd.op) {
@@ -3619,6 +3723,12 @@ export async function fileAction(cmd, tools = {}) {
       await (tools.recycle || recycle)(full);
       return { ok: true, path: full, done: !existsSync(full) };
     }
+    case 'temp': {
+      const { folder, old } = await oldTemp(tools);
+      return { ok: true, path: folder, ...sumOf(old) };
+    }
+    case 'clear_temp':
+      return clearTemp(tools);
     case 'download':
       return saveDocument(cmd, tools.downloads || path.join(os.homedir(), 'Downloads'), Boolean(tools.allowLocal));
     default:

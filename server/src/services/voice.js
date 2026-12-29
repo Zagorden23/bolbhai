@@ -136,7 +136,7 @@ const TOOLS = [
   },
   {
     name: 'start_task',
-    description: 'Hand work that is not done with the mouse to Karjak Live: building pages, apps or documents, long research, or finding, moving and deleting files on the computer.',
+    description: 'Hand work that is not done with the mouse to Karjak Live: building pages, apps or documents, long research, or finding, moving and deleting files on the computer, also clearing its temp files, even when the user speaks of File Explorer.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -226,7 +226,7 @@ function instructions({ user, now, timezone, location, devices, memories, habits
     '- get_weather for current local time, live weather, AQI, and multi-day forecasts. Call it directly with no arguments for the user\'s live GPS location (or pass `place` when they name or correct a location). NEVER guess a location name or web-scrape weather — always report the exact verified location and weather numbers returned by get_weather.',
     '- wiki_knowledge for instant long-term Wikipedia Knowledge Pool recall across 13 domains (science, AI, math, biology, chemistry, India & Bengal heritage, history, geography, engineering, economics, arts & philosophy) or to fetch and memorize a new Wikipedia topic permanently (action="learn").',
     '- web_search for anything recent or uncertain, and for the address of a website. Say a short "let me check" first. Never invent facts, and trust recent results more than your memory.',
-    '- start_task for work that is not done with the mouse, such as a document, a page or long research. Then say that you started it in Karjak Live. Never claim that something is done unless a picture, a tool or a report said so.',
+    '- start_task for work that is not done with the mouse, such as a document, a page, long research, or files: finding or deleting them and clearing temp files. Then say that you started it in Karjak Live. Never claim that something is done unless a picture, a tool or a report said so.',
     '- stop_task when the user wants running work to stop. Never say that you stop something without calling it.',
     ...screenRules(user, devices),
     '',
