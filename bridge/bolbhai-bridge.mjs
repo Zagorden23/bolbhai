@@ -182,33 +182,69 @@ public static class BB {
   class Heard {
     readonly MemoryStream all = new MemoryStream();
     readonly Queue<double> lately = new Queue<double>();
-    int still, voiced;
+    int still, voiced, lastVoiceByte;
     public int Pieces;
     public double Level;
     public double Loudest;
     public bool Spoke;
-    public bool Finished { get { return Spoke && still >= 32; } } // silent for 1.6 seconds
+    public bool Finished { get { return Spoke && still >= 28; } } // silent for 1.4 seconds
 
     public void Add(byte[] piece) {
+      if (piece == null || piece.Length < 2) return;
       all.Write(piece, 0, piece.Length);
       Pieces++;
       double sum = 0;
-      for (int i = 0; i + 1 < piece.Length; i += 2) { double v = BitConverter.ToInt16(piece, i); sum += v * v; Loudest = Math.Max(Loudest, Math.Abs(v)); }
+      for (int i = 0; i + 1 < piece.Length; i += 2) {
+        int s = BitConverter.ToInt16(piece, i);
+        double a = s == short.MinValue ? 32767 : Math.Abs(s);
+        sum += s * (double)s;
+        if (a > Loudest) Loudest = a;
+      }
       Level = Math.Sqrt(sum / Math.Max(1, piece.Length / 2));
-      lately.Enqueue(Level);
-      if (lately.Count > 80) lately.Dequeue();
-      // Louder than the room: its quietest moment in the last 4 seconds, because a fan or a street is always there.
-      // Many built-in microphones are quiet: a room at 10 and a voice at 100 is normal there.
-      if (Level > Math.Max(40, lately.Min() * 2.5)) { voiced++; still = 0; } else still++;
-      if (voiced >= 5) Spoke = true;
-      else if (still > 10) voiced = 0; // that was a click or a knock
+      // Skip the first 200 ms (Realtek mic fade-in) and use the 15th percentile so one 0.5 noise-gate dip cannot poison the floor.
+      double floor = 25;
+      if (Pieces > 4) {
+        lately.Enqueue(Level);
+        if (lately.Count > 60) lately.Dequeue();
+        var sorted = lately.ToArray();
+        Array.Sort(sorted);
+        floor = Math.Max(15, Math.Min(600, sorted[(int)((sorted.Length - 1) * 0.15)]));
+      }
+      double gate = Spoke ? Math.Max(38, floor * 1.8) : Math.Max(55, floor * 2.6);
+      if (Level > gate) { voiced++; still = 0; lastVoiceByte = (int)all.Length; } else still++;
+      if (voiced >= 4) Spoke = true;
+      else if (still > 8) voiced = 0; // that was a click or a knock
     }
 
-    // The recording, made louder when the microphone is a quiet one.
+    // The recording, trimmed of long trailing silence and normalized via the 98th percentile (immune to single mouse clicks).
     public byte[] Wav() {
       var sound = all.ToArray();
-      double gain = Math.Min(12, 16000 / Math.Max(1, Loudest));
-      if (gain > 1) for (int i = 0; i + 1 < sound.Length; i += 2) { short v = (short)(BitConverter.ToInt16(sound, i) * gain); sound[i] = (byte)v; sound[i + 1] = (byte)(v >> 8); }
+      if (Spoke && lastVoiceByte > 4800) {
+        int keep = Math.Min(sound.Length, lastVoiceByte + 12800);
+        if (keep < sound.Length) Array.Resize(ref sound, keep - (keep % 2));
+      }
+      int total = sound.Length / 2;
+      if (total > 64) {
+        int step = Math.Max(1, total / 4000);
+        var mags = new List<int>(total / step + 1);
+        for (int i = 0; i < total; i += step) {
+          int s = BitConverter.ToInt16(sound, i * 2);
+          mags.Add(s == short.MinValue ? 32767 : Math.Abs(s));
+        }
+        mags.Sort();
+        int p98 = mags[(int)((mags.Count - 1) * 0.98)];
+        if (p98 >= 20 && p98 < 12000) {
+          double gain = Math.Min(12.0, 14000.0 / p98);
+          if (gain > 1.15) {
+            for (int i = 0; i + 1 < sound.Length; i += 2) {
+              int scaled = (int)Math.Round(BitConverter.ToInt16(sound, i) * gain);
+              short v = (short)Math.Max(-32768, Math.Min(32767, scaled));
+              sound[i] = (byte)(v & 0xFF);
+              sound[i + 1] = (byte)((v >> 8) & 0xFF);
+            }
+          }
+        }
+      }
       var w = new BinaryWriter(new MemoryStream());
       w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + sound.Length); w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
       w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(16000); w.Write(32000); w.Write((short)2); w.Write((short)16);
@@ -228,7 +264,8 @@ public static class BB {
 
     public bool Open() {
       var format = new WAVEFORMAT { Tag = 1, Channels = 1, Rate = 16000, Bytes = 32000, Block = 2, Bits = 16 };
-      if (waveInOpen(out mic, 0xffffffff, ref format, IntPtr.Zero, IntPtr.Zero, 0) != 0) { mic = IntPtr.Zero; return false; }
+      if (waveInOpen(out mic, 0xffffffff, ref format, IntPtr.Zero, IntPtr.Zero, 0) != 0 &&
+          waveInOpen(out mic, 0, ref format, IntPtr.Zero, IntPtr.Zero, 0) != 0) { mic = IntPtr.Zero; return false; }
       for (int i = 0; i < 24; i++) {
         var head = Marshal.AllocHGlobal(size);
         Marshal.StructureToPtr(new WAVEHEAD { Data = Marshal.AllocHGlobal(Piece), Length = Piece }, head, false);
@@ -245,9 +282,14 @@ public static class BB {
       for (int i = 0; i < heads.Count; i++) {
         var head = (WAVEHEAD)Marshal.PtrToStructure(heads[next], typeof(WAVEHEAD));
         if ((head.Flags & 1) == 0) return; // not full yet
-        var piece = new byte[head.Recorded];
-        Marshal.Copy(head.Data, piece, 0, piece.Length);
-        Sound.Add(piece);
+        if (head.Recorded > 0) {
+          var piece = new byte[head.Recorded];
+          Marshal.Copy(head.Data, piece, 0, piece.Length);
+          Sound.Add(piece);
+        }
+        head.Flags &= ~1u;
+        head.Recorded = 0;
+        Marshal.StructureToPtr(head, heads[next], false);
         waveInAddBuffer(mic, heads[next], size);
         next = (next + 1) % heads.Count;
       }
@@ -1429,13 +1471,7 @@ public static class BB {
         }
       };
       KeyDown += (s, e) => {
-        if (e.KeyCode == Forms.Keys.Escape) {
-          if (Recording) StopMic(false);
-          else GoAway();
-        } else if (e.KeyCode == Forms.Keys.Enter && Recording) {
-          e.SuppressKeyPress = true;
-          StopMic(true);
-        }
+        if (e.KeyCode == Forms.Keys.Escape && !Recording) GoAway();
       };
       FormClosing += (s, e) => { if (e.CloseReason == Forms.CloseReason.UserClosing) { e.Cancel = true; GoAway(); } };
       SetWindowDisplayAffinity(Handle, 0x11);
@@ -1473,6 +1509,12 @@ public static class BB {
     void Buttons(string state) {
       yes.Visible = no.Visible = state == "ask";
       stop.Visible = state == "work";
+    }
+
+    protected override bool ProcessCmdKey(ref Forms.Message msg, Forms.Keys keyData) {
+      if (Recording && keyData == Forms.Keys.Enter) { StopMic(true); return true; }
+      if (Recording && keyData == Forms.Keys.Escape) { StopMic(false); return true; }
+      return base.ProcessCmdKey(ref msg, keyData);
     }
 
     void ToggleMic() {
@@ -1536,12 +1578,12 @@ public static class BB {
       else OpenUp();
     }
 
-    // The order is given: the keyboard goes back to the window before, and the box stays there to show what happens.
+    // The order is given: keyboard focus returns to the previous window while TalkBox stays visible to show progress & answer.
     void Given(string order) {
       asked = order;
-      Write("“" + order + "”");
-      GoAway();
-      ShowQuietly();
+      Buttons("work");
+      Write("“" + order + "”\n\nI am on it…");
+      if (GetForegroundWindow() == Handle && Before != IntPtr.Zero) SetForegroundWindow(Before);
     }
 
     void ShowQuietly() {
@@ -1598,6 +1640,7 @@ public static class BB {
       if (what == "ask") yes.Text = word;
       if (text != "") Write(what == "work" && asked != "" ? "“" + asked + "”\n\n" + text : text);
       if (what == "work") { orb.Set("work"); return; }
+      asked = "";
       bool shown = orb.Free;
       orb.Set(what == "ask" ? "ask" : shown ? "" : "new");
       ShowQuietly();
@@ -4084,15 +4127,30 @@ export function createTalk({ server, auth, show, timezone = '', now = Date.now }
     /** What the user said into the microphone, a WAV file in base64: written down by BolBhai, then taken as the order. */
     async voice(audio) {
       let text = '';
+      let handled = false;
       try {
-        const res = await post('transcribe', { audio }, AbortSignal.timeout(95_000)); // the server may try two models
+        console.log(`  🎙 transcribing voice (${Math.round((String(audio || '').length * 3) / 4096)} KB)…`);
+        const res = await post('transcribe', { audio, languages: ['en', 'bn', 'hi'] }, AbortSignal.timeout(95_000)); // the server may try two models
         const said = await res.json().catch(() => ({}));
-        if (!res.ok) return show('voice_ready', said.error || `Your words could not be written down (${res.status}). Try again or type below.`);
+        if (!res.ok) {
+          console.log(`  ✗ voice transcribe HTTP ${res.status}: ${said.error || ''}`);
+          handled = true;
+          return show('voice_ready', said.error || `Your words could not be written down (${res.status}). Try again or type below.`);
+        }
         text = String(said.text || '').trim().slice(0, 4000);
-      } catch {
+      } catch (err) {
+        console.log(`  ✗ voice transcribe error: ${err?.message || err}`);
+        handled = true;
         return show('voice_ready', 'Could not reach BolBhai to write down your words. Check your connection or type below.');
+      } finally {
+        if (!handled && !text) show('voice_ready', 'I did not hear any words. Press Speak and say your order, a little closer to the microphone.');
       }
-      if (!text) return show('voice_ready', 'I did not hear any words. Press Speak and say your order, a little closer to the microphone.');
+      if (!text) {
+        console.log('  🎙 no speech detected');
+        return undefined;
+      }
+      console.log(`  🎙 heard (${text.length} chars)`);
+      handled = true;
       show('voice_heard', text);
       return ask(text);
     },
