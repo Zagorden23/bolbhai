@@ -1,11 +1,12 @@
 import path from 'node:path';
 import mongoose from 'mongoose';
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { BREVO_API_KEY, GEMINI_API_KEY, KILO_API_KEY, OPENROUTER_API_KEY, ROOT_DIR } from '../config.js';
 import { Device } from '../models/Device.js';
 import { requireAuth } from '../middleware/auth.js';
 import { HttpError, asyncHandler, cleanString } from '../utils/validate.js';
-import { cancelApprovalsForUser } from '../services/safetyGate.js';
+import { cancelApprovalsForUser, resolveApproval } from '../services/safetyGate.js';
 import { chromeBridge } from '../services/chromeBridge.js';
 import { cloudAvailable, cloudStatus } from '../services/cloudComputer.js';
 import { buildDoctor, deviceDoctor } from '../services/doctor.js';
@@ -25,6 +26,7 @@ import { isCoarseLocation, normalizeLocation, rememberLocation } from '../servic
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
 import { desktopCommand, screenAnswer } from '../services/tools.js';
 import { NO_PICTURES, picturesAllowed } from '../services/traffic.js';
+import { takeMessage } from './chat.js';
 
 export const bridgeRouter = Router();
 
@@ -262,6 +264,38 @@ bridgeRouter.post('/result', requireBridge, (req, res) => {
 
 bridgeRouter.post('/event', requireBridge, (req, res) => {
   res.json({ ok: deliverDesktopEvents(req.deviceId, req.body) });
+});
+
+const askLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  limit: 40,
+  keyGenerator: (req) => req.deviceId,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'You are sending requests very quickly. Take a short breather and try again.' },
+});
+
+/** An order from the round window on this computer. Karjak works on this computer then, and Guard is always on. */
+bridgeRouter.post(
+  '/ask',
+  requireBridge,
+  askLimiter,
+  asyncHandler(async (req, res, next) => {
+    const { message, conversationId, runId, timezone } = req.body || {};
+    if (typeof message !== 'string' || !message.trim() || message.length > 4000) throw new HttpError(400, 'Write what Karjak should do, in at most 4,000 characters.');
+    await selectDevice({ _id: req.bridgeUserId }, req.deviceId);
+    req.user = await User.findById(req.bridgeUserId);
+    if (!req.user) throw new HttpError(401, 'Account not found.');
+    req.body = { message, conversationId, runId, timezone, mode: 'agent', guardMode: true, device: { kind: 'computer' } };
+    return takeMessage(req, res, next);
+  }),
+);
+
+/** The answer of the user there to "may I do this?". */
+bridgeRouter.post('/confirm', requireBridge, (req, res) => {
+  const out = resolveApproval(req.body?.token, req.bridgeUserId, req.body?.approved === true, '', (entry) => !entry.args?.steps);
+  if (!out.found) return res.status(out.reason === 'forbidden' ? 403 : 404).json({ error: 'Confirmation request has expired or is no longer active.' });
+  return res.json({ ok: true, approved: out.approved });
 });
 
 bridgeRouter.post('/stop', requireBridge, (req, res) => {

@@ -61,23 +61,22 @@ function openStream(res) {
   res.flushHeaders?.();
 }
 
-chatRouter.post(
-  '/',
-  chatLimiter,
-  asyncHandler(async (req, res) => {
-    // The browser names the run, so it can stop it or come back to it even if the connection drops at once.
-    const asked = String(req.body?.runId || '');
-    const runId = /^[\w-]{8,64}$/.test(asked) ? asked : `run_${new mongoose.Types.ObjectId()}`;
-    const run = createRun({ userId: req.user._id, runId });
-    if (!run) throw new HttpError(409, 'That message is already being answered.');
-    if (run instanceof Error) throw new HttpError(run.status || 429, run.message, run.code || 'too_many_runs');
-    try {
-      await answer(req, res, run);
-    } finally {
-      run.end();
-    }
-  }),
-);
+/** Takes the message in req.body from req.user and streams the answer. */
+export const takeMessage = asyncHandler(async (req, res) => {
+  // The browser names the run, so it can stop it or come back to it even if the connection drops at once.
+  const asked = String(req.body?.runId || '');
+  const runId = /^[\w-]{8,64}$/.test(asked) ? asked : `run_${new mongoose.Types.ObjectId()}`;
+  const run = createRun({ userId: req.user._id, runId });
+  if (!run) throw new HttpError(409, 'That message is already being answered.');
+  if (run instanceof Error) throw new HttpError(run.status || 429, run.message, run.code || 'too_many_runs');
+  try {
+    await answer(req, res, run);
+  } finally {
+    run.end();
+  }
+});
+
+chatRouter.post('/', chatLimiter, takeMessage);
 
 async function answer(req, res, run) {
   const { runId } = run;

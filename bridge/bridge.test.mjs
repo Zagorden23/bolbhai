@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { inflateSync } from 'node:zlib';
 import { androidBackend, androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, isInFront, matchApp, parseControlsTsv, parseInstalledAppsTsv, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
-  changeablePath, connectionStore, isPrivateHostIp, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel, VERSION } from './bolbhai-bridge.mjs';
+  changeablePath, connectionStore, isPrivateHostIp, isSafeOpenTarget, createAgentRunner, createTalk, eventQueue, fileAction, pickLevel, VERSION } from './bolbhai-bridge.mjs';
 import { runLiveChecks } from './live-check.mjs';
 
 test('an old command that the server refuses leaves the good saved connection alone', (t) => {
@@ -1471,4 +1471,78 @@ rl.on('line', (l) => {
   } finally {
     runner.stop();
   }
+});
+
+test('the round window: an order goes to BolBhai, its steps, questions and answer come back, and the chat goes on', async (t) => {
+  const shown = [];
+  const sent = [];
+  let events = [];
+  let status = 200;
+  t.mock.method(globalThis, 'fetch', async (url, { body, headers }) => {
+    sent.push({ route: url.split('/api/bridge/')[1], auth: headers.Authorization, ...JSON.parse(body) });
+    if (!url.endsWith('/ask')) return Response.json({ ok: true });
+    if (status !== 200) return Response.json({ error: 'Conversation not found.' }, { status: status === 'gone' ? ((status = 200), 404) : status });
+    const text = `: ping\n\n${events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('')}`;
+    return new Response(new ReadableStream({ start(c) { for (let i = 0; i < text.length; i += 7) c.enqueue(new TextEncoder().encode(text.slice(i, i + 7))); c.close(); } }));
+  });
+  let now = 0;
+  const talk = createTalk({ server: 'https://bolbhai.test', auth: { Authorization: 'Bridge t' }, show: (...what) => shown.push(what), timezone: 'Asia/Kolkata', now: () => now });
+
+  events = [{ type: 'meta', conversationId: 'c1' }, { type: 'delta', text: 'I look.' }, { type: 'tool_start', label: 'Looking for files' }, { type: 'approval_required', token: 'q1', title: 'Open notes.pdf', detail: 'It is in Documents.' }, { type: 'approval_resolved', approved: true }, { type: 'delta', text: '**Here** is [notes.pdf](/api/f/1).' }, { type: 'done', status: 'done' }];
+  await talk.ask('open my notes');
+  assert.deepEqual(sent[0], { route: 'ask', auth: 'Bridge t', message: 'open my notes', timezone: 'Asia/Kolkata' });
+  assert.deepEqual(shown, [
+    ['work', 'I am on it…'],
+    ['work', 'Looking for files'],
+    ['ask', 'Open notes.pdf\n\nIt is in Documents.', 'Yes'],
+    ['work', 'I am on it…'],
+    ['say', 'Here is notes.pdf (https://bolbhai.test/api/f/1).'],
+  ]);
+  assert.equal(talk.page(), 'https://bolbhai.test/app/c/c1');
+
+  // A yes counts for the open question only, and once.
+  await talk.answer(true);
+  assert.equal(sent.length, 1, 'nothing is asked any more');
+  events = [{ type: 'approval_required', token: 'q2', title: 'Sign in', detail: '', done: 'Done' }];
+  const asking = talk.ask('go on');
+  await asking;
+  assert.equal(sent[1].conversationId, 'c1');
+  assert.deepEqual(shown.at(-2), ['ask', 'Sign in', 'Done']);
+  assert.match(shown.at(-1)[1], /connection/i, 'the answer broke off');
+
+  now = 31 * 60_000;
+  events = [{ type: 'error', message: 'No model is free.' }, { type: 'done', status: 'error' }];
+  await talk.ask('hello');
+  assert.equal(sent.at(-1).conversationId, undefined, 'after half an hour it is a new chat');
+  assert.deepEqual(shown.at(-1), ['say', 'No model is free.']);
+
+  events = [{ type: 'meta', conversationId: 'c2' }, { type: 'delta', text: 'Hi' }, { type: 'done' }];
+  await talk.ask('a');
+  status = 'gone';
+  await talk.ask('b');
+  assert.deepEqual(sent.slice(-2).map((s) => s.conversationId), ['c2', undefined], 'a deleted chat is begun anew');
+  assert.deepEqual(shown.at(-1), ['say', 'Hi']);
+  status = 429;
+  await talk.ask('c');
+  assert.deepEqual(shown.at(-1), ['say', 'Conversation not found.']);
+});
+
+test('the round window: the open question is answered with its own token, and stop ends everything', async (t) => {
+  const sent = [];
+  let finish;
+  t.mock.method(globalThis, 'fetch', async (url, { body, signal }) => {
+    sent.push([url.split('/api/bridge/')[1], JSON.parse(body)]);
+    if (!url.endsWith('/ask')) return Response.json({ ok: true });
+    return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"type":"approval_required","token":"q9","title":"Delete a.txt"}\n\n')); finish = () => c.error(new Error('gone')); signal?.addEventListener('abort', finish); } }));
+  });
+  const shown = [];
+  const talk = createTalk({ server: 'https://bolbhai.test', auth: {}, show: (...what) => shown.push(what) });
+  const going = talk.ask('delete a.txt');
+  while (!shown.some(([what]) => what === 'ask')) await new Promise((r) => setTimeout(r, 1));
+  await talk.answer(false);
+  assert.deepEqual(sent.at(-1), ['confirm', { token: 'q9', approved: false }]);
+  await talk.stop();
+  await going;
+  assert.equal(sent.at(-1)[0], 'stop');
+  assert.deepEqual(shown.at(-1), ['say', 'Stopped.']);
 });

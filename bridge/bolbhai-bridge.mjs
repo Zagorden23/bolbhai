@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.6.0';
+const VERSION = '2.7.0';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -744,6 +744,7 @@ public static class BB {
 
   // Moves the pointer there in ms milliseconds, so that whoever watches can follow it.
   static void Glide(int x, int y, int ms, bool held = false) {
+    MakeRoom(x, y);
     Action<int, int> go = held ? (Action<int, int>)Push : Put;
     POINT p;
     GetCursorPos(out p);
@@ -775,6 +776,7 @@ public static class BB {
   }
 
   static void Scroll(int x, int y, int notches) {
+    MakeRoom(x, y);
     Put(x, y);
     Thread.Sleep(30);
     Send(Mouse(0x0800, unchecked((uint)(notches * 120))));
@@ -1090,6 +1092,326 @@ public static class BB {
     return Convert.ToBase64String(Encoding.UTF8.GetBytes(all.ToString()));
   }
 
+  // ---- The round window: Karjak stays here, also when BolBhai is closed in the browser ----
+  // Both windows are left out of the pictures that the AI gets, and they make room before it clicks or types, so that
+  // the AI can neither read them nor press Yes for the user.
+
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out EDGES r);
+  [StructLayout(LayoutKind.Sequential)] struct EDGES { public int Left; public int Top; public int Right; public int Bottom; }
+
+  static readonly Color Choco = Color.FromArgb(42, 24, 16), Peach = Color.FromArgb(240, 138, 93), Cream = Color.FromArgb(248, 241, 237), Cocoa = Color.FromArgb(62, 38, 27);
+  static Orb orb;
+  static TalkBox talk;
+  static volatile IntPtr talkWindow;
+
+  // A game, a film or a talk in full screen: nothing of Karjak lies on top of that.
+  static bool FillsTheScreen(IntPtr front) {
+    string kind = ClassOf(front);
+    if (front == IntPtr.Zero || front == talkWindow || kind == "Progman" || kind == "WorkerW") return false;
+    int state;
+    if (Games.IsMatch(FocusApp()) || (SHQueryUserNotificationState(out state) == 0 && state == 3)) return true;
+    EDGES r;
+    if (IsZoomed(front) || !GetWindowRect(front, out r)) return false;
+    var all = Forms.Screen.PrimaryScreen.Bounds;
+    return r.Left <= all.Left && r.Top <= all.Top && r.Right >= all.Right && r.Bottom >= all.Bottom;
+  }
+
+  class Orb : Layer {
+    static RegistryKey Settings { get { return Registry.CurrentUser.CreateSubKey(@"Software\BolBhai"); } }
+    readonly Forms.Timer turning = new Forms.Timer { Interval = 160 }, watch = new Forms.Timer { Interval = 1000 };
+    readonly Forms.ContextMenuStrip menu;
+    readonly float u;
+    readonly int side;
+    Point at, grabbed, from;
+    bool held, moved;
+    int angle;
+    long asideUntil;
+    public string State = "off"; // off (not connected yet, or not any more), "" (ready), work, ask, or new (an answer that waits)
+    public bool Wanted = true;
+
+    public Orb(Forms.ContextMenuStrip menu) {
+      this.menu = menu;
+      using (var g = Graphics.FromHwnd(IntPtr.Zero)) u = g.DpiX / 96f;
+      side = (int)(64 * u);
+      var room = Forms.Screen.PrimaryScreen.WorkingArea;
+      at = new Point(room.Left + (room.Width - side) / 2, room.Top + (int)(8 * u));
+      // Where the user has put it. A monitor that is gone since then must not hide it.
+      var kept = Regex.Match(Settings.GetValue("RoundWindow") as string ?? "", @"^(-?\d{1,6}),(-?\d{1,6})$");
+      if (kept.Success) {
+        var there = new Point(int.Parse(kept.Groups[1].Value), int.Parse(kept.Groups[2].Value));
+        if (Forms.Screen.AllScreens.Any(s => s.WorkingArea.Contains(new Rectangle(there, new Size(side, side))))) at = there;
+      }
+      Text = AccessibleName = "Karjak";
+      Cursor = Forms.Cursors.Hand;
+      turning.Tick += (s, e) => { angle = (angle + (State == "work" ? 12 : 4)) % 360; if (Visible) Draw(); };
+      turning.Start();
+      watch.Tick += (s, e) => Look();
+      watch.Start();
+    }
+    // Unlike the layers that BolBhai draws in, this one takes clicks.
+    protected override Forms.CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle &= ~0x20; return p; } }
+
+    public Point Place { get { return at; } }
+    public int Side { get { return side; } }
+
+    public void Set(string state) {
+      State = state;
+      turning.Interval = state == "work" ? 60 : 160; // the water runs faster while Karjak works
+      Draw();
+    }
+
+    public bool Free { get { return Wanted && DateTime.UtcNow.Ticks > asideUntil && !FillsTheScreen(GetForegroundWindow()); } }
+
+    public void Look() {
+      bool shown = Free;
+      if (shown && !Visible) Draw();
+      else if (!shown && Visible) { Hide(); talk.Hide(); }
+    }
+
+    public void StepAside() {
+      asideUntil = DateTime.UtcNow.AddSeconds(2).Ticks;
+      Hide();
+    }
+
+    public void Draw() {
+      if (!Free) return;
+      using (var picture = Picture()) Put(picture, at.X, at.Y, int.MaxValue);
+    }
+
+    public Bitmap Picture() {
+      var picture = new Bitmap(side, side, PixelFormat.Format32bppPArgb);
+      using (var g = Graphics.FromImage(picture)) {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+        bool off = State == "off";
+        var disc = new RectangleF(4 * u, 3 * u, side - 8 * u, side - 8 * u);
+        float mx = disc.X + disc.Width / 2, my = disc.Y + disc.Height / 2, flow = (float)(angle * Math.PI / 180);
+        using (var b = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) g.FillEllipse(b, 3 * u, 5 * u, side - 6 * u, side - 6 * u);
+        using (var shape = new GraphicsPath()) {
+          shape.AddEllipse(disc);
+          g.SetClip(shape);
+          using (var b = new LinearGradientBrush(disc, Color.FromArgb(150, 211, 235), Color.FromArgb(24, 92, 138), 75f)) g.FillRectangle(b, disc);
+          // Currents of blue and grey water, with foam on their crests.
+          var waters = new[] { Color.FromArgb(150, 139, 156, 168), Color.FromArgb(165, 52, 137, 186), Color.FromArgb(140, 190, 201, 208), Color.FromArgb(165, 88, 172, 212), Color.FromArgb(150, 112, 131, 145) };
+          for (int i = 0; i < waters.Length; i++) {
+            var wave = new PointF[9];
+            for (int k = 0; k < wave.Length; k++)
+              wave[k] = new PointF(disc.X + disc.Width * (k - 0.5f) / 7f, disc.Y + disc.Height * (0.1f + 0.2f * i) + (float)Math.Sin(k * 1.35 + i * 1.7 + flow) * 5 * u);
+            using (var p = new Pen(waters[i], 7 * u)) g.DrawCurve(p, wave);
+            using (var p = new Pen(Color.FromArgb(120, 255, 255, 255), 1.1f * u)) g.DrawCurve(p, wave.Select(w => new PointF(w.X, w.Y - 3.4f * u)).ToArray());
+            for (int k = 1; k < 8; k++) {
+              float size = (1.4f + (k * 7 + i * 3) % 4 * 0.7f) * u;
+              using (var b = new SolidBrush(Color.FromArgb(215, 250, 253, 255))) g.FillEllipse(b, wave[k].X - size / 2, wave[k].Y - 4.2f * u - size / 2 + (k + i) % 3 * u, size, size);
+            }
+          }
+          g.ResetClip();
+        }
+        using (var p = new Pen(Color.FromArgb(225, 240, 249, 253), 1.8f * u)) g.DrawEllipse(p, RectangleF.Inflate(disc, -1 * u, -1 * u));
+        // The middle says whether Karjak can act: grass green, or tomato red without a connection.
+        float core = disc.Width * 0.34f;
+        using (var middle = new GraphicsPath()) {
+          middle.AddEllipse(mx - core, my - core, 2 * core, 2 * core);
+          using (var b = new PathGradientBrush(middle) { CenterPoint = new PointF(mx - core * 0.25f, my - core * 0.3f), CenterColor = off ? Color.FromArgb(255, 143, 118) : Color.FromArgb(139, 212, 70), SurroundColors = new[] { off ? Color.FromArgb(205, 52, 28) : Color.FromArgb(38, 120, 28) } }) g.FillPath(b, middle);
+          using (var p = new Pen(Color.FromArgb(190, 245, 252, 255), 1.4f * u)) g.DrawPath(p, middle);
+        }
+        if (State == "work") using (var p = new Pen(Color.White, 3 * u) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(p, mx - core - 3 * u, my - core - 3 * u, 2 * core + 6 * u, 2 * core + 6 * u, angle * 3, 90);
+        var centred = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        using (var font = new Font("Georgia", 23 * u, FontStyle.Bold | FontStyle.Italic, GraphicsUnit.Pixel)) {
+          var box = new RectangleF(mx - 20 * u, my - 20 * u, 40 * u, 41 * u);
+          using (var b = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.DrawString("K", font, b, new RectangleF(box.X + u, box.Y + u, box.Width, box.Height), centred);
+          using (var b = new SolidBrush(Color.White)) g.DrawString("K", font, b, box, centred);
+        }
+        if (State == "ask" || State == "new" || off) { // a sign too, for whoever does not see the difference between green and red
+          var dot = new RectangleF(side - 25 * u, 1 * u, 22 * u, 22 * u);
+          using (var b = new SolidBrush(State == "ask" ? Color.FromArgb(255, 199, 92) : Peach)) g.FillEllipse(b, dot);
+          using (var font = new Font("Segoe UI", 14 * u, FontStyle.Bold, GraphicsUnit.Pixel))
+          using (var b = new SolidBrush(Choco)) g.DrawString(State == "ask" ? "?" : off ? "!" : "1", font, b, dot, centred);
+        }
+      }
+      return picture;
+    }
+
+    protected override void OnMouseDown(Forms.MouseEventArgs e) {
+      if (e.Button != Forms.MouseButtons.Left) return;
+      held = true;
+      moved = false;
+      grabbed = Forms.Control.MousePosition;
+      from = at;
+    }
+    protected override void OnMouseMove(Forms.MouseEventArgs e) {
+      if (!held) return;
+      var now = Forms.Control.MousePosition;
+      int dx = now.X - grabbed.X, dy = now.Y - grabbed.Y;
+      if (!moved && Math.Abs(dx) + Math.Abs(dy) < 6 * u) return;
+      moved = true;
+      var room = Forms.SystemInformation.VirtualScreen;
+      at = new Point(Math.Max(room.Left, Math.Min(room.Right - side, from.X + dx)), Math.Max(room.Top, Math.Min(room.Bottom - side, from.Y + dy)));
+      Draw();
+      if (talk.Visible) talk.Stand();
+    }
+    protected override void OnMouseUp(Forms.MouseEventArgs e) {
+      if (e.Button == Forms.MouseButtons.Right) { menu.Show(Forms.Control.MousePosition); return; }
+      if (held && moved) Settings.SetValue("RoundWindow", at.X + "," + at.Y);
+      if (held && !moved) { if (talk.Visible) talk.GoAway(); else talk.OpenUp(); }
+      held = false;
+    }
+  }
+
+  // The box beside the circle: the last answer, a line to write in, and Yes or No when a step needs that.
+  class TalkBox : Forms.Form {
+    readonly float u;
+    readonly Forms.RichTextBox said = new Forms.RichTextBox();
+    readonly Forms.TextBox line = new Forms.TextBox();
+    readonly Forms.Button yes, no, stop, speak, open;
+    IntPtr before; // the window that the user was in
+    bool quiet;
+
+    public TalkBox() {
+      using (var g = Graphics.FromHwnd(IntPtr.Zero)) u = g.DpiX / 96f;
+      AutoScaleMode = Forms.AutoScaleMode.None;
+      FormBorderStyle = Forms.FormBorderStyle.None;
+      StartPosition = Forms.FormStartPosition.Manual;
+      ShowInTaskbar = false;
+      KeyPreview = true;
+      Text = "Karjak";
+      BackColor = Choco;
+      ForeColor = Cream;
+      Font = new Font("Segoe UI", 15 * u, GraphicsUnit.Pixel);
+      ClientSize = new Size(S(380), S(320));
+      Region = new Region(Round(new RectangleF(0, 0, Width, Height), 18 * u));
+
+      Controls.Add(new Forms.Label { Text = "Karjak", Font = new Font("Georgia", 21 * u, FontStyle.Bold | FontStyle.Italic, GraphicsUnit.Pixel), ForeColor = Peach, Bounds = Box(16, 12, 180, 30) });
+      open = Press("Open BolBhai", 252, 12, 112, false, "OPEN");
+      said.Bounds = Box(16, 52, 348, 168);
+      said.ReadOnly = true;
+      said.BorderStyle = Forms.BorderStyle.None;
+      said.BackColor = Choco;
+      said.ForeColor = Cream;
+      said.AccessibleName = "Answer";
+      said.Font = line.Font = new Font("Nirmala UI", 15 * u, GraphicsUnit.Pixel); // Segoe UI shows boxes for Bengali here
+      said.DetectUrls = false; // they would be dark blue on brown
+      said.MouseUp += (s, e) => {
+        int place = said.GetCharIndexFromPosition(e.Location);
+        foreach (Match link in Links.Matches(said.Text))
+          if (said.SelectionLength == 0 && place >= link.Index && place < link.Index + link.Length) try { Process.Start(link.Value); } catch { }
+      };
+      Write("Write below what to find, open or do, then press Enter. I ask you before anything risky.");
+      yes = Press("Yes", 16, 230, 150, true, "YES");
+      no = Press("No", 176, 230, 90, false, "NO");
+      stop = Press("Stop", 16, 230, 90, false, "STOP");
+      line.Bounds = Box(16, 276, 264, 30);
+      line.BackColor = Cocoa;
+      line.ForeColor = Cream;
+      line.BorderStyle = Forms.BorderStyle.FixedSingle;
+      line.MaxLength = 4000;
+      line.AccessibleName = "Your order for Karjak";
+      speak = Press("Speak", 288, 274, 76, false, "");
+      speak.AccessibleDescription = "Starts the voice typing of Windows";
+      speak.Click += (s, e) => { line.Focus(); Keys(new[] { 0x5B, 0x48 }); }; // Windows key and H
+      Controls.Add(said);
+      Controls.Add(line);
+      Buttons("");
+      line.KeyDown += (s, e) => { if (e.KeyCode == Forms.Keys.Enter) { e.SuppressKeyPress = true; Send(); } };
+      KeyDown += (s, e) => { if (e.KeyCode == Forms.Keys.Escape) GoAway(); };
+      FormClosing += (s, e) => { if (e.CloseReason == Forms.CloseReason.UserClosing) { e.Cancel = true; GoAway(); } };
+      SetWindowDisplayAffinity(Handle, 0x11);
+      talkWindow = Handle;
+      IntPtr done;
+      SendMessageTimeout(line.Handle, 0x1501, (IntPtr)1, "Write an order, then press Enter", 0, 250, out done);
+    }
+
+    static readonly Regex Links = new Regex(@"https?://[^\s()<>]+", RegexOptions.IgnoreCase);
+
+    void Write(string text) {
+      said.Text = text;
+      foreach (Match link in Links.Matches(said.Text)) {
+        said.Select(link.Index, link.Length);
+        said.SelectionColor = Peach;
+        said.SelectionFont = new Font(said.Font, FontStyle.Underline);
+      }
+      said.Select(0, 0);
+    }
+
+    int S(float n) { return (int)(n * u); }
+    Rectangle Box(float x, float y, float w, float h) { return new Rectangle(S(x), S(y), S(w), S(h)); }
+
+    Forms.Button Press(string text, float x, float y, float w, bool main, string tells) {
+      var b = new Forms.Button { Text = text, Bounds = Box(x, y, w, 32), FlatStyle = Forms.FlatStyle.Flat, BackColor = main ? Peach : Cocoa, ForeColor = main ? Choco : Cream, UseVisualStyleBackColor = false };
+      b.FlatAppearance.BorderSize = 0;
+      if (tells != "") b.Click += (s, e) => { Emit(tells); if (tells != "STOP") GoAway(); };
+      Controls.Add(b);
+      return b;
+    }
+
+    protected override bool ShowWithoutActivation { get { return quiet; } }
+    protected override Forms.CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x8 | 0x80; return p; } }
+
+    void Buttons(string state) {
+      yes.Visible = no.Visible = state == "ask";
+      stop.Visible = state == "work";
+    }
+
+    void Send() {
+      string order = line.Text.Trim();
+      if (order == "") return;
+      line.Clear();
+      Write(order);
+      GoAway();
+      Emit("ASK " + Convert.ToBase64String(Encoding.UTF8.GetBytes(order)));
+    }
+
+    public void Stand() {
+      var room = Forms.Screen.FromPoint(orb.Place).WorkingArea;
+      bool below = orb.Place.Y + orb.Side + S(8) + Height <= room.Bottom;
+      int x = orb.Place.X + (orb.Side - Width) / 2;
+      Location = new Point(Math.Max(room.Left + S(8), Math.Min(room.Right - Width - S(8), x)), below ? orb.Place.Y + orb.Side + S(8) : Math.Max(room.Top, orb.Place.Y - Height - S(8)));
+    }
+
+    public void OpenUp() {
+      before = GetForegroundWindow();
+      quiet = false;
+      Stand();
+      Show();
+      Activate();
+      SetForegroundWindow(Handle);
+      line.Focus();
+      if (orb.State == "new") orb.Set("");
+    }
+
+    // Goes, and gives the keyboard back to the window that the user was in, because Karjak may type there next.
+    public void GoAway() {
+      bool mine = GetForegroundWindow() == Handle;
+      Hide();
+      if (mine && before != IntPtr.Zero) SetForegroundWindow(before);
+    }
+
+    public void Tell(string what, string text, string word) {
+      if (what == "off" || what == "on") { if (orb.State == "" || orb.State == "off") orb.Set(what == "off" ? "off" : ""); return; }
+      Buttons(what);
+      if (what == "ask") yes.Text = word;
+      if (text != "") Write(text);
+      if (what == "work") { orb.Set("work"); return; }
+      bool shown = orb.Free;
+      orb.Set(what == "ask" ? "ask" : shown ? "" : "new");
+      if (!shown || Visible) return;
+      quiet = true; // the user may be writing somewhere else
+      Stand();
+      Show();
+    }
+  }
+
+  // Before the AI's pointer goes to a place: the round window and its box leave it.
+  static void MakeRoom(int x, int y) {
+    if (orb == null || !orb.IsHandleCreated) return;
+    orb.Invoke((Action)(() => {
+      var p = new Point(A.X + x, A.Y + y);
+      if (talk.Visible && talk.Bounds.Contains(p)) talk.Hide();
+      if (orb.Visible && new Rectangle(orb.Place, new Size(orb.Side, orb.Side)).Contains(p)) orb.StepAside();
+    }));
+  }
+
   // The icon next to the clock. It shows that BolBhai can use this PC, and it is where you end that.
   static void Tray(string startCommand) {
     var picture = new Bitmap(32, 32);
@@ -1105,11 +1427,19 @@ public static class BB {
     var auto = new Forms.ToolStripMenuItem("Start with Windows") { CheckOnClick = true, Checked = run.GetValue("BolBhai") != null };
     auto.Click += (s, e) => { if (auto.Checked) run.SetValue("BolBhai", startCommand); else run.DeleteValue("BolBhai", false); };
     var menu = new Forms.ContextMenuStrip();
+    var circle = new Forms.ToolStripMenuItem("Show the round window") { CheckOnClick = true, Checked = true };
+    circle.Click += (s, e) => { orb.Wanted = circle.Checked; orb.Look(); };
+    menu.Items.Add("Open BolBhai", null, (s, e) => Emit("OPEN"));
+    menu.Items.Add(circle);
     menu.Items.Add(auto);
-    menu.Items.Add("Disconnect BolBhai", null, (s, e) => { icon.Visible = false; Emit("QUIT"); });
+    menu.Items.Add("Close Karjak (disconnect this PC)", null, (s, e) => { icon.Visible = false; Emit("QUIT"); });
     icon.ContextMenuStrip = menu;
     icon.Visible = true;
-    icon.ShowBalloonTip(8000, "BolBhai can use this PC", "To disconnect it, right-click the B next to the clock.", Forms.ToolTipIcon.None);
+    Forms.Application.EnableVisualStyles(); // the hint in the empty line needs them
+    orb = new Orb(menu);
+    talk = new TalkBox();
+    orb.Look();
+    icon.ShowBalloonTip(8000, "Karjak is on this PC", "Click the round K to give it an order. Right-click it to hide or close it.", Forms.ToolTipIcon.None);
     Forms.Application.Run();
   }
 
@@ -1151,6 +1481,8 @@ public static class BB {
       try {
         string res = "";
         if ("move click drag scroll type keys draw say".Split(' ').Contains(p[0])) NotInGame();
+        if ("click drag scroll type keys".Split(' ').Contains(p[0]) && talkWindow != IntPtr.Zero && GetForegroundWindow() == talkWindow)
+          throw new Exception("The user is writing in Karjak's own window right now. Nothing was done. Wait a moment, then try again.");
         switch (p[0]) {
           case "pos": res = Pos(); break;
           case "idle": res = Idle(); break;
@@ -1173,6 +1505,7 @@ public static class BB {
           case "hit": res = Hit(); break;
           case "setting": res = Setting(p[1], p.Length > 2 ? p[2] : ""); break;
           case "say": Say(B64(p[1])); break;
+          case "orb": if (orb != null) { string word = p.Length > 3 ? B64(p[3]) : "", text = p.Length > 2 ? B64(p[2]) : ""; orb.BeginInvoke((Action)(() => talk.Tell(p[1], text, word))); } break;
           case "move": Glide(int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3])); res = Pos(); break;
           case "click": Click(int.Parse(p[1]), int.Parse(p[2]), p[3], int.Parse(p[4]), int.Parse(p[5])); res = Pos(); break;
           case "drag": Drag(int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3]), int.Parse(p[4]), int.Parse(p[5])); res = Pos(); break;
@@ -1200,7 +1533,7 @@ Add-Type -TypeDefinition $program -ReferencedAssemblies System.Drawing, System.W
 [BB]::Run($env:BOLBHAI_TRAY)`;
 
 /** With `startCommand` (what starts this bridge at sign-in, if you choose that) there is an icon next to the clock. */
-export function startNative(onEsc, onExit = () => {}, { startCommand = '', onQuit = () => {} } = {}) {
+export function startNative(onEsc, onExit = () => {}, { startCommand = '', onQuit = () => {}, onTalk = () => {} } = {}) {
   const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(PS_SCRIPT, 'utf16le').toString('base64')], {
     env: { ...process.env, BOLBHAI_TRAY: startCommand },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -1213,6 +1546,7 @@ export function startNative(onEsc, onExit = () => {}, { startCommand = '', onQui
     readyResolve = res;
     readyReject = rej;
   });
+  let started = false;
   let stderr = '';
   ps.stderr.on('data', (d) => {
     stderr = (stderr + d).slice(-4000);
@@ -1221,14 +1555,19 @@ export function startNative(onEsc, onExit = () => {}, { startCommand = '', onQui
     readyReject(new Error(`Native helper exited (${code}). ${stderr.trim().slice(0, 800)}`));
     while (waiting.length) waiting.shift().reject(new Error('Native helper stopped.'));
     onExit(code);
+    // Ended in the Task Manager: the user wants it gone, so it is not started again. After a fault there is an error text.
+    if (started && startCommand && code === 1 && !/Exception|S="Error"/.test(stderr)) onQuit();
   });
   ps.stdin.on('error', () => {}); // a write after the helper died is reported through 'exit' above
   ps.stdin.write(`${Buffer.from(CSHARP, 'utf8').toString('base64')}\n`);
   readline.createInterface({ input: ps.stdout }).on('line', (line) => {
     if (line === 'ESC') return onEsc();
     if (line === 'QUIT') return onQuit();
+    const said = /^(ASK|YES|NO|STOP|OPEN)(?: (.+))?$/.exec(line);
+    if (said) return onTalk(said[1], Buffer.from(said[2] || '', 'base64').toString('utf8'));
     if (line.startsWith('READY ')) {
       const [, w, h, monitors] = line.split(' ');
+      started = true;
       return readyResolve({ width: Number(w), height: Number(h), monitors: Number(monitors) });
     }
     if (!line.startsWith('OK') && !line.startsWith('ERR')) return;
@@ -3450,23 +3789,127 @@ async function goOnWithoutWindow() {
     console.error('Timed out waiting for the background bridge to connect.');
     process.exit(1);
   }
-  console.log('\nYou can close this window: BolBhai goes on in the background. The B icon next to the clock shows that');
-  console.log('(it may be behind the small arrow there). Right-click it to disconnect, or to let it start with Windows.');
+  console.log('\nYou can close this window and the browser: Karjak stays on this PC as a small round K above your other windows.');
+  console.log('Click it to give an order. Right-click it to hide or close it, or to let it start with Windows.');
   process.exit(0);
+}
+
+const TALK_MS = 30 * 60_000; // after that long, the next order begins a new chat
+
+/** Markdown as plain text, because the round window shows nothing else. */
+const plainText = (text, server) =>
+  text
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, name, to) => `${name} (${to.startsWith('/') ? server : ''}${to})`)
+    .replace(/^#{1,6} +/gm, '')
+    .replace(/(\*\*|__|`)(.+?)\1/g, '$2')
+    .trim();
+
+/**
+ * The talk in the round window: what the user writes there goes to BolBhai as in the chat, and show(what, text) tells
+ * what comes back: 'work' (the step now), 'ask' (needs a yes, with the word on the button) or 'say' (the answer).
+ */
+export function createTalk({ server, auth, show, timezone = '', now = Date.now }) {
+  let chat = { id: undefined, at: 0 };
+  let going = null;
+  let question = '';
+  const post = (route, body, signal) =>
+    fetch(`${server}/api/bridge/${route}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+
+  async function* eventsOf(res) {
+    let rest = '';
+    const decoder = new TextDecoder();
+    for await (const chunk of res.body) {
+      const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n');
+      rest = lines.pop();
+      for (const line of lines) if (line.startsWith('data: ')) yield JSON.parse(line.slice(6));
+    }
+  }
+
+  async function ask(message) {
+    going?.abort(); // the newest order wins, as in the chat
+    const mine = (going = new AbortController());
+    question = '';
+    if (now() - chat.at > TALK_MS) chat.id = undefined;
+    show('work', 'I am on it…');
+    const parts = ['']; // the last one is the answer, the others were said between the steps
+    let problem = '';
+    let ended = false;
+    try {
+      const send = () => post('ask', { message, conversationId: chat.id, ...(timezone && { timezone }) }, mine.signal);
+      let res = await send();
+      if (res.status === 404 && chat.id) {
+        chat.id = undefined; // the user has deleted that chat
+        res = await send();
+      }
+      if (!res.ok) {
+        const { error } = await res.json().catch(() => ({}));
+        return show('say', error || `BolBhai answered with an error (${res.status}). Please try again.`);
+      }
+      for await (const e of eventsOf(res)) {
+        if (mine !== going) return undefined;
+        if (e.type === 'meta') chat.id = e.conversationId;
+        else if (e.type === 'delta') parts[parts.length - 1] += e.text;
+        else if (e.type === 'tool_start') {
+          if (parts.at(-1).trim()) parts.push('');
+          show('work', e.label || 'I am on it…');
+        } else if (e.type === 'status') show('work', e.message);
+        else if (e.type === 'approval_required') {
+          question = e.token;
+          show('ask', [e.title, e.detail].filter(Boolean).join('\n\n'), e.done || 'Yes');
+        } else if (e.type === 'approval_resolved') {
+          question = '';
+          show('work', 'I am on it…');
+        } else if (e.type === 'error') problem = e.message;
+        else if (e.type === 'done') ended = true;
+      }
+      if (!ended) throw new Error('broken off');
+      chat.at = now();
+      const said = parts.findLast((p) => p.trim()) || problem || 'Done.';
+      show('say', plainText(problem && said !== problem ? `${said}\n\n${problem}` : said, server));
+    } catch {
+      if (mine === going) show('say', 'The connection to BolBhai broke off. The answer may still be in your chats there.');
+    } finally {
+      if (mine === going) {
+        going = null;
+        question = '';
+      }
+    }
+    return undefined;
+  }
+
+  return {
+    ask,
+    async answer(yes) {
+      if (!question) return;
+      const token = question;
+      question = '';
+      show('work', 'I am on it…');
+      await post('confirm', { token, approved: yes }).catch(() => {});
+    },
+    async stop() {
+      const mine = going;
+      going = null;
+      question = '';
+      mine?.abort();
+      await post('stop', { reason: 'Stopped in the round window' }).catch(() => {});
+      show('say', 'Stopped.');
+    },
+    page: () => `${server}${chat.id ? `/app/c/${chat.id}` : '/app'}`,
+  };
 }
 
 const CONNECTED = '✓ Connected. Waiting for actions…';
 
 const connection = connectionStore(SAVED, { server: SERVER, token: TOKEN });
 
-/** This connection was removed or replaced in BolBhai: it must not come back at the next sign-in. */
-function forgetConnection() {
-  if (!TRAY || !connection.forget()) return;
-  spawnSync('reg', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'BolBhai', '/f'], { windowsHide: true, stdio: 'ignore' });
+/** Started with Windows, but nothing is connected any more: it does not start again. Connecting again before that keeps the entry. */
+function dropStartEntry() {
+  if (WINDOWS && !argv.length) spawnSync('reg', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'BolBhai', '/f'], { windowsHide: true, stdio: 'ignore' });
 }
 
 async function main() {
   if (!SERVER || !TOKEN) {
+    dropStartEntry();
     console.error('Usage: node bolbhai-bridge.mjs --server https://your-bolbhai-host --token <pairing token>');
     console.error('Get the exact command from BolBhai: Karjak Live → My Computer → "Connect a device".');
     process.exit(1);
@@ -3506,6 +3949,8 @@ async function main() {
   const android = ANDROID;
   let backend;
   let run = null;
+  let talk = null;
+  let show = () => {}; // in the round window
   if (android) {
     const serial = flag('android');
     backend = await androidBackend(serial && !serial.startsWith('--') ? serial : '');
@@ -3519,8 +3964,19 @@ async function main() {
       }
       lastEsc = now;
     };
-    const tray = TRAY ? { startCommand: `"${process.execPath}" "${SCRIPT}"`, onQuit: () => shutdown() } : {};
+    const does = {
+      ASK: (text) => talk.ask(text),
+      YES: () => talk.answer(true),
+      NO: () => talk.answer(false),
+      STOP: () => { run?.stop(); return talk.stop(); },
+      OPEN: () => native.call(`open ${b64(talk.page())}`),
+    };
+    const tray = TRAY ? { startCommand: `"${process.execPath}" "${SCRIPT}"`, onQuit: () => shutdown(), onTalk: (what, text) => Promise.resolve(does[what](text)).catch((err) => console.log(`  ✗ ${err.message}`)) } : {};
     const native = steadyNative((onExit) => startNative(onEsc, onExit, tray));
+    if (TRAY) {
+      show = (what, text = '', word = '') => void native.call(`orb ${what} ${b64(text)} ${b64(word)}`).catch(() => {});
+      talk = createTalk({ server: SERVER, auth, show, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '' });
+    }
     backend = windowsBackend(native, await native.ready);
   } else if (process.platform === 'darwin') {
     backend = await macBackend();
@@ -3595,7 +4051,7 @@ async function main() {
       const res = await fetch(`${SERVER}/api/bridge/poll?${query}`, { headers: auth, signal: AbortSignal.timeout(40000) });
       if (res.status === 401) {
         console.error('BolBhai rejected the pairing token. Generate a new command in BolBhai and run it again.');
-        forgetConnection();
+        if (TRAY) connection.forget();
         return shutdown();
       }
       if (res.status === 409) {
@@ -3606,6 +4062,7 @@ async function main() {
       if (!announced) {
         if (TRAY) connection.keep();
         console.log(CONNECTED);
+        show('on');
         announced = true;
       }
       backoff = 1000;
@@ -3640,6 +4097,7 @@ async function main() {
     } catch (err) {
       if (stopping) break;
       if (backoff === 1000) console.log(`… connection problem (${err.message}); trying again until it works`);
+      show('off');
       announced = false;
       await sleep(backoff);
       backoff = Math.min(backoff * 2, 15000);
