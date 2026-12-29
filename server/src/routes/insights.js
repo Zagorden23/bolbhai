@@ -9,11 +9,11 @@ import { Message } from '../models/Message.js';
 import { Schedule } from '../models/Schedule.js';
 import { User } from '../models/User.js';
 import { requireAuth } from '../middleware/auth.js';
-import { habitsOf, keyWords } from '../services/habits.js';
+import { habitsOf, invalidateUserHabits, keyWords } from '../services/habits.js';
 import { banditLeaders, recordOf } from '../services/modelRecords.js';
 import { allCatalogModels } from '../services/providers.js';
 import { pastOrders } from '../services/recipes.js';
-import { buildBrainConnectome } from '../services/brainMemory.js';
+import { buildBrainConnectome, getCachedMemories } from '../services/brainMemory.js';
 import { loadUserCognition, summarizeCognition } from '../services/semanticMemory.js';
 import { baseNet } from '../services/understand.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
@@ -107,15 +107,15 @@ insightsRouter.get(
   '/habits',
   asyncHandler(async (req, res) => {
     if (!learningOn(req.user)) return res.json({ learning: false, habits: null });
-    const rules = { userId: req.user._id, category: 'instruction' };
-    const [habits, orders, ruleCount, newest, cogProfile, allMemories] = await Promise.all([
+    const [habits, orders, cogProfile, memoryPool] = await Promise.all([
       habitsOf(req.user, normalizeTimezone(req.query.timezone)),
       pastOrders(req.user),
-      Memory.countDocuments(rules),
-      Memory.findOne(rules).sort({ updatedAt: -1 }).select('content').lean(),
       loadUserCognition(req.user._id),
-      Memory.find({ userId: req.user._id }).sort({ updatedAt: -1 }).limit(120).lean(),
+      getCachedMemories(req.user._id, { limit: 120 }),
     ]);
+    const instructionDocs = memoryPool.docs.filter((m) => m.category === 'instruction');
+    const ruleCount = instructionDocs.length;
+    const newest = instructionDocs[0] || null;
     const catalog = allCatalogModels();
     const tested = catalog.filter((m) => recordOf(m.id).exam);
     const netVersion = (() => {
@@ -125,7 +125,7 @@ insightsRouter.get(
         return 3;
       }
     })();
-    const brainStats = buildBrainConnectome(allMemories, cogProfile).stats;
+    const brainStats = buildBrainConnectome(memoryPool.docs, cogProfile, { prehydrated: memoryPool }).stats;
     res.json({
       learning: true,
       habits,
@@ -150,6 +150,7 @@ insightsRouter.post(
     const words = keyWords(String(req.body?.prompt || '').slice(0, 600)).join(' ');
     if (!words) throw new HttpError(400, 'Choose a suggestion to dismiss.');
     await User.updateOne({ _id: req.user._id }, { $push: { dismissedHabits: { $each: [words], $slice: -50 } } });
+    invalidateUserHabits(req.user._id);
     res.json({ ok: true });
   }),
 );

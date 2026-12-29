@@ -528,6 +528,8 @@ export function unpack(file) {
 
 let net;
 let taughtCache = new Map();
+const EMBED_CACHE_MAX = 1024;
+let embedCache = new Map();
 
 export function baseNet() {
   net ||= unpack(fs.readFileSync(new URL('./understand.bin', import.meta.url)));
@@ -538,6 +540,7 @@ export function baseNet() {
 export function resetNetCache() {
   net = null;
   taughtCache = new Map();
+  embedCache = new Map();
 }
 
 /** Clone a network for safe EWC-anchored per-user online adaptation without mutating base weights. */
@@ -572,14 +575,29 @@ function cacheKeyOf(orders) {
  * negative contrastive corrections). Preserves base knowledge while specializing to the user's vocabulary.
  * Results are cached by the order set so repeated understand() calls stay fast.
  */
+const MAX_ONLINE_ORDERS = 48;
+
 function taughtBy(orders) {
-  const key = cacheKeyOf(orders);
+  // Prioritize explicit user feedback (rated or corrected orders) + newest unique orders so online EWC
+  // adaptation stays responsive even with long histories.
+  const prioritized = [];
+  const seen = new Set();
+  const pushOrder = (o) => {
+    if (!o?.text || prioritized.length >= MAX_ONLINE_ORDERS) return;
+    const sig = `${o.text.trim().toLowerCase()}\u0001${o.kind || ''}\u0001${o.wrongKind || ''}`;
+    if (seen.has(sig)) return;
+    seen.add(sig);
+    prioritized.push(o);
+  };
+  for (const o of orders) if (o?.rating || o?.wrongKind) pushOrder(o);
+  for (const o of orders) pushOrder(o);
+
+  const key = cacheKeyOf(prioritized);
   if (key && taughtCache.has(key)) return taughtCache.get(key);
   const base = baseNet();
   const own = cloneNet(base);
   const rows = [];
-  for (const o of orders) {
-    if (!o?.text) continue;
+  for (const o of prioritized) {
     const found = pieces(o.text);
     const right = KINDS.indexOf(o.kind);
     if (right >= 0) rows.push({ found, right, negative: false, weight: o.rating === 1 ? 1.4 : 1.0 });
@@ -588,28 +606,37 @@ function taughtBy(orders) {
       if (wrong >= 0 && wrong !== right) rows.push({ found, right: wrong, negative: true, weight: 0.75 });
     }
   }
-  for (let round = 0; round < 5; round += 1) {
+  const rounds = rows.length > 24 ? 3 : 5;
+  for (let round = 0; round < rounds; round += 1) {
     const step = 0.085 * (1 - round * 0.12);
     for (const r of rows) {
       learnStep(own, r.found, r.right, step * r.weight, { anchor: base, ewc: 0.04, negative: r.negative });
     }
   }
   if (key) {
-    if (taughtCache.size >= 8) taughtCache.delete(taughtCache.keys().next().value);
+    if (taughtCache.size >= 16) taughtCache.delete(taughtCache.keys().next().value);
     taughtCache.set(key, own);
   }
   return own;
 }
 
 /**
- * Computes the L2-normalized 48-dimensional semantic embedding of any text (< 0.3 ms).
+ * Computes the L2-normalized 48-dimensional semantic embedding of any text (< 0.3 ms; cached hits < 0.01 ms).
  * Used for dense episodic memory retrieval, semantic rule deduplication, and prototype clustering.
  */
 export function embed(text, customNet = null) {
   const clean = String(text || '').trim();
   if (!clean) return new Float32Array(baseNet().size || SIZE);
-  const active = customNet || baseNet();
-  return weigh(active, pieces(clean.slice(0, 1200))).embedding;
+  const slice = clean.slice(0, 1200);
+  if (!customNet) {
+    const hit = embedCache.get(slice);
+    if (hit) return hit;
+    const vec = weigh(baseNet(), pieces(slice)).embedding;
+    if (embedCache.size >= EMBED_CACHE_MAX) embedCache.delete(embedCache.keys().next().value);
+    embedCache.set(slice, vec);
+    return vec;
+  }
+  return weigh(customNet, pieces(slice)).embedding;
 }
 
 /** Cosine similarity between two equal-length Float32Array or numeric vectors. */

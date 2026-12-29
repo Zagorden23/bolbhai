@@ -1,7 +1,7 @@
 import { Memory } from '../models/Memory.js';
 import { cleanString } from '../utils/validate.js';
 import { streamChat } from './providers.js';
-import { prepareEngramFields, wireMemoryDoc } from './brainMemory.js';
+import { getCachedMemories, prepareEngramFields, wireMemoryDoc } from './brainMemory.js';
 import { cosineSim, embed } from './understand.js';
 
 /* BolBhai learns from being corrected. When the user says that an answer was wrong, or how they want things done from
@@ -51,7 +51,7 @@ Reply with only NONE when there is nothing lasting to learn: a normal request, a
  */
 export async function lessonIn({ user, said, before = [], marked = false, ...ai }) {
   if (user.prefs?.memoryEnabled === false || !(marked || soundsLikeCorrection(said))) return '';
-  const rules = await Memory.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(MAX_MEMORIES).select('content').lean();
+  const { docs: rules } = await getCachedMemories(user._id, { limit: MAX_MEMORIES }).catch(() => ({ docs: [] }));
   const messages = [
     { role: 'system', content: `${TEACH}\n${rules.map((r) => `- ${r.content}`).join('\n') || '(none yet)'}` },
     { role: 'user', content: [...before.slice(-3), said].map((text, i, all) => `${i === all.length - 1 ? 'NEWEST' : 'EARLIER'}: ${text.slice(0, 1500)}`).join('\n\n') },
@@ -65,19 +65,22 @@ export async function lessonIn({ user, said, before = [], marked = false, ...ai 
 }
 
 export async function keepLesson(userId, rule, conversationId = null) {
-  if (!rule || (await Memory.countDocuments({ userId })) >= MAX_MEMORIES) return null;
+  if (!rule) return null;
+  let existingCount = 0;
   try {
-    const rules = await Memory.find({ userId }).select('content').lean();
-    if (Array.isArray(rules) && rules.length) {
+    const { engrams } = await getCachedMemories(userId, { limit: MAX_MEMORIES });
+    existingCount = engrams.length;
+    if (existingCount >= MAX_MEMORIES) return null;
+    if (engrams.length) {
       const next = embed(rule);
-      for (const existing of rules) {
-        if (existing?.content && cosineSim(next, embed(existing.content)) >= 0.92) return null; // same rule in other words
+      for (const existing of engrams) {
+        if (existing?.vec && cosineSim(next, existing.vec) >= 0.92) return null; // same rule in other words
       }
     }
   } catch {
-    /* deduplication is best-effort: saving the rule still helps */
+    if ((await Memory.countDocuments({ userId })) >= MAX_MEMORIES) return null;
   }
-  const engram = prepareEngramFields(rule, 'instruction', { fromCorrection: true });
+  const engram = prepareEngramFields(rule, 'instruction', { fromCorrection: true, userId });
   const created = await Memory.create({
     userId,
     content: rule,
@@ -86,6 +89,6 @@ export async function keepLesson(userId, rule, conversationId = null) {
     sourceConversationId: conversationId,
     ...engram,
   });
-  await wireMemoryDoc(userId, created);
+  await wireMemoryDoc(userId, created, { background: true });
   return created;
 }

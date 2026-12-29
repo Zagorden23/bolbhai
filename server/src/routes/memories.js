@@ -4,7 +4,9 @@ import { Memory } from '../models/Memory.js';
 import { requireAuth } from '../middleware/auth.js';
 import {
   buildBrainConnectome,
+  getCachedMemories,
   HEMISPHERES,
+  invalidateUserMemoryCache,
   prepareEngramFields,
   pruneSynapsesTo,
   stimulateMemoryNetwork,
@@ -37,11 +39,11 @@ memoriesRouter.get(
 memoriesRouter.get(
   '/network',
   asyncHandler(async (req, res) => {
-    const [docs, cogProfile] = await Promise.all([
-      Memory.find({ userId: req.user._id }).sort({ updatedAt: -1 }).limit(120).lean(),
+    const [pool, cogProfile] = await Promise.all([
+      getCachedMemories(req.user._id, { limit: 120 }),
       loadUserCognition(req.user._id),
     ]);
-    res.json(buildBrainConnectome(docs, cogProfile));
+    res.json(buildBrainConnectome(pool.docs, cogProfile, { prehydrated: pool }));
   }),
 );
 
@@ -50,8 +52,8 @@ memoriesRouter.post(
   asyncHandler(async (req, res) => {
     const query = cleanString(req.body?.query, 300);
     const mode = ['chat', 'agent', 'research', 'create', 'guide', 'act'].includes(req.body?.mode) ? req.body.mode : 'agent';
-    const docs = await Memory.find({ userId: req.user._id }).sort({ updatedAt: -1 }).limit(120).lean();
-    const network = stimulateMemoryNetwork(query, docs, { mode, limit: 30 });
+    const pool = await getCachedMemories(req.user._id, { limit: 120 });
+    const network = stimulateMemoryNetwork(query, pool.docs, { mode, limit: 30, prehydrated: pool });
     res.json({
       query,
       drive: network.drive,
@@ -75,7 +77,7 @@ memoriesRouter.post(
     }
     const existing = await Memory.findOne({ userId: req.user._id, content });
     if (existing) return res.status(200).json({ memory: existing.toPublic(), duplicate: true });
-    const engram = prepareEngramFields(content, category, { explicitHemisphere });
+    const engram = prepareEngramFields(content, category, { explicitHemisphere, userId: req.user._id });
     const memory = await Memory.create({
       userId: req.user._id,
       content,
@@ -84,9 +86,8 @@ memoriesRouter.post(
       sourceConversationId: conversationId,
       ...engram,
     });
-    await wireMemoryDoc(req.user._id, memory);
-    const refreshed = (await Memory.findOne({ _id: memory._id, userId: req.user._id })) || memory;
-    res.status(201).json({ memory: refreshed.toPublic() });
+    await wireMemoryDoc(req.user._id, memory, { background: true });
+    res.status(201).json({ memory: memory.toPublic() });
   }),
 );
 
@@ -106,12 +107,11 @@ memoriesRouter.patch(
       memory.category = req.body.category;
     }
     const explicitHemisphere = HEMISPHERES.includes(req.body?.hemisphere) ? req.body.hemisphere : '';
-    const engram = prepareEngramFields(memory.content, memory.category, { explicitHemisphere });
+    const engram = prepareEngramFields(memory.content, memory.category, { explicitHemisphere, userId: req.user._id, existingId: memory._id });
     Object.assign(memory, engram);
     await memory.save();
-    await wireMemoryDoc(req.user._id, memory);
-    const refreshed = (await Memory.findOne({ _id: memory._id, userId: req.user._id })) || memory;
-    res.json({ memory: refreshed.toPublic() });
+    await wireMemoryDoc(req.user._id, memory, { background: true });
+    res.json({ memory: memory.toPublic() });
   }),
 );
 
@@ -119,6 +119,7 @@ memoriesRouter.delete(
   '/',
   asyncHandler(async (req, res) => {
     await Memory.deleteMany({ userId: req.user._id });
+    invalidateUserMemoryCache(req.user._id);
     res.json({ ok: true });
   }),
 );

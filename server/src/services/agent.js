@@ -20,10 +20,9 @@ import { doneBefore, pastOrders } from './recipes.js';
 import { describeInterpretation, interpretRequest } from './cognition.js';
 import { describeEpisodes, pastEpisodes } from './recall.js';
 import { fuseMarkovPrior, loadUserCognition, recordCognitionOutcome } from './semanticMemory.js';
-import { formatBrainMemoryPrompt, reinforceStimulatedMemories, stimulateMemoryNetwork } from './brainMemory.js';
+import { formatBrainMemoryPrompt, getCachedMemories, reinforceStimulatedMemories, stimulateMemoryNetwork } from './brainMemory.js';
 import { hintFor, needsNoAccount, understand } from './understand.js';
 import { describeMood, lastMood } from './voice.js';
-import { Memory } from '../models/Memory.js';
 import { Artifact } from '../models/Artifact.js';
 import { Routine } from '../models/Routine.js';
 import { AuditEvent } from '../models/AuditEvent.js';
@@ -203,6 +202,7 @@ export async function buildSystemPrompt({
   held,
   userText = '',
   devices: preloadedDevices = null,
+  preloadedContext = null,
   interpretation = null,
   episodes = [],
   brainOut = null,
@@ -210,35 +210,42 @@ export async function buildSystemPrompt({
 }) {
   const now = DateTime.now().setZone(timezone);
   const memoryEnabled = user.prefs?.memoryEnabled !== false;
+  let memoryPool = preloadedContext?.memoryPool ?? null;
   let memories = [];
-  let artifacts = [];
-  let routines = [];
-  let habits = null;
-  let mood = null;
+  let artifacts = preloadedContext?.artifacts ?? [];
+  let routines = preloadedContext?.routines ?? [];
+  let habits = preloadedContext?.habits ?? null;
+  let mood = preloadedContext?.mood ?? null;
   let devices = preloadedDevices;
   try {
-    const queries = [
-      memoryEnabled ? Memory.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(100).lean() : Promise.resolve([]),
-      Artifact.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(10).lean(),
-      Routine.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(10).lean(),
-      memoryEnabled ? habitsOf(user, timezone) : null,
-      memoryEnabled ? lastMood(user._id) : null,
-      devices !== null ? Promise.resolve(devices) : unattended ? Promise.resolve([]) : listDevices(user).catch(() => []),
-    ];
-    [memories, artifacts, routines, habits, mood, devices] = await Promise.all(queries);
+    if (!preloadedContext) {
+      const queries = [
+        memoryEnabled ? getCachedMemories(user._id, { limit: 120 }) : Promise.resolve({ docs: [], engrams: [], avgLen: 0 }),
+        Artifact.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(10).lean(),
+        Routine.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(10).lean(),
+        memoryEnabled ? habitsOf(user, timezone) : null,
+        memoryEnabled ? lastMood(user._id) : null,
+        devices !== null ? Promise.resolve(devices) : unattended ? Promise.resolve([]) : listDevices(user).catch(() => []),
+      ];
+      [memoryPool, artifacts, routines, habits, mood, devices] = await Promise.all(queries);
+    } else if (devices === null) {
+      devices = unattended ? [] : await listDevices(user).catch(() => []);
+    }
   } catch {
     /* context enrichment is best-effort */
     devices = Array.isArray(devices) ? devices : [];
   }
+  memories = memoryPool?.docs || [];
   let brainNetwork = null;
   if (memories.length) {
     brainNetwork = stimulateMemoryNetwork(userText, memories, {
       now: now.toMillis(),
-      limit: 50,
+      limit: 24,
       interpretation,
       screenContext,
       mood,
       mode,
+      prehydrated: memoryPool,
     });
     memories = brainNetwork.ranked;
     if (brainOut && typeof brainOut === 'object') brainOut.network = brainNetwork;
@@ -279,7 +286,7 @@ export async function buildSystemPrompt({
     '- For calculations, data analysis, or logic checks: use `run_javascript` (isolated QuickJS sandbox).',
     '- For deliverables (apps, dashboards, visualizations, reports, diagrams): call `create_artifact` with a COMPLETE, self-contained HTML file (inline CSS/JS, responsive, polished, working interactive controls). Never wrap artifact content in Markdown fences.',
     '- Make one document for each thing the user asked for, never a second version of it, also not in another format. Change a document with `update_artifact` and `edits`. Write a very long one, such as a book, in parts: `create_artifact` with the first part, then `update_artifact` with `append` for each further part until all of it is there.',
-    '- For durable user preferences/facts: use `save_memory` (never store secrets, passwords, OTPs, or keys).',
+    '- Spontaneous memory use: relevant user facts, rules, preferences, and cross-hemispheric links are already pre-activated in your context below. Apply them immediately on the very first step without wasting a turn calling `search_memories` unless you need an older detail not shown. Whenever the user shares a new durable preference, personal fact, project path, or standing rule, proactively call `save_memory` right away (never store secrets, passwords, OTPs, or keys).',
     '- For repeatable workflows: offer or use `save_routine`. For timed/recurring runs: use `create_schedule`.',
     '- `send_email` sends only to the user\'s own registered inbox and only when requested.',
     '- If the Human-in-the-Loop Safety Gate rejects a tool call, respect the user\'s decision immediately and explain calmly.',
@@ -543,12 +550,18 @@ export async function runAgent({
   const desktopAllowed = !unattended && isToolAllowed(mode, 'desktop');
   const modelIsOwn = /^own:/.test(model);
 
-  // Concurrent pre-flight cognitive synthesis: fetch user models, devices, past orders, and persistent Markov profile in parallel.
-  const [rawOwn, devices, past, cognitionProfile] = await Promise.all([
+  const memoryEnabled = user.prefs?.memoryEnabled !== false;
+  // Single concurrent pre-flight burst: fetch models, devices, memories, cognition, habits, mood, artifacts & routines together.
+  const [rawOwn, devices, past, cognitionProfile, memoryPool, artifacts, routines, habits, mood] = await Promise.all([
     ownModels(user._id).catch(() => []),
     unattended ? Promise.resolve([]) : listDevices(user).catch(() => []),
     pastOrders(user).catch(() => []),
-    user.prefs?.memoryEnabled !== false ? loadUserCognition(user._id) : Promise.resolve(null),
+    memoryEnabled ? loadUserCognition(user._id) : Promise.resolve(null),
+    memoryEnabled ? getCachedMemories(user._id, { limit: 120 }).catch(() => ({ docs: [], engrams: [], avgLen: 0 })) : Promise.resolve({ docs: [], engrams: [], avgLen: 0 }),
+    Artifact.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(10).lean().catch(() => []),
+    Routine.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(10).lean().catch(() => []),
+    memoryEnabled ? habitsOf(user, tz).catch(() => null) : Promise.resolve(null),
+    memoryEnabled ? lastMood(user._id).catch(() => null) : Promise.resolve(null),
   ]);
   // Nobody is watching an Autopilot run, so Auto does not spend the user's own money there.
   const own = rawOwn.map((m) => (unattended ? { ...m, auto: false } : m));
@@ -615,6 +628,7 @@ export async function runAgent({
       held,
       userText,
       devices,
+      preloadedContext: { memoryPool, artifacts, routines, habits, mood },
       interpretation,
       episodes,
       brainOut,

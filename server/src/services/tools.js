@@ -3,7 +3,8 @@ import { DateTime } from 'luxon';
 import { appendText, applyEdits, tidyContent } from './artifactText.js';
 import { Artifact } from '../models/Artifact.js';
 import { Memory } from '../models/Memory.js';
-import { prepareEngramFields, pruneSynapsesTo, stimulateMemoryNetwork, wireMemoryDoc } from './brainMemory.js';
+import { getCachedMemories, prepareEngramFields, pruneSynapsesTo, stimulateMemoryNetwork, wireMemoryDoc } from './brainMemory.js';
+import { invalidateUserHabits } from './habits.js';
 import { Schedule } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
@@ -751,22 +752,58 @@ function cleanCategory(raw) {
   return ['fact', 'preference', 'context', 'instruction'].includes(c) ? c : 'fact';
 }
 
+function publicMemory(d) {
+  if (!d) return null;
+  if (typeof d.toPublic === 'function') return d.toPublic();
+  const synapses = Array.isArray(d.synapses) ? d.synapses : [];
+  return {
+    id: String(d._id || d.id || ''),
+    content: d.content,
+    category: d.category || 'fact',
+    source: d.source || 'agent',
+    hemisphere: d.hemisphere || (d.category === 'preference' || d.category === 'context' ? 'right' : 'left'),
+    cortex:
+      d.cortex ||
+      (d.category === 'instruction'
+        ? 'procedural'
+        : d.category === 'preference'
+          ? 'affective'
+          : d.category === 'context'
+            ? 'episodic'
+            : 'semantic'),
+    salience: Number.isFinite(d.salience) ? Number(d.salience.toFixed(2)) : 1,
+    stability: Number.isFinite(d.stability) ? Math.round(d.stability) : 21,
+    arousal: Number.isFinite(d.arousal) ? Number(d.arousal.toFixed(2)) : 1,
+    valence: Number.isFinite(d.valence) ? d.valence : 0,
+    fires: Number(d.fires) || 0,
+    synapseCount: synapses.length,
+    callosalCount: synapses.filter((s) => s.kind === 'callosal').length,
+    links: synapses.slice(0, 6).map((s) => ({
+      targetId: String(s.targetId),
+      weight: Number((Number(s.weight) || 0).toFixed(2)),
+      kind: s.kind,
+      hemisphere: s.hemisphere || 'left',
+    })),
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+  };
+}
+
 async function implSaveMemory(args, ctx) {
   if (ctx.user?.prefs?.memoryEnabled === false) throw new Error('Memory is turned off in the user\'s settings.');
   const content = cleanString(args.content, 400);
   if (!content) throw new Error('Memory content is empty.');
-  // Avoid duplicates (case-insensitive exact match)
-  const existing = await Memory.findOne({
-    userId: ctx.user._id,
-    content: new RegExp(`^${escapeRegex(content)}$`, 'i'),
-  });
+  // Fast duplicate & capacity check via warm RAM cache (single DB write on miss/insert).
+  const pool = await getCachedMemories(ctx.user._id, { limit: 120 });
+  const lower = content.toLowerCase();
+  const existing = pool.docs.find((d) => String(d.content || '').trim().toLowerCase() === lower);
   if (existing) {
-    return { content: { ok: true, memory: existing.toPublic(), duplicate: true }, display: { duplicate: true, category: existing.category } };
+    const pub = publicMemory(existing);
+    return { content: { ok: true, memory: pub, duplicate: true }, display: { duplicate: true, category: pub.category } };
   }
-  const count = await Memory.countDocuments({ userId: ctx.user._id });
-  if (count >= 100) throw new Error('Memory is full (100 items). Ask the user to remove old memories first.');
+  if (pool.docs.length >= 100) throw new Error('Memory is full (100 items). Ask the user to remove old memories first.');
   const category = cleanCategory(args.category);
-  const engram = prepareEngramFields(content, category);
+  const engram = prepareEngramFields(content, category, { userId: ctx.user._id });
   const doc = await Memory.create({
     userId: ctx.user._id,
     content,
@@ -775,22 +812,22 @@ async function implSaveMemory(args, ctx) {
     source: 'agent',
     ...engram,
   });
-  await wireMemoryDoc(ctx.user._id, doc);
-  const refreshed = (await Memory.findOne({ _id: doc._id, userId: ctx.user._id }).catch(() => null)) || doc;
-  return { content: { ok: true, memory: refreshed.toPublic() }, display: { saved: refreshed.toPublic() } };
+  await wireMemoryDoc(ctx.user._id, doc, { background: true });
+  const pub = publicMemory(doc);
+  return { content: { ok: true, memory: pub }, display: { saved: pub } };
 }
 
 async function implSearchMemories(args, ctx) {
   const q = cleanString(args.query, 160);
-  const all = await Memory.find({ userId: ctx.user._id }).sort({ updatedAt: -1 }).limit(100);
+  const pool = await getCachedMemories(ctx.user._id, { limit: 120 });
   if (!q) {
-    const latest = all.slice(0, 12);
-    return { content: { memories: latest.map((d) => d.toPublic()) }, display: { count: latest.length } };
+    const latest = pool.docs.slice(0, 12);
+    return { content: { memories: latest.map(publicMemory) }, display: { count: latest.length } };
   }
-  const network = stimulateMemoryNetwork(q, all, { mode: ctx.mode || 'agent', limit: 12 });
+  const network = stimulateMemoryNetwork(q, pool.docs, { mode: ctx.mode || 'agent', limit: 12, prehydrated: pool });
   return {
     content: {
-      memories: network.ranked.map((d) => (typeof d.toPublic === 'function' ? d.toPublic() : d)),
+      memories: network.ranked.map(publicMemory),
       hemispheres: {
         left: network.left.length,
         right: network.right.length,
@@ -885,6 +922,7 @@ async function implCreateSchedule(args, ctx) {
     nextRunAt,
     createdBy: 'agent',
   });
+  invalidateUserHabits(ctx.user._id);
   return {
     content: {
       ok: true,
@@ -914,6 +952,7 @@ async function implDeleteSchedule(args, ctx) {
   if (!/^[a-f\d]{24}$/i.test(String(args.id || ''))) throw new Error('Invalid schedule id.');
   const doc = await Schedule.findOneAndDelete({ _id: args.id, userId: ctx.user._id });
   if (!doc) throw new Error('Schedule not found.');
+  invalidateUserHabits(ctx.user._id);
   return { content: { ok: true, deleted: doc.title }, display: { deleted: doc.title } };
 }
 

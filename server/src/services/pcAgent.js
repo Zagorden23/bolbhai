@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { assetParts, recordAudit } from './agent.js';
+import { formatBrainMemoryPrompt, getCachedMemories, reinforceStimulatedMemories, stimulateMemoryNetwork } from './brainMemory.js';
 import { requestApproval } from './safetyGate.js';
 import { activeDevice } from './computers.js';
 import { bridgeStatus, sendDesktopCommand } from './desktopBridge.js';
@@ -101,11 +102,13 @@ function formatStageContext(screenContext) {
   return `[Karjak live stage]\n${bits.join(' · ')}${els.length ? `\nVisible controls: ${els.join(', ')}` : ''}`;
 }
 
-export function pcPrompt({ mode, history = [], userText = '', attached = [], screenContext = null }) {
+export function pcPrompt({ mode, history = [], userText = '', attached = [], screenContext = null, memoryContext = '', userInstructions = '' }) {
   const past = history.map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`).join('\n\n');
   const stage = formatStageContext(screenContext);
   return [
     MODE_HINT[mode] || MODE_HINT.agent,
+    userInstructions && `\n[User instructions]\n${cleanString(userInstructions, 1500)}`,
+    memoryContext && `\n[Remembered user context — apply spontaneously where relevant]\n${memoryContext}`,
     stage && `\n${stage}`,
     past && `\n[Conversation so far]\n${past.slice(-HISTORY_CHARS)}\n\n[New message]`,
     `\n${userText || '(see the attached files)'}`,
@@ -220,6 +223,7 @@ export async function runPcAgent({
   };
 
   const commandId = crypto.randomUUID();
+  let brainNetwork = null;
   try {
     const bridge = bridgeStatus(device);
     if (!bridge.online) {
@@ -230,7 +234,23 @@ export async function runPcAgent({
     if (!bridge.info?.agents) {
       throw new Error(`Your bridge is an older version. Open Karjak Live → My Computer and run the new command to use ${engineName}.`);
     }
-    const attached = await assetParts(assets, signal);
+    const memoryEnabled = user?.prefs?.memoryEnabled !== false;
+    const [attached, memoryPool] = await Promise.all([
+      assetParts(assets, signal),
+      memoryEnabled && user?._id
+        ? getCachedMemories(user._id, { limit: 120 }).catch(() => ({ docs: [], engrams: [], avgLen: 0 }))
+        : Promise.resolve({ docs: [], engrams: [], avgLen: 0 }),
+    ]);
+    let memoryContext = '';
+    if (memoryPool?.docs?.length) {
+      brainNetwork = stimulateMemoryNetwork(userText, memoryPool.docs, {
+        mode,
+        limit: 16,
+        screenContext,
+        prehydrated: memoryPool,
+      });
+      memoryContext = formatBrainMemoryPrompt(brainNetwork);
+    }
     const liveImage = inlineImagePart(inlineFrame);
     const images = [...(liveImage ? [liveImage] : []), ...attached.images];
     emit({ type: 'status', message: `Asking ${engineName} on your computer…` });
@@ -243,7 +263,15 @@ export async function runPcAgent({
         engine,
         model: model.slice(engine.length + 1),
         effort,
-        prompt: pcPrompt({ mode, history, userText, attached: attached.text, screenContext }),
+        prompt: pcPrompt({
+          mode,
+          history,
+          userText,
+          attached: attached.text,
+          screenContext,
+          memoryContext,
+          userInstructions: user?.prefs?.instructions || '',
+        }),
         images,
       },
       {
@@ -264,6 +292,13 @@ export async function runPcAgent({
     emit({ type: 'usage', usage: { ...usage } });
     if (declined && result.stopReason === 'cancelled') addText('\n\nYou did not approve that step, so I stopped there.');
     else if (!blocks.some((b) => b.type === 'text' && b.text.trim())) addText(`${engineName} finished without a written answer.`);
+    if (brainNetwork?.stimulatedIds?.length && user?._id) {
+      reinforceStimulatedMemories(user._id, brainNetwork.stimulatedIds, {
+        outcome: declined ? 'negative' : 'positive',
+        callosalTransfers: brainNetwork.callosalBridges?.length || 0,
+        drive: brainNetwork.drive,
+      }).catch(() => {});
+    }
   } catch (err) {
     if (signal?.aborted) status = 'stopped';
     else {

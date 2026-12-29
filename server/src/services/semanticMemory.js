@@ -151,11 +151,27 @@ export function fuseMarkovPrior(guess, transitions, prevKind) {
   };
 }
 
-/** Loads a user's persistent cognitive profile (best-effort, never throws). */
+const COGNITION_CACHE_TTL_MS = 3 * 60_000;
+const COGNITION_CACHE_MAX = 200;
+const cognitionCache = new Map(); // userId -> { at, profile }
+
+export function invalidateUserCognition(userId = null) {
+  if (userId == null) cognitionCache.clear();
+  else cognitionCache.delete(String(userId));
+}
+
+/** Loads a user's persistent cognitive profile (warm RAM cache < 0.01ms; best-effort, never throws). */
 export async function loadUserCognition(userId) {
   if (!userId || !isDbReady()) return null;
+  const key = String(userId);
+  const hit = cognitionCache.get(key);
+  if (hit && Date.now() - hit.at < COGNITION_CACHE_TTL_MS) return hit.profile;
   try {
-    return await UserCognition.findOne({ userId }).lean();
+    const profile = await UserCognition.findOne({ userId }).lean();
+    cognitionCache.delete(key);
+    cognitionCache.set(key, { at: Date.now(), profile });
+    while (cognitionCache.size > COGNITION_CACHE_MAX) cognitionCache.delete(cognitionCache.keys().next().value);
+    return profile;
   } catch {
     return null;
   }
@@ -192,6 +208,7 @@ export async function recordCognitionOutcome(userId, { kind, prevKind = '', ok, 
   }
   const update = { $inc: inc };
   if (Object.keys(set).length) update.$set = set;
+  cognitionCache.delete(String(userId));
   await UserCognition.updateOne({ userId }, update, { upsert: true }).catch(() => {});
 }
 

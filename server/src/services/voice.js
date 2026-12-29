@@ -1,8 +1,8 @@
 import { DateTime } from 'luxon';
 import { GEMINI_API_KEY } from '../config.js';
-import { Memory } from '../models/Memory.js';
 import { Message } from '../models/Message.js';
 import { HttpError } from '../utils/validate.js';
+import { getCachedMemories, stimulateMemoryNetwork } from './brainMemory.js';
 import { computerMode, deviceList, deviceNotes, listDevices } from './computers.js';
 import { describeHabits, habitsOf } from './habits.js';
 import { isSuspiciousAsrDrift } from './languageId.js';
@@ -240,29 +240,45 @@ function instructions({ user, now, timezone, location, devices, memories, habits
 
 /** Creates a pass for one voice call. The browser talks to Google with it, so the API key never leaves the server. */
 export async function createVoicePass({ user, timezone, location = null, attempt = 0, conversationId = null }) {
+  const now = DateTime.now().setZone(timezone);
+  const learning = user.prefs?.memoryEnabled !== false;
+
+  // Single concurrent burst: fetch user key, devices, warm bi-hemispheric memories, habits, mood, and recent call turns together.
+  const [userGoogleKey, devices, memoryPool, habits, mood, soFar] = await Promise.all([
+    ownGoogleKey(user._id),
+    listDevices(user),
+    learning ? getCachedMemories(user._id, { limit: 120 }).catch(() => ({ docs: [], engrams: [], avgLen: 0 })) : Promise.resolve({ docs: [], engrams: [], avgLen: 0 }),
+    learning ? habitsOf(user, timezone).catch(() => null) : Promise.resolve(null),
+    learning ? lastMood(user._id).catch(() => null) : Promise.resolve(null),
+    conversationId
+      ? Message.find({ conversationId, userId: user._id }).sort({ createdAt: -1 }).limit(8).select('role content').lean()
+      : Promise.resolve([]),
+  ]);
+
   // The user's own key first, which has limits of its own.
-  const keys = [await ownGoogleKey(user._id), GEMINI_API_KEY].filter(Boolean);
+  const keys = [userGoogleKey, GEMINI_API_KEY].filter(Boolean);
   if (!keys.length) throw new HttpError(503, 'Voice talk needs a Gemini API key on this server.', 'no_provider');
   const key = keys[Math.floor(attempt / LIVE_MODELS.length)];
   const live = LIVE_MODELS[attempt % LIVE_MODELS.length];
   if (!key) throw new HttpError(503, 'The free voice limit is used up for now. Please try again later, or type instead.', 'voice_limit');
 
-  const now = DateTime.now().setZone(timezone);
-  const devices = await listDevices(user);
   const resolvedLocation = effectiveLocation(user, location, devices);
-  const learning = user.prefs?.memoryEnabled !== false;
-  let context = { memories: [], habits: '', mood: '' };
-  if (learning) {
-    const [memories, habits, mood] = await Promise.all([
-      Memory.find({ userId: user._id }).sort({ updatedAt: -1 }).limit(25).select('content category').lean(),
-      habitsOf(user, timezone),
-      lastMood(user._id),
-    ]);
-    context = { memories, habits: describeHabits(habits, now), mood: describeMood(mood, now) };
+  let rankedMemories = [];
+  if (learning && memoryPool?.docs?.length) {
+    const lastUserLine = soFar.find((m) => m.role === 'user')?.content || '';
+    rankedMemories = stimulateMemoryNetwork(lastUserLine, memoryPool.docs, {
+      now: now.toMillis(),
+      limit: 25,
+      mood,
+      mode: 'chat',
+      prehydrated: memoryPool,
+    }).ranked;
   }
-
-  // A line that broke in the middle of a call: the new one is told what was said.
-  const soFar = conversationId ? await Message.find({ conversationId, userId: user._id }).sort({ createdAt: -1 }).limit(8).select('role content').lean() : [];
+  const context = {
+    memories: rankedMemories,
+    habits: learning && habits ? describeHabits(habits, now) : '',
+    mood: learning && mood ? describeMood(mood, now) : '',
+  };
 
   const voice = user.prefs?.voice === 'male' ? 'male' : 'female';
   const model = `models/${live.id}`;

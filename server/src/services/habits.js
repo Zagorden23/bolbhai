@@ -1,6 +1,20 @@
 import { DateTime } from 'luxon';
+import { isDbReady } from '../db.js';
 import { Message } from '../models/Message.js';
 import { Schedule } from '../models/Schedule.js';
+
+const HABITS_CACHE_TTL_MS = 10 * 60_000;
+const HABITS_CACHE_MAX = 200;
+const habitsCache = new Map(); // "userId|tz" -> { at, habits }
+
+export function invalidateUserHabits(userId = null) {
+  if (userId == null) {
+    habitsCache.clear();
+    return;
+  }
+  const prefix = `${userId}|`;
+  for (const k of habitsCache.keys()) if (k.startsWith(prefix)) habitsCache.delete(k);
+}
 
 const LEARN_DAYS = 30;
 const DAY_MINUTES = 24 * 60;
@@ -116,8 +130,13 @@ export function learnHabits({ messages, schedules = [], dismissed = [], timezone
   return habits;
 }
 
-/** Learns afresh from the last 30 days on every call, so habits follow the user and deleted chats are forgotten. */
+/** Learns from the last 30 days, cached per user+timezone for 10 min so turns skip 500-message scans. */
 export async function habitsOf(user, timezone) {
+  const key = `${user._id}|${timezone || 'UTC'}|${(user.dismissedHabits || []).length}`;
+  if (isDbReady()) {
+    const hit = habitsCache.get(key);
+    if (hit && Date.now() - hit.at < HABITS_CACHE_TTL_MS) return hit.habits;
+  }
   const [messages, schedules] = await Promise.all([
     Message.find({ userId: user._id, role: 'user', runId: '', createdAt: { $gte: new Date(Date.now() - LEARN_DAYS * 24 * 60 * 60 * 1000) } })
       .sort({ createdAt: -1 })
@@ -126,7 +145,13 @@ export async function habitsOf(user, timezone) {
       .lean(),
     Schedule.find({ userId: user._id }).select('title prompt').lean(),
   ]);
-  return learnHabits({ messages, schedules, dismissed: user.dismissedHabits, timezone });
+  const habits = learnHabits({ messages, schedules, dismissed: user.dismissedHabits, timezone });
+  if (isDbReady()) {
+    habitsCache.delete(key);
+    habitsCache.set(key, { at: Date.now(), habits });
+    while (habitsCache.size > HABITS_CACHE_MAX) habitsCache.delete(habitsCache.keys().next().value);
+  }
+  return habits;
 }
 
 /** What the AI is told about the user's habits. Empty until there is something to say. */

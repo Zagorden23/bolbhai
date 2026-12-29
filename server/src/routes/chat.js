@@ -13,6 +13,7 @@ import { ownModels } from '../services/ownAi.js';
 import { autoEffort, cleanEffort, wantsFetching } from '../services/effort.js';
 import { keepLesson, lessonIn, soundsUnhappy } from '../services/lessons.js';
 import { noteModel } from '../services/modelRecords.js';
+import { invalidateUserOrders } from '../services/recipes.js';
 import { recordCognitionOutcome } from '../services/semanticMemory.js';
 import { ratingOf } from '../services/modelRatings.js';
 import { runAgent, extractFinalText, deriveTitle, pastTurns } from '../services/agent.js';
@@ -299,11 +300,11 @@ async function answer(req, res, run) {
       }
       blocks.push({ type: 'error', message: errText });
     }
-    // When the agent has saved something itself, it was this.
+    // When the agent has saved something itself, it was this. Never block the final answer waiting on lesson extraction.
     if (result.status === 'done' && !blocks.some((b) => b.name === 'save_memory' && b.status === 'done')) {
       const kept = lesson.then((rule) => keepLesson(req.user._id, rule, convo._id)).catch(() => null);
       const timerAc = new AbortController();
-      const learned = await Promise.race([kept, sleep(5000, null, { signal: timerAc.signal }).catch(() => null)]); // a late one is kept too, only not shown here
+      const learned = await Promise.race([kept, sleep(150, null, { signal: timerAc.signal }).catch(() => null)]); // a late lesson still saves & warms the cache in background
       timerAc.abort();
       if (learned) {
         const block = { type: 'tool', id: `lesson_${learned._id}`, name: 'save_memory', label: 'Learned for next time', args: {}, status: 'done', preview: learned.content, display: { saved: learned.toPublic() } };
@@ -337,6 +338,7 @@ async function answer(req, res, run) {
         // Stopped by a newer message: that one is saved already, and this belongs before it.
         ...(result.status === 'stopped' && { createdAt: new Date(userMessage.createdAt.getTime() + 1) }),
       });
+      invalidateUserOrders(req.user._id);
 
       const newTitle =
         !convo.title || convo.title === 'New chat' || convo.title === 'Untitled'

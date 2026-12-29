@@ -3,7 +3,6 @@ import { isDbReady } from '../db.js';
 import { Memory } from '../models/Memory.js';
 import { UserCognition } from '../models/UserCognition.js';
 import { keyWords } from './habits.js';
-import { bm25Scores } from './semanticMemory.js';
 import { cosineSim, embed } from './understand.js';
 
 /**
@@ -31,9 +30,77 @@ const DAY_MS = 86_400_000;
 const MAX_SYNAPSES = 8;
 const MAX_CALLOSAL_PER_NODE = 4;
 const EMBED_DIM = 48;
+const BM25_K1 = 1.2;
+const BM25_B = 0.75;
+
+// Warm per-user bi-hemispheric engram cache (active when DB is connected; invalidated on every write).
+// Eliminates repeated Atlas fetches, regex re-classification, embedding recomputation, and O(N²) wiring.
+const MEMORY_CACHE_TTL_MS = 3 * 60_000;
+const MEMORY_CACHE_MAX = 200;
+const memoryCache = new Map(); // userId -> { at, docs, engrams, avgLen }
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
+
+function tokenizeFast(text) {
+  return String(text || '').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [];
+}
+
+function buildTokenProfile(text) {
+  const tokens = tokenizeFast(text);
+  const tf = new Map();
+  for (const tok of tokens) tf.set(tok, (tf.get(tok) || 0) + 1);
+  return { tokens, tokenLen: tokens.length, tf };
+}
+
+function fastBm25(queryText, engrams, precomputedAvgLen = 0) {
+  if (!engrams.length) return [];
+  const qWords = keyWords(queryText);
+  const terms = qWords.length ? qWords : [...new Set(tokenizeFast(queryText))];
+  if (!terms.length) return engrams.map(() => 0);
+
+  const N = engrams.length;
+  let avgLen = precomputedAvgLen;
+  if (!avgLen) {
+    let totalLen = 0;
+    for (const e of engrams) totalLen += e.tokenLen || 0;
+    avgLen = totalLen / Math.max(1, N);
+  }
+
+  const df = new Map();
+  for (const term of terms) {
+    let c = 0;
+    for (const e of engrams) if (e.tf?.has(term)) c += 1;
+    df.set(term, c);
+  }
+
+  let max = 0;
+  const raw = new Float64Array(N);
+  for (let i = 0; i < N; i += 1) {
+    const e = engrams[i];
+    if (!e.tokenLen) continue;
+    let score = 0;
+    const lenNorm = BM25_K1 * (1 - BM25_B + BM25_B * (e.tokenLen / Math.max(1, avgLen)));
+    for (const term of terms) {
+      const f = e.tf.get(term) || 0;
+      if (!f) continue;
+      const n = df.get(term) || 0;
+      const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
+      score += idf * ((f * (BM25_K1 + 1)) / (f + lenNorm));
+    }
+    raw[i] = score;
+    if (score > max) max = score;
+  }
+
+  const out = new Array(N);
+  if (max <= 1e-9) {
+    out.fill(0);
+    return out;
+  }
+  const inv = 1 / max;
+  for (let i = 0; i < N; i += 1) out[i] = raw[i] * inv;
+  return out;
+}
 
 const LEFT_CUES =
   /\b(always|never|must|only|exact|strict|rule|format|cite|citation|doi|ieee|springer|arxiv|pdf|csv|json|yaml|sql|html|css|code|script|api|cli|git|docker|python|node|react|algorithm|equation|math|formula|calculate|schedule|cron|24h|utc|timezone|deadline|step|command|shortcut|path|port|http|https|url|link|version|year|number|table|bullet|weather|forecast|aqi|control\s+panel|uninstall|volume|sound|brightness|mute|unmute|wifi|wi-fi|bluetooth|battery|dark\s*mode|device_control|verify|verified|hamesha|kabhi\s+mat|sob\s*somoy)\b|(?:সবসময়|কখনই\s*না|আবহাওয়া|কন্ট্রোল\s*প্যানেল|সাউন্ড|ভলিউম|ব্রাইটনেস|ব্যাটারি|हमेशा|मौसम|आवाज़|साउंड|ब्राइटनेस|बैटरी)|\d{4}|\.[a-z]{2,4}\b/gi;
@@ -180,9 +247,9 @@ export function sensoryDrive(queryText, { interpretation = null, screenContext =
   };
 }
 
-function keywordOverlap(aWords, bWords) {
+function keywordOverlap(aWords, bWords, bWordSet = null) {
   if (!aWords.length || !bWords.length) return 0;
-  const bSet = new Set(bWords);
+  const bSet = bWordSet || new Set(bWords);
   let shared = 0;
   for (const w of aWords) if (bSet.has(w)) shared += 1;
   return shared / Math.min(aWords.length, bWords.length);
@@ -228,30 +295,44 @@ function memTime(m) {
 
 /**
  * Hydrates raw or legacy memory docs into normalized cortical engram nodes without mutating inputs.
+ * Skips redundant regex classification when cortical fields are already stored on the doc.
  */
 export function hydrateEngrams(memories) {
   if (!Array.isArray(memories)) return [];
   return memories.map((m, idx) => {
     const id = memId(m) || `mem_${idx}`;
-    const cls = classifyHemisphere(m.content, m.category, {
-      explicitHemisphere: HEMISPHERES.includes(m.hemisphere) ? m.hemisphere : '',
-    });
-    const vec = Array.isArray(m.embedding) && m.embedding.length === EMBED_DIM ? m.embedding : embed(m.content || '');
-    const words = keyWords(m.content || '');
+    const hasMeta =
+      HEMISPHERES.includes(m.hemisphere) &&
+      CORTICES.includes(m.cortex) &&
+      Number.isFinite(Number(m.arousal)) &&
+      Number.isFinite(Number(m.valence));
+    const cls = hasMeta
+      ? null
+      : classifyHemisphere(m.content, m.category, {
+          explicitHemisphere: HEMISPHERES.includes(m.hemisphere) ? m.hemisphere : '',
+        });
+    const content = String(m.content || '');
+    const vec = Array.isArray(m.embedding) && m.embedding.length === EMBED_DIM ? m.embedding : embed(content);
+    const words = keyWords(content);
+    const wordSet = new Set(words);
+    const { tokenLen, tf } = buildTokenProfile(content);
     return {
       id,
       raw: m,
-      content: String(m.content || ''),
+      content,
       category: m.category || 'fact',
-      hemisphere: HEMISPHERES.includes(m.hemisphere) ? m.hemisphere : cls.hemisphere,
-      cortex: CORTICES.includes(m.cortex) ? m.cortex : cls.cortex,
+      hemisphere: hasMeta ? m.hemisphere : cls.hemisphere,
+      cortex: hasMeta ? m.cortex : cls.cortex,
       vec,
       words,
+      wordSet,
+      tokenLen,
+      tf,
       salience: Number.isFinite(Number(m.salience)) ? Number(m.salience) : 1.0,
       helpful: Number(m.helpful) || 0,
       stability: Math.max(3, Number(m.stability) || 21),
-      arousal: Number.isFinite(Number(m.arousal)) ? Number(m.arousal) : cls.arousal,
-      valence: Number.isFinite(Number(m.valence)) ? Number(m.valence) : cls.valence,
+      arousal: hasMeta ? Number(m.arousal) : cls.arousal,
+      valence: hasMeta ? Number(m.valence) : cls.valence,
       fires: Number(m.fires) || 0,
       updatedMs: memTime(m),
       lastUsedMs: m.lastStimulatedAt || m.lastUsedAt ? new Date(m.lastStimulatedAt || m.lastUsedAt).getTime() : memTime(m),
@@ -268,6 +349,78 @@ export function hydrateEngrams(memories) {
         : [],
     };
   });
+}
+
+function hydrateAndWirePool(docs) {
+  const engrams = hydrateEngrams(docs);
+  for (const node of engrams) {
+    if (!node.synapses.length && engrams.length > 1) {
+      node.synapses = buildSynapses(node, engrams);
+    }
+  }
+  let totalLen = 0;
+  for (const e of engrams) totalLen += e.tokenLen || 0;
+  return { docs, engrams, avgLen: totalLen / Math.max(1, engrams.length) };
+}
+
+function setCachedPool(userId, docs) {
+  const key = String(userId || '');
+  if (!key) return null;
+  const entry = { at: Date.now(), ...hydrateAndWirePool(docs) };
+  memoryCache.delete(key);
+  memoryCache.set(key, entry);
+  while (memoryCache.size > MEMORY_CACHE_MAX) memoryCache.delete(memoryCache.keys().next().value);
+  return entry;
+}
+
+/** Clears cached memory connectome for one user (or all users when omitted). */
+export function invalidateUserMemoryCache(userId = null) {
+  if (userId == null) memoryCache.clear();
+  else memoryCache.delete(String(userId));
+}
+
+/**
+ * Loads a user's memories with pre-hydrated cortical engrams & BM25 profiles (< 0.01ms on warm hit).
+ * Falls back cleanly to a single lean MongoDB query on cache miss (and bypasses cache when DB is mocked/off).
+ */
+export async function getCachedMemories(userId, { limit = 120 } = {}) {
+  const key = String(userId || '');
+  if (!key) return { docs: [], engrams: [], avgLen: 0 };
+  if (isDbReady()) {
+    const hit = memoryCache.get(key);
+    if (hit && Date.now() - hit.at < MEMORY_CACHE_TTL_MS) return hit;
+  }
+  const docs = await Memory.find({ userId }).sort({ updatedAt: -1 }).limit(limit).lean();
+  return isDbReady() ? setCachedPool(key, docs) : hydrateAndWirePool(docs);
+}
+
+/** Immediately reflects a created/edited memory in the warm cache so the very next turn/tool sees it in 0ms. */
+export function upsertCachedMemory(userId, doc) {
+  const key = String(userId || '');
+  if (!key || !doc || !isDbReady()) return;
+  const hit = memoryCache.get(key);
+  if (!hit) return;
+  const plain = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+  const id = memId(plain);
+  const nextDocs = [plain, ...hit.docs.filter((d) => memId(d) !== id)].slice(0, 120);
+  setCachedPool(key, nextDocs);
+}
+
+/** Immediately removes a deleted memory from the warm cache. */
+export function removeCachedMemory(userId, deletedId) {
+  const key = String(userId || '');
+  if (!key || !isDbReady()) return;
+  const hit = memoryCache.get(key);
+  if (!hit) return;
+  const target = String(deletedId || '');
+  const nextDocs = hit.docs
+    .filter((d) => memId(d) !== target)
+    .map((d) =>
+      Array.isArray(d.synapses)
+        ? { ...d, synapses: d.synapses.filter((s) => String(s?.targetId || '') !== target) }
+        : d,
+    );
+  setCachedPool(key, nextDocs);
 }
 
 function crossesHemisphere(h1, h2) {
@@ -293,7 +446,7 @@ export function buildSynapses(target, pool, { maxLinks = MAX_SYNAPSES } = {}) {
   for (const other of pool) {
     if (!other || other.id === target.id) continue;
     const sim = Math.max(0, cosineSim(target.vec, other.vec));
-    const kw = keywordOverlap(target.words, other.words);
+    const kw = keywordOverlap(target.words, other.words, other.wordSet);
     const aff = 0.65 * sim + 0.35 * kw;
 
     if (
@@ -379,10 +532,23 @@ export function buildSynapses(target, pool, { maxLinks = MAX_SYNAPSES } = {}) {
 export function stimulateMemoryNetwork(
   queryText,
   memories,
-  { now = Date.now(), limit = 40, interpretation = null, screenContext = null, mood = null, mode = 'agent' } = {},
+  { now = Date.now(), limit = 40, interpretation = null, screenContext = null, mood = null, mode = 'agent', prehydrated = null } = {},
 ) {
   const drive = sensoryDrive(queryText, { interpretation, screenContext, mood, mode });
-  if (!Array.isArray(memories) || !memories.length) {
+  const hasPrehydrated = Array.isArray(prehydrated?.engrams);
+  if (!hasPrehydrated && (!Array.isArray(memories) || !memories.length)) {
+    return {
+      ranked: [],
+      left: [],
+      right: [],
+      bilateral: [],
+      callosalBridges: [],
+      stimulatedIds: [],
+      drive,
+      nodes: [],
+    };
+  }
+  if (hasPrehydrated && !prehydrated.engrams.length) {
     return {
       ranked: [],
       left: [],
@@ -395,27 +561,36 @@ export function stimulateMemoryNetwork(
     };
   }
 
-  const engrams = hydrateEngrams(memories);
+  const engrams = hasPrehydrated ? prehydrated.engrams : hydrateEngrams(memories);
   const byId = new Map(engrams.map((e) => [e.id, e]));
 
   // Ensure legacy or newly created un-wired memories still have live connectome edges during stimulation.
-  for (const node of engrams) {
-    if (!node.synapses.length && engrams.length > 1) {
-      node.synapses = buildSynapses(node, engrams);
+  if (!hasPrehydrated) {
+    for (const node of engrams) {
+      if (!node.synapses.length && engrams.length > 1) {
+        node.synapses = buildSynapses(node, engrams);
+      }
     }
   }
 
   const cleanQuery = String(queryText || '').trim();
   const qVec = cleanQuery ? embed(cleanQuery) : null;
-  const bm25 = cleanQuery ? bm25Scores(cleanQuery, engrams.map((e) => e.content)) : engrams.map(() => 0);
+  const qKeywords = cleanQuery ? keyWords(cleanQuery) : [];
+  const bm25 = cleanQuery ? fastBm25(cleanQuery, engrams, prehydrated?.avgLen || 0) : engrams.map(() => 0);
 
-  // Step 1: Direct thalamic sensory stimulation a^(0)
+  // Step 1: Direct thalamic sensory stimulation a^(0) + spontaneous entity/keyword resonance
   const baseAct = new Map();
   const directMetrics = new Map();
   for (let i = 0; i < engrams.length; i += 1) {
     const e = engrams[i];
     const sem = qVec ? Math.max(0, cosineSim(qVec, e.vec)) : 0;
     const lex = bm25[i] || 0;
+    let entityHit = 0;
+    if (qKeywords.length && e.wordSet?.size) {
+      let matched = 0;
+      for (const w of qKeywords) if (e.wordSet.has(w)) matched += 1;
+      if (matched > 0) entityHit = Math.min(1, matched / Math.min(3, qKeywords.length));
+    }
     const ageDays = e.lastUsedMs ? Math.max(0, (now - e.lastUsedMs) / DAY_MS) : 0;
     const retention = Math.exp(-ageDays / e.stability);
     const amygdala = sigmoid((e.salience - 1) + Math.min(2, e.helpful * 0.25) + (e.arousal - 1) * 0.45);
@@ -429,10 +604,13 @@ export function stimulateMemoryNetwork(
       sensory = (0.45 * sem + 0.40 * lex + 0.15 * retention) * 1.04;
     }
 
+    // Direct entity/keyword hits spontaneously fire regardless of hemisphere so specific names, paths,
+    // cities, projects, and explicit user facts immediately activate and trigger Corpus Callosum spread.
+    const spontaneousBoost = entityHit > 0 ? 0.26 * entityHit : 0;
     const ruleBias = e.category === 'instruction' ? (e.valence < 0 ? 0.2 : 0.16) : 0;
-    const a0 = Math.max(0, sensory + drive.affectiveGain * 0.36 * amygdala + ruleBias);
+    const a0 = Math.max(0, sensory + spontaneousBoost + drive.affectiveGain * 0.36 * amygdala + ruleBias);
     baseAct.set(e.id, a0);
-    directMetrics.set(e.id, { sem, lex, retention, amygdala, a0 });
+    directMetrics.set(e.id, { sem, lex, entityHit, retention, amygdala, a0 });
   }
 
   // Step 2: 2-hop damped spreading activation across intra-hemispheric, callosal & inhibitory synapses
@@ -548,30 +726,47 @@ export function stimulateMemoryNetwork(
 
 /**
  * Formats stimulated bi-hemispheric working memory into crisp prompt sections:
- * Left analytical rules/facts, Right holistic preferences/context, and active Corpus Callosum bridges.
+ * Spontaneously fired task engrams, Left analytical rules/facts, Right holistic preferences/context,
+ * and active Corpus Callosum bridges.
  */
 export function formatBrainMemoryPrompt(network) {
   if (!network?.ranked?.length) return '';
   const fmt = (items) =>
     items.map((m) => `- ${m.category === 'instruction' ? '' : `[${m.category}] `}${m.content} (id: ${m._id || m.id})`).join('\n');
 
+  const nodeById = new Map((network.nodes || []).map((n) => [n.id, n]));
   const rules = network.ranked.filter((m) => m.category === 'instruction');
   const nonRules = network.ranked.filter((m) => m.category !== 'instruction');
+  const hot = nonRules
+    .filter((m) => {
+      const n = nodeById.get(memId(m));
+      return n && !n.inhibited && (n.activation >= 0.62 || n.spreadBoost >= 0.08);
+    })
+    .slice(0, 6);
   const leftFacts = nonRules.filter((m) => (m.hemisphere || classifyHemisphere(m.content, m.category).hemisphere) !== 'right');
   const rightCtx = nonRules.filter((m) => (m.hemisphere || classifyHemisphere(m.content, m.category).hemisphere) === 'right');
 
   const sections = [];
+  if (hot.length) {
+    sections.push(
+      '## Spontaneous Recall — Directly relevant memories for this request (apply immediately without extra lookups)',
+      fmt(hot),
+    );
+  }
   if (rules.length) {
+    if (sections.length) sections.push('');
     sections.push(
       '## Left Hemisphere — Rules taught by this user (follow strictly; where two rules disagree, the newer one wins)',
       fmt(rules),
     );
   }
   if (leftFacts.length) {
-    sections.push('', '## Left Hemisphere — Analytical facts & structured context', fmt(leftFacts));
+    if (sections.length) sections.push('');
+    sections.push('## Left Hemisphere — Analytical facts & structured context', fmt(leftFacts));
   }
   if (rightCtx.length) {
-    sections.push('', '## Right Hemisphere — Preferences, style & holistic context', fmt(rightCtx));
+    if (sections.length) sections.push('');
+    sections.push('## Right Hemisphere — Preferences, style & holistic context', fmt(rightCtx));
   }
   if (network.callosalBridges?.length) {
     const bridges = network.callosalBridges
@@ -671,95 +866,127 @@ export function computePlasticityUpdates(memories, stimulatedIds, { outcome = 'p
 
 /**
  * Prepares cortical metadata fields for a new/updated memory document before DB save.
+ * When `userId` has a warm memory cache, also pre-computes outgoing synapses in < 1ms so
+ * Memory.create persists a live-wired engram in a single DB round-trip.
  */
 export function prepareEngramFields(content, category = 'fact', opts = {}) {
   const cls = classifyHemisphere(content, category, opts);
-  return {
+  const fields = {
     hemisphere: cls.hemisphere,
     cortex: cls.cortex,
     embedding: engramVector(content),
     arousal: cls.arousal,
     valence: cls.valence,
   };
+  const key = opts.userId ? String(opts.userId) : '';
+  const hit = key && isDbReady() ? memoryCache.get(key) : null;
+  if (hit?.engrams?.length) {
+    const draftId = opts.existingId ? String(opts.existingId) : '__draft__';
+    const [draft] = hydrateEngrams([
+      {
+        _id: draftId,
+        content,
+        category,
+        ...fields,
+        updatedAt: new Date(),
+      },
+    ]);
+    const synapses = buildSynapses(draft, hit.engrams);
+    fields.synapses = synapses
+      .filter((s) => mongoose.isValidObjectId(s.targetId))
+      .map((s) => ({ ...s, targetId: new mongoose.Types.ObjectId(s.targetId) }));
+  }
+  return fields;
 }
 
 /**
  * Wires a newly created or edited Memory document into the user's bi-hemispheric connectome
  * (both outgoing and reciprocal synapses, including Corpus Callosum bridges & inhibitory rules).
+ * Updates the warm in-memory cache immediately so subsequent calls see the new engram in 0ms.
  * Best-effort: safe no-op when DB is unavailable or during mocked unit tests.
  */
-export async function wireMemoryDoc(userId, doc) {
+export async function wireMemoryDoc(userId, doc, { background = false } = {}) {
   if (!userId || !doc?._id || !isDbReady() || !mongoose.isValidObjectId(doc._id)) return null;
-  try {
-    const all = await Memory.find({ userId }).sort({ updatedAt: -1 }).limit(120).lean();
-    if (!all.length) return null;
-    const engrams = hydrateEngrams(all);
-    const target = engrams.find((e) => e.id === String(doc._id));
-    if (!target) return null;
+  upsertCachedMemory(userId, doc);
+  const run = async () => {
+    try {
+      const pool = await getCachedMemories(userId);
+      const engrams = pool.engrams;
+      if (!engrams.length) return null;
+      const target = engrams.find((e) => e.id === String(doc._id));
+      if (!target) return null;
 
-    const synapses = buildSynapses(target, engrams);
-    const ops = [
-      {
-        updateOne: {
-          filter: { _id: doc._id, userId },
-          update: {
-            $set: {
-              hemisphere: target.hemisphere,
-              cortex: target.cortex,
-              embedding: Array.from(target.vec, (v) => Number(v.toFixed(5))),
-              arousal: target.arousal,
-              valence: target.valence,
-              synapses: synapses
-                .filter((s) => mongoose.isValidObjectId(s.targetId))
-                .map((s) => ({ ...s, targetId: new mongoose.Types.ObjectId(s.targetId) })),
+      const synapses = buildSynapses(target, engrams);
+      const ops = [
+        {
+          updateOne: {
+            filter: { _id: doc._id, userId },
+            update: {
+              $set: {
+                hemisphere: target.hemisphere,
+                cortex: target.cortex,
+                embedding: Array.from(target.vec, (v) => Number(v.toFixed(5))),
+                arousal: target.arousal,
+                valence: target.valence,
+                synapses: synapses
+                  .filter((s) => mongoose.isValidObjectId(s.targetId))
+                  .map((s) => ({ ...s, targetId: new mongoose.Types.ObjectId(s.targetId) })),
+              },
             },
           },
         },
-      },
-    ];
+      ];
 
-    // Reciprocal wiring for excitatory/callosal connections so spreading activation works bidirectionally.
-    for (const s of synapses) {
-      if (s.kind === 'inhibitory' || !mongoose.isValidObjectId(s.targetId)) continue;
-      const peer = engrams.find((e) => e.id === s.targetId);
-      if (!peer) continue;
-      const merged = peer.synapses.filter((p) => p.targetId !== target.id);
-      merged.push({
-        targetId: target.id,
-        weight: s.weight,
-        kind: s.kind,
-        hemisphere: target.hemisphere,
-        coFires: s.coFires || 0,
-      });
-      merged.sort((a, b) => b.weight - a.weight);
-      ops.push({
-        updateOne: {
-          filter: { _id: new mongoose.Types.ObjectId(peer.id), userId },
-          update: {
-            $set: {
-              hemisphere: peer.hemisphere,
-              cortex: peer.cortex,
-              synapses: merged
-                .slice(0, MAX_SYNAPSES)
-                .filter((x) => mongoose.isValidObjectId(x.targetId))
-                .map((x) => ({ ...x, targetId: new mongoose.Types.ObjectId(x.targetId) })),
+      // Reciprocal wiring for excitatory/callosal connections so spreading activation works bidirectionally.
+      for (const s of synapses) {
+        if (s.kind === 'inhibitory' || !mongoose.isValidObjectId(s.targetId)) continue;
+        const peer = engrams.find((e) => e.id === s.targetId);
+        if (!peer) continue;
+        const merged = peer.synapses.filter((p) => p.targetId !== target.id);
+        merged.push({
+          targetId: target.id,
+          weight: s.weight,
+          kind: s.kind,
+          hemisphere: target.hemisphere,
+          coFires: s.coFires || 0,
+        });
+        merged.sort((a, b) => b.weight - a.weight);
+        ops.push({
+          updateOne: {
+            filter: { _id: new mongoose.Types.ObjectId(peer.id), userId },
+            update: {
+              $set: {
+                hemisphere: peer.hemisphere,
+                cortex: peer.cortex,
+                synapses: merged
+                  .slice(0, MAX_SYNAPSES)
+                  .filter((x) => mongoose.isValidObjectId(x.targetId))
+                  .map((x) => ({ ...x, targetId: new mongoose.Types.ObjectId(x.targetId) })),
+              },
             },
           },
-        },
-      });
+        });
+      }
+
+      if (ops.length) await Memory.bulkWrite(ops, { ordered: false });
+      invalidateUserMemoryCache(userId);
+      return synapses;
+    } catch {
+      return null;
     }
-
-    if (ops.length) await Memory.bulkWrite(ops, { ordered: false });
-    return synapses;
-  } catch {
+  };
+  if (background) {
+    run().catch(() => {});
     return null;
   }
+  return run();
 }
 
 /**
  * Removes dangling synaptic links pointing at a deleted memory engram.
  */
 export async function pruneSynapsesTo(userId, deletedId) {
+  removeCachedMemory(userId, deletedId);
   if (!userId || !deletedId || !isDbReady() || !mongoose.isValidObjectId(deletedId)) return;
   try {
     await Memory.updateMany(
@@ -817,7 +1044,10 @@ export async function reinforceStimulatedMemories(
           },
         };
       });
-      if (ops.length) await Memory.bulkWrite(ops, { ordered: false });
+      if (ops.length) {
+        await Memory.bulkWrite(ops, { ordered: false });
+        invalidateUserMemoryCache(userId);
+      }
     }
 
     const inc = {
@@ -844,10 +1074,12 @@ export async function reinforceStimulatedMemories(
 /**
  * Builds the public bi-hemispheric connectome graph & stats for Library and Insights UI.
  */
-export function buildBrainConnectome(memories, cogProfile = null) {
-  const engrams = hydrateEngrams(memories || []);
-  for (const e of engrams) {
-    if (!e.synapses.length && engrams.length > 1) e.synapses = buildSynapses(e, engrams);
+export function buildBrainConnectome(memories, cogProfile = null, { prehydrated = null } = {}) {
+  const engrams = Array.isArray(prehydrated?.engrams) ? prehydrated.engrams : hydrateEngrams(memories || []);
+  if (!Array.isArray(prehydrated?.engrams)) {
+    for (const e of engrams) {
+      if (!e.synapses.length && engrams.length > 1) e.synapses = buildSynapses(e, engrams);
+    }
   }
 
   let leftCount = 0;

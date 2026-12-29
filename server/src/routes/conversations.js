@@ -8,8 +8,10 @@ import { Memory } from '../models/Memory.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, cleanString, escapeRegex, HttpError } from '../utils/validate.js';
 import { reinforceStimulatedMemories } from '../services/brainMemory.js';
+import { invalidateUserHabits } from '../services/habits.js';
 import { modelChoice } from '../services/providers.js';
 import { noteModel } from '../services/modelRecords.js';
+import { invalidateUserOrders } from '../services/recipes.js';
 import { recordCognitionOutcome } from '../services/semanticMemory.js';
 import { cleanEffort, EFFORTS } from '../services/effort.js';
 import { abortConversation, abortUserRuns } from '../services/runs.js';
@@ -110,6 +112,7 @@ conversationsRouter.patch(
     if (![-1, 0, 1].includes(rating)) throw new HttpError(400, 'An answer can be good (1), bad (-1) or neither (0).');
     const before = oid(req.params.id) && (await Message.findOneAndUpdate({ _id: req.params.id, userId: req.user._id, role: 'assistant' }, { rating }).select('rating model kind').lean());
     if (!before) throw new HttpError(404, 'This answer is not saved any more.');
+    invalidateUserOrders(req.user._id);
     noteModel(before.model, { bad: (rating === -1) - (before.rating === -1) }, { kind: before.kind || '' });
     if (rating === -1 && before.rating !== -1 && before.kind && req.user.prefs?.memoryEnabled !== false) {
       recordCognitionOutcome(req.user._id, { kind: before.kind, diag: { user_reject: 1 } }).catch(() => {});
@@ -149,6 +152,8 @@ conversationsRouter.delete(
       Conversation.deleteOne({ ...mine, _id: convo._id }),
       Asset.deleteMany({ ...mine, _id: { $in: sent, $nin: kept } }),
     ]);
+    invalidateUserOrders(req.user._id);
+    invalidateUserHabits(req.user._id);
     res.json({ ok: true });
   }),
 );
@@ -163,6 +168,8 @@ conversationsRouter.delete(
       Conversation.deleteMany({ userId: req.user._id }),
       Asset.deleteMany({ userId: req.user._id }),
     ]);
+    invalidateUserOrders(req.user._id);
+    invalidateUserHabits(req.user._id);
     res.json({ ok: true });
   }),
 );

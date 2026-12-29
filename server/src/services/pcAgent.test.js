@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import mongoose from 'mongoose';
+import { Memory } from '../models/Memory.js';
+import { UserCognition } from '../models/UserCognition.js';
+import { invalidateUserMemoryCache } from './brainMemory.js';
 import { bridgeStatus, cleanEngines, deliverDesktopEvents, deliverDesktopResult, pollForCommand } from './desktopBridge.js';
 import { resolveApproval } from './safetyGate.js';
 import { ANTIGRAVITY_TOP_GEMINI, freePcModel, limitMs, pcModelName, pcPrompt, pcResting, runPcAgent } from './pcAgent.js';
@@ -197,6 +200,48 @@ test('Karjak Live Antigravity top 4 Gemini models sort first, keep friendly name
     assert.equal(sentCmd.model, 'gemini-4-neon');
     assert.deepEqual(sentCmd.images, [{ mimeType: 'image/jpeg', data: 'AAAA' }]);
     assert.match(sentCmd.prompt, /\[Karjak live stage\][\s\S]*live-screen-stream[\s\S]*Submit/);
+  } finally {
+    stop();
+  }
+});
+
+test('Antigravity and OpenCode runs spontaneously inject stimulated bi-hemispheric memories and respect memoryEnabled=false', async (t) => {
+  const prevReady = mongoose.connection.readyState;
+  mongoose.connection.readyState = 1;
+  invalidateUserMemoryCache();
+  t.after(() => {
+    mongoose.connection.readyState = prevReady;
+    invalidateUserMemoryCache();
+  });
+
+  const mems = [
+    { _id: new mongoose.Types.ObjectId(), content: 'My SolarGrid project folder is D:\\Projects\\SolarGrid.', category: 'context', hemisphere: 'right', updatedAt: new Date() },
+    { _id: new mongoose.Types.ObjectId(), content: 'Always format technical answers with crisp bullet points.', category: 'instruction', hemisphere: 'left', updatedAt: new Date() },
+  ];
+  t.mock.method(Memory, 'find', () => ({ sort: () => ({ limit: () => ({ lean: async () => mems }) }), lean: async () => mems }));
+  t.mock.method(Memory, 'bulkWrite', async () => ({}));
+  t.mock.method(UserCognition, 'updateOne', async () => ({}));
+
+  const prompts = [];
+  const stop = fakeBridge('pc6', (cmd) => {
+    if (cmd.action === 'agent') {
+      prompts.push(cmd.prompt);
+      deliverDesktopEvents('pc6', { id: cmd.id, seq: 1, events: [{ type: 'text', text: 'Done.' }] });
+      deliverDesktopResult('pc6', { id: cmd.id, ok: true, stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } });
+    }
+  });
+  try {
+    const userOn = { _id: new mongoose.Types.ObjectId(), prefs: { deviceId: 'pc6', instructions: 'Keep replies concise.' } };
+    await runPcAgent({ user: userOn, mode: 'act', effort: 'medium', model: 'agy:gemini-4-neon', userText: 'Open my SolarGrid project folder' });
+    assert.match(prompts[0], /Keep replies concise\./);
+    assert.match(prompts[0], /Remembered user context/);
+    assert.match(prompts[0], /D:\\Projects\\SolarGrid/);
+    assert.match(prompts[0], /crisp bullet points/);
+
+    const userOff = { _id: new mongoose.Types.ObjectId(), prefs: { deviceId: 'pc6', memoryEnabled: false } };
+    await runPcAgent({ user: userOff, mode: 'act', effort: 'medium', model: 'agy:gemini-4-neon', userText: 'Open my SolarGrid project folder' });
+    assert.doesNotMatch(prompts[1], /Remembered user context/);
+    assert.doesNotMatch(prompts[1], /D:\\Projects\\SolarGrid/);
   } finally {
     stop();
   }

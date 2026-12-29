@@ -1,15 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { Memory } from '../models/Memory.js';
 import {
   buildBrainConnectome,
   buildSynapses,
   classifyHemisphere,
   computePlasticityUpdates,
   formatBrainMemoryPrompt,
+  getCachedMemories,
   hydrateEngrams,
+  invalidateUserMemoryCache,
   isContradictory,
+  removeCachedMemory,
   sensoryDrive,
   stimulateMemoryNetwork,
+  upsertCachedMemory,
 } from './brainMemory.js';
 
 test('classifyHemisphere routes analytical rules Left, holistic taste Right, and hybrid engrams Bilateral', () => {
@@ -209,4 +215,70 @@ test('sensoryDrive responds to both mood.tone and mood.mood', async () => {
   const stressed = sensoryDrive('summarize this', { mood: { mood: 'frustrated' } });
   assert.ok(stressed.affectiveGain > neutral.affectiveGain, 'mood.mood raises affectiveGain');
   assert.ok(stressed.rightDrive > neutral.rightDrive, 'mood.mood activates right/limbic drive');
+});
+
+test('spontaneous entity resonance spikes exact project/folder memories into Spontaneous Recall immediately', () => {
+  const now = Date.parse('2026-12-29T00:00:00Z');
+  const memories = [
+    {
+      _id: 'ctx_folder',
+      content: 'My SolarGrid thesis folder is stored at D:\\Projects\\SolarGrid on my laptop.',
+      category: 'context',
+      hemisphere: 'right',
+      updatedAt: new Date(now - 10 * 86_400_000),
+    },
+    {
+      _id: 'ctx_other',
+      content: 'Enjoys drinking Darjeeling tea every Sunday afternoon.',
+      category: 'context',
+      hemisphere: 'right',
+      updatedAt: new Date(now - 1 * 86_400_000),
+    },
+  ];
+  const net = stimulateMemoryNetwork('open my SolarGrid thesis folder', memories, { now, mode: 'act' });
+  assert.equal(net.ranked[0]._id, 'ctx_folder');
+  const folderNode = net.nodes.find((n) => n.id === 'ctx_folder');
+  const otherNode = net.nodes.find((n) => n.id === 'ctx_other');
+  assert.ok(folderNode.activation > otherNode.activation + 0.25, 'entity-matched memory surges decisively');
+  const prompt = formatBrainMemoryPrompt(net);
+  assert.match(prompt, /## Spontaneous Recall — Directly relevant memories/);
+  assert.match(prompt, /SolarGrid/);
+});
+
+test('warm pre-hydrated memory cache avoids repeat DB scans and reflects instant write-through upserts/deletes', async (t) => {
+  const prevReady = mongoose.connection.readyState;
+  mongoose.connection.readyState = 1;
+  invalidateUserMemoryCache();
+  t.after(() => {
+    mongoose.connection.readyState = prevReady;
+    invalidateUserMemoryCache();
+  });
+
+  const userId = new mongoose.Types.ObjectId();
+  let findCalls = 0;
+  const rows = [
+    { _id: new mongoose.Types.ObjectId(), content: 'Lives in Barasat, West Bengal.', category: 'context', hemisphere: 'right', updatedAt: new Date() },
+  ];
+  const chain = (out) => ({ sort: () => ({ limit: () => ({ lean: async () => out }) }) });
+  t.mock.method(Memory, 'find', () => {
+    findCalls += 1;
+    return chain(rows);
+  });
+
+  const first = await getCachedMemories(userId);
+  const second = await getCachedMemories(userId);
+  assert.equal(findCalls, 1, 'second read hits warm RAM cache with zero DB queries');
+  assert.equal(first, second);
+
+  const addedId = new mongoose.Types.ObjectId();
+  upsertCachedMemory(userId, { _id: addedId, content: 'Always reply concisely in Bengali.', category: 'instruction', updatedAt: new Date() });
+  const afterUpsert = await getCachedMemories(userId);
+  assert.equal(findCalls, 1, 'write-through upsert keeps cache hot without DB reload');
+  assert.equal(afterUpsert.docs.length, 2);
+  assert.ok(afterUpsert.engrams.some((e) => e.id === String(addedId)));
+
+  removeCachedMemory(userId, addedId);
+  const afterDelete = await getCachedMemories(userId);
+  assert.equal(afterDelete.docs.length, 1);
+  assert.equal(findCalls, 1);
 });

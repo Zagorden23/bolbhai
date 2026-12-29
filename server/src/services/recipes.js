@@ -1,7 +1,21 @@
+import { isDbReady } from '../db.js';
 import { Message } from '../models/Message.js';
 import { alike, keyWords } from './habits.js';
 import { soundsUnhappy } from './lessons.js';
 import { cosineSim, embed, understand } from './understand.js';
+
+const ORDERS_CACHE_TTL_MS = 2 * 60_000;
+const ORDERS_CACHE_MAX = 200;
+const ordersCache = new Map(); // "userId|except|limit" -> { at, orders }
+
+export function invalidateUserOrders(userId = null) {
+  if (userId == null) {
+    ordersCache.clear();
+    return;
+  }
+  const prefix = `${userId}|`;
+  for (const k of ordersCache.keys()) if (k.startsWith(prefix)) ordersCache.delete(k);
+}
 
 /* BolBhai learns from every order: what the user meant with it, which way worked and which one did not. Nothing extra is
    stored: all of it is read from the user's own chats, so it is gone when the chat is deleted. */
@@ -139,21 +153,32 @@ export function ordersIn(newestFirst) {
     .filter((o) => o.kind || o.wrong);
 }
 
-/** The orders of this user, newest first. None when they have switched memory off. */
+/** The orders of this user, newest first. None when they have switched memory off. Cached per user for 2 min. */
 export async function pastOrders(user, { exceptConversation = null, limit = LOOK_BACK } = {}) {
   if (user.prefs?.memoryEnabled === false) return [];
+  const key = `${user._id}|${exceptConversation || ''}|${limit}`;
+  if (isDbReady()) {
+    const hit = ordersCache.get(key);
+    if (hit && Date.now() - hit.at < ORDERS_CACHE_TTL_MS) return hit.orders;
+  }
   // Only what is needed: a page that was built can be large, and so can an answer.
   const args = ['target', 'target_label', 'keys', 'url', ...TOLD].map((key) => `blocks.args.${key}`);
   const fields = ['conversationId', 'role', 'model', 'status', 'rating', 'runId', 'attachments.kind', 'blocks.id', 'blocks.name', 'blocks.status', ...args];
   const filter = { userId: user._id };
   if (exceptConversation) filter.conversationId = { $ne: exceptConversation };
-  return ordersIn(
+  const orders = ordersIn(
     await Message.find(filter)
       .sort({ createdAt: -1 })
       .limit(limit)
       .select({ ...Object.fromEntries(fields.map((f) => [f, 1])), content: { $substrCP: ['$content', 0, LONGEST + 1] } })
       .lean(),
   );
+  if (isDbReady()) {
+    ordersCache.delete(key);
+    ordersCache.set(key, { at: Date.now(), orders });
+    while (ordersCache.size > ORDERS_CACHE_MAX) ordersCache.delete(ordersCache.keys().next().value);
+  }
+  return orders;
 }
 
 /**

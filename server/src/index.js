@@ -7,6 +7,7 @@ import { startTraffic, stopTraffic } from './services/traffic.js';
 import { loadRecords } from './services/modelRecords.js';
 import { tryNewModels } from './services/newModels.js';
 import { keepFreeModelsFresh } from './services/providers.js';
+import { baseNet } from './services/understand.js';
 import { log } from './utils/logger.js';
 
 async function connectWithRetry(attempts = 5) {
@@ -31,6 +32,7 @@ async function main() {
   log.info(`MongoDB connected: ${safeUri}`);
 
   const app = createApp();
+  baseNet(); // warm UnderstandNet v3 into RAM at startup so first user turn skips 115ms binary unpack
   const server = app.listen(PORT, '0.0.0.0', () => {
     log.info(`BolBhai listening on http://0.0.0.0:${PORT}`);
   });
