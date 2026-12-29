@@ -117,6 +117,13 @@ test("Auto uses the user's own models only where they allowed it, and never a ve
   assert.deepEqual(used('high', mine.map((m) => ({ ...m, auto: false }))), []);
   assert.deepEqual(used('high', [own('blind', 60, { vision: undefined })], { eyes: true }), []);
   assert.deepEqual(ids(mine[2].id, 'high', { own: mine }), [mine[2].id], 'one the user picks is asked alone');
+  // User's own Google key keeps the same Google ordering (fast+smart gemini-helium before deep-reasoning gemini-4-hydrogen).
+  const ownGoogle = [
+    own('gemini-4-hydrogen', 50, { company: 'google', price: 0 }),
+    own('gemini-helium', 55, { company: 'google', price: 0 }),
+  ];
+  assert.deepEqual(used('medium', ownGoogle), ['gemini-helium', 'gemini-4-hydrogen']);
+  assert.equal(ids('', 'medium', { own: ownGoogle })[0], ownGoogle[1].id);
 });
 
 test('openRouterRest: the free requests of the day or minute and a refused key rest the whole account', () => {
@@ -140,6 +147,13 @@ test("kiloRest: Kilo's own limit rests all its models, a busy company only its o
   assert.deepEqual(kiloRest(401, ''), { ms: 3600_000, account: true });
   assert.deepEqual(kiloRest(404, ''), { ms: 3600_000, account: false });
   assert.deepEqual(kiloRest(400, ''), { ms: 0, account: false });
+  const now = Date.parse('2026-12-29T20:00:00.000Z');
+  assert.deepEqual(
+    kiloRest(422, '{"error":"Provider message: Key limit exceeded (daily limit); resets 2026-12-30T00:00:00.000Z.","error_type":"upstream_error"}', new Headers(), now),
+    { ms: 4 * 3600_000, account: false },
+    'Kilo 422 upstream key limit rests until reset instead of failing every step',
+  );
+  assert.deepEqual(kiloRest(422, '{"error_type":"upstream_error"}', new Headers(), now), { ms: 600_000, account: false });
 });
 
 test('the free models answer without any account or key, and each model is told how to work', async () => {

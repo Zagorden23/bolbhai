@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.7.4';
+const VERSION = '2.7.5';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -182,12 +182,12 @@ public static class BB {
   class Heard {
     readonly MemoryStream all = new MemoryStream();
     readonly Queue<double> lately = new Queue<double>();
-    int still, voiced, lastVoiceByte;
+    int still, voiced, firstVoiceByte = -1, lastVoiceByte;
     public int Pieces;
     public double Level;
     public double Loudest;
     public bool Spoke;
-    public bool Finished { get { return Spoke && still >= 28; } } // silent for 1.4 seconds
+    public bool Finished { get { return Spoke && still >= 17; } } // silent for 850 ms (matches Live Voice)
 
     public void Add(byte[] piece) {
       if (piece == null || piece.Length < 2) return;
@@ -212,17 +212,29 @@ public static class BB {
       }
       // In those first 200 ms nothing counts as a voice: the room is not known yet, and a fan would be taken for speech.
       double gate = Spoke ? Math.Max(38, floor * 1.8) : Math.Max(55, floor * 2.6);
-      if (Pieces > 4 && Level > gate) { voiced++; still = 0; lastVoiceByte = (int)all.Length; } else still++;
-      if (voiced >= 4) Spoke = true;
-      else if (still > 8) voiced = 0; // that was a click or a knock
+      if (Pieces > 4 && Level > gate) {
+        if (firstVoiceByte < 0) firstVoiceByte = Math.Max(0, (int)all.Length - piece.Length);
+        voiced++;
+        still = 0;
+        lastVoiceByte = (int)all.Length;
+      } else still++;
+      if (voiced >= 3) Spoke = true;
+      else if (still > 8) { voiced = 0; if (!Spoke) firstVoiceByte = -1; } // that was a click or a knock
     }
 
-    // The recording, trimmed of long trailing silence and normalized via the 98th percentile (immune to single mouse clicks).
+    // The recording, trimmed of leading/trailing silence (300 ms pre-roll, 250 ms post-roll) and normalized via the 98th percentile.
     public byte[] Wav() {
       var sound = all.ToArray();
-      if (Spoke && lastVoiceByte > 4800) {
-        int keep = Math.Min(sound.Length, lastVoiceByte + 12800);
-        if (keep < sound.Length) Array.Resize(ref sound, keep - (keep % 2));
+      if (Spoke && lastVoiceByte > 3200) {
+        int start = firstVoiceByte > 9600 ? firstVoiceByte - 9600 : 0;
+        start -= start % 2;
+        int end = Math.Min(sound.Length, lastVoiceByte + 8000);
+        end -= end % 2;
+        if (end > start + 3200 && (start > 0 || end < sound.Length)) {
+          var trimmed = new byte[end - start];
+          Buffer.BlockCopy(sound, start, trimmed, 0, trimmed.Length);
+          sound = trimmed;
+        }
       }
       int total = sound.Length / 2;
       if (total > 64) {
@@ -1409,7 +1421,7 @@ public static class BB {
     readonly Forms.RichTextBox said = new Forms.RichTextBox();
     readonly Forms.TextBox line = new Forms.TextBox();
     readonly Forms.Button yes, no, stop, speak, open;
-    readonly Forms.Timer hearing = new Forms.Timer { Interval = 60 };
+    readonly Forms.Timer hearing = new Forms.Timer { Interval = 40 };
     readonly Forms.Panel loud = new Forms.Panel { BackColor = Peach, Visible = false }; // how loud the microphone hears
     public IntPtr Before; // the window that the user was in
     string asked = "";
@@ -1483,14 +1495,19 @@ public static class BB {
 
     static readonly Regex Links = new Regex(@"https?://[^\s()<>]+", RegexOptions.IgnoreCase);
 
-    void Write(string text) {
+    void Write(string text, bool links = true) {
       said.Text = text;
-      foreach (Match link in Links.Matches(said.Text)) {
-        said.Select(link.Index, link.Length);
-        said.SelectionColor = Peach;
-        said.SelectionFont = new Font(said.Font, FontStyle.Underline);
+      if (links) {
+        foreach (Match link in Links.Matches(said.Text)) {
+          said.Select(link.Index, link.Length);
+          said.SelectionColor = Peach;
+          said.SelectionFont = new Font(said.Font, FontStyle.Underline);
+        }
+        said.Select(0, 0);
+      } else {
+        said.Select(said.TextLength, 0);
+        said.ScrollToCaret();
       }
-      said.Select(0, 0);
     }
 
     int S(float n) { return (int)(n * u); }
@@ -1637,6 +1654,12 @@ public static class BB {
       if (what == "voice_ready") { SpeakButton("Speak", false, false); Write(text); return; }
       if (what == "voice_heard") { SpeakButton("Speak", false, false); Given(text); return; }
       if (what == "off" || what == "on") { if (orb.State == "" || orb.State == "off") orb.Set(what == "off" ? "off" : ""); return; }
+      if (what == "stream") {
+        Buttons("work");
+        if (text != "") Write(asked != "" ? "“" + asked + "”\n\n" + text : text, false);
+        orb.Set("work");
+        return;
+      }
       Buttons(what);
       if (what == "ask") yes.Text = word;
       if (text != "") Write(what == "work" && asked != "" ? "“" + asked + "”\n\n" + text : text);
@@ -4091,19 +4114,38 @@ export function createTalk({ server, auth, show, timezone = '', now = Date.now }
         const { error } = await res.json().catch(() => ({}));
         return show('say', error || `BolBhai answered with an error (${res.status}). Please try again.`);
       }
+      let streamedAt = -Infinity;
+      let shownText = '';
+      const pushStream = () => {
+        const live = plainText(parts.at(-1), server);
+        if (!live || live === shownText) return;
+        const t = now();
+        if (shownText && t - streamedAt < 90) return;
+        streamedAt = t;
+        shownText = live;
+        show('stream', live);
+      };
       for await (const e of eventsOf(res)) {
         if (mine !== going) return undefined;
         if (e.type === 'meta') chat.id = e.conversationId;
-        else if (e.type === 'delta') parts[parts.length - 1] += e.text;
-        else if (e.type === 'tool_start') {
+        else if (e.type === 'delta') {
+          parts[parts.length - 1] += e.text;
+          pushStream();
+        } else if (e.type === 'tool_start') {
           if (parts.at(-1).trim()) parts.push('');
+          shownText = '';
+          streamedAt = -Infinity;
           show('work', e.label || 'I am on it…');
         } else if (e.type === 'status') show('work', e.message);
         else if (e.type === 'approval_required') {
           question = e.token;
+          shownText = '';
+          streamedAt = -Infinity;
           show('ask', [e.title, e.detail].filter(Boolean).join('\n\n'), e.done || 'Yes');
         } else if (e.type === 'approval_resolved') {
           question = '';
+          shownText = '';
+          streamedAt = -Infinity;
           show('work', 'I am on it…');
         } else if (e.type === 'error') problem = e.message;
         else if (e.type === 'done') ended = true;
@@ -4129,28 +4171,29 @@ export function createTalk({ server, auth, show, timezone = '', now = Date.now }
     async voice(audio) {
       let text = '';
       let handled = false;
+      const t0 = now();
       try {
         console.log(`  🎙 transcribing voice (${Math.round((String(audio || '').length * 3) / 4096)} KB)…`);
         const res = await post('transcribe', { audio, languages: ['en', 'bn', 'hi'] }, AbortSignal.timeout(95_000)); // the server may try two models
         const said = await res.json().catch(() => ({}));
         if (!res.ok) {
-          console.log(`  ✗ voice transcribe HTTP ${res.status}: ${said.error || ''}`);
+          console.log(`  ✗ voice transcribe HTTP ${res.status} (${now() - t0}ms): ${said.error || ''}`);
           handled = true;
           return show('voice_ready', said.error || `Your words could not be written down (${res.status}). Try again or type below.`);
         }
         text = String(said.text || '').trim().slice(0, 4000);
       } catch (err) {
-        console.log(`  ✗ voice transcribe error: ${err?.message || err}`);
+        console.log(`  ✗ voice transcribe error (${now() - t0}ms): ${err?.message || err}`);
         handled = true;
         return show('voice_ready', 'Could not reach BolBhai to write down your words. Check your connection or type below.');
       } finally {
         if (!handled && !text) show('voice_ready', 'I did not hear any words. Press Speak and say your order, a little closer to the microphone.');
       }
       if (!text) {
-        console.log('  🎙 no speech detected');
+        console.log(`  🎙 no speech detected (${now() - t0}ms)`);
         return undefined;
       }
-      console.log(`  🎙 heard (${text.length} chars)`);
+      console.log(`  🎙 heard (${text.length} chars, ${now() - t0}ms)`);
       handled = true;
       show('voice_heard', text);
       return ask(text);

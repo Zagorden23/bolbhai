@@ -547,6 +547,7 @@ export async function runAgent({
   guardMode = true,
   unattended = false, // Autopilot runs: nobody is watching, so the real desktop is off-limits
   model,
+  preloadedOwn = null,
   history = [],
   userText = '',
   assets = [],
@@ -567,7 +568,7 @@ export async function runAgent({
   const memoryEnabled = user.prefs?.memoryEnabled !== false;
   // Single concurrent pre-flight burst: fetch models, devices, memories, long-term wiki memory, cognition, habits, mood, artifacts & routines together.
   const [rawOwn, devices, past, cognitionProfile, memoryPool, wikiEntries, artifacts, routines, habits, mood] = await Promise.all([
-    ownModels(user._id).catch(() => []),
+    Array.isArray(preloadedOwn) ? Promise.resolve(preloadedOwn) : ownModels(user._id).catch(() => []),
     unattended ? Promise.resolve([]) : listDevices(user).catch(() => []),
     pastOrders(user).catch(() => []),
     memoryEnabled ? loadUserCognition(user._id) : Promise.resolve(null),

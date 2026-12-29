@@ -131,7 +131,8 @@ async function answer(req, res, run) {
   const pcOff = isPcModel(choice) && (!pcReady(req.user) || pcResting(req.user, choice));
   const eyes = Boolean(inlineFrame) || assets.some((a) => /^image\//.test(a.mime));
   const work = effort === 'auto' ? autoEffort({ mode, text: message, attachments: files.length }) : effort;
-  const best = resolveModel(pcOff ? '' : choice, work, { key: openRouterKey(req.user), eyes, own: await ownModels(req.user._id) });
+  const own = await ownModels(req.user._id);
+  const best = resolveModel(pcOff ? '' : choice, work, { key: openRouterKey(req.user), eyes, own });
   // Auto also knows the free OpenCode models on the user's computer. OpenCode cannot use BolBhai's own tools and needs
   // some seconds to start, so it only answers in Chat and Research, when it is smarter than BolBhai's own choice for
   // work that is not easy and needs no finder tools. Otherwise it steps in when nothing else is left.
@@ -207,8 +208,7 @@ async function answer(req, res, run) {
   // Looks at the same time whether this message corrects something, with the AI that the user chose for this chat.
   const lesson = pcModel
     ? Promise.resolve('')
-    : ownModels(req.user._id)
-        .then((own) => lessonIn({ user: req.user, said: message, marked: last?.rating === -1, before: history.filter((m) => m.role === 'user').map((m) => m.content), model: pcOff ? '' : choice, key: openRouterKey(req.user), own }))
+    : lessonIn({ user: req.user, said: message, marked: last?.rating === -1, before: history.filter((m) => m.role === 'user').map((m) => m.content), model: pcOff ? '' : choice, key: openRouterKey(req.user), own })
         .catch((err) => log.warn('No lesson from this message', err?.message));
 
   // --- SSE stream begins. A dropped connection only stops the watching, not the run (services/runs.js). ---
@@ -245,6 +245,7 @@ async function answer(req, res, run) {
         effort,
         guardMode,
         model: pcOff ? '' : choice,
+        preloadedOwn: own,
         history,
         userText: message,
         assets: files,
@@ -337,7 +338,7 @@ async function answer(req, res, run) {
         // Stopped by a newer message: that one is saved already, and this belongs before it.
         ...(result.status === 'stopped' && { createdAt: new Date(userMessage.createdAt.getTime() + 1) }),
       });
-      invalidateUserOrders(req.user._id);
+      if (soundsUnhappy(message) || blocks.some((b) => b.type === 'tool')) invalidateUserOrders(req.user._id);
 
       const newTitle =
         !convo.title || convo.title === 'New chat' || convo.title === 'Untitled'

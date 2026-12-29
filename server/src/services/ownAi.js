@@ -1,3 +1,4 @@
+import { isDbReady } from '../db.js';
 import { AiAccount } from '../models/AiAccount.js';
 import { cleanString, HttpError } from '../utils/validate.js';
 import { log } from '../utils/logger.js';
@@ -32,6 +33,14 @@ const MAX_ACCOUNTS = 10;
 const MAX_MODELS = 600;
 const MAX_ANSWER_BYTES = 50_000_000;
 const DAY_MS = 24 * 3600_000;
+const OWN_CACHE_TTL_MS = 2 * 60_000;
+const OWN_CACHE_MAX = 200;
+const ownCache = new Map(); // userId -> { at, models }
+
+export function invalidateOwnModels(userId = null) {
+  if (userId == null) ownCache.clear();
+  else ownCache.delete(String(userId));
+}
 
 /**
  * fetch() for an address a user may have typed in: public https only (cleanBaseUrl), no redirects, no endless answers.
@@ -151,11 +160,13 @@ export async function addAccount(userId, body = {}) {
   const known = await AiAccount.exists({ userId, baseUrl });
   if (!known && (await AiAccount.countDocuments({ userId })) >= MAX_ACCOUNTS) throw new HttpError(400, `You can add up to ${MAX_ACCOUNTS} accounts. Remove one first.`);
   const models = await readModels({ company: company.id, name, baseUrl }, key);
-  return AiAccount.findOneAndUpdate(
+  const saved = await AiAccount.findOneAndUpdate(
     { userId, baseUrl },
     { $set: { company: company.id, name, key: seal(key), models, modelsAt: new Date(), auto: body.auto === true } },
     { upsert: true, returnDocument: 'after' },
   );
+  invalidateOwnModels(userId);
+  return saved;
 }
 
 /** Companies add and end models all the time, so the list is read again once a day, without anybody waiting for it. */
@@ -163,6 +174,7 @@ async function refresh(account) {
   await AiAccount.updateOne({ _id: account._id }, { $set: { modelsAt: new Date() } });
   const models = await readModels(account, unseal(account.key));
   await AiAccount.updateOne({ _id: account._id }, { $set: { models } });
+  invalidateOwnModels(account.userId);
 }
 
 const accountsOf = (userId) => AiAccount.find({ userId }).sort({ createdAt: 1 });
@@ -189,7 +201,12 @@ export async function ownGoogleKey(userId) {
 
 /** The same models ready to be asked (services/providers.js). Holds the key: never send this to a browser. */
 export async function ownModels(userId) {
-  return (await accountsOf(userId)).flatMap((a) => {
+  const key = String(userId || '');
+  if (isDbReady() && key) {
+    const hit = ownCache.get(key);
+    if (hit && Date.now() - hit.at < OWN_CACHE_TTL_MS) return hit.models;
+  }
+  const models = (await accountsOf(userId)).flatMap((a) => {
     let apiKey;
     try {
       apiKey = unseal(a.key);
@@ -219,4 +236,10 @@ export async function ownModels(userId) {
       };
     });
   });
+  if (isDbReady() && key) {
+    ownCache.delete(key);
+    ownCache.set(key, { at: Date.now(), models });
+    while (ownCache.size > OWN_CACHE_MAX) ownCache.delete(ownCache.keys().next().value);
+  }
+  return models;
 }

@@ -1493,9 +1493,11 @@ test('the round window: an order goes to BolBhai, its steps, questions and answe
   assert.deepEqual(sent[0], { route: 'ask', auth: 'Bridge t', message: 'open my notes', timezone: 'Asia/Kolkata' });
   assert.deepEqual(shown, [
     ['work', 'I am on it…'],
+    ['stream', 'I look.'],
     ['work', 'Looking for files'],
     ['ask', 'Open notes.pdf\n\nIt is in Documents.', 'Yes'],
     ['work', 'I am on it…'],
+    ['stream', 'Here is notes.pdf (https://bolbhai.test/api/f/1).'],
     ['say', 'Here is notes.pdf (https://bolbhai.test/api/f/1).'],
   ]);
   assert.equal(talk.page(), 'https://bolbhai.test/app/c/c1');

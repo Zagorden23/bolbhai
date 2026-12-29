@@ -326,10 +326,16 @@ export function openRouterRest(status, raw, headers = new Headers(), now = Date.
  * The same for Kilo. Its own limit (per internet address or per key) rests all its models. A 429 that comes from the
  * company behind one model only means that this model is busy.
  */
-export function kiloRest(status, raw, headers = new Headers()) {
+export function kiloRest(status, raw, headers = new Headers(), now = Date.now()) {
   const wait = (Number(headers.get('retry-after')) || 0) * 1000;
   if (status === 401 || status === 402) return { ms: 60 * 60_000, account: true };
-  if (status !== 429) return { ms: cooldownMs(status, raw), account: false };
+  if (status === 422 && /upstream_error|limit exceeded|daily limit|quota/i.test(raw)) {
+    const reset = /resets\s+(\d{4}-\d{2}-\d{2}T[\d:.]+Z)/i.exec(raw);
+    const until = reset ? Date.parse(reset[1]) - now : 0;
+    const ms = until > 0 ? Math.min(until, 24 * 3600_000) : 10 * 60_000;
+    return { ms: Math.max(ms, BUSY_REST_MS), account: false };
+  }
+  if (status !== 429) return { ms: cooldownMs(status, raw, now), account: false };
   if (/PROMOTION_MODEL_LIMIT_REACHED|"error_type":\s*"rate_limit_exceeded"/i.test(raw)) return { ms: Math.min(Math.max(wait, 10 * 60_000), 3600_000), account: true };
   return { ms: Math.min(Math.max(wait, 30_000), 3600_000), account: false };
 }
@@ -356,6 +362,7 @@ function autoOrder(effort, eyes, kind = '') {
     if (m.provider === 'own') return effort === 'medium' ? 0 : 2;
     return 1;
   };
+  const isGoogle = (m) => m.provider === 'google' || m.company === 'google';
   const score = (m) => (m.score || 0) * standing(m.id, kind);
   return (a, b) => {
     const spare = Boolean(a.spare) - Boolean(b.spare);
@@ -365,8 +372,8 @@ function autoOrder(effort, eyes, kind = '') {
     if (!enough) return score(b) - score(a) || turn(a) - turn(b) || cheaper;
     const fits = (score(b) >= enough) - (score(a) >= enough);
     if (fits) return fits;
-    if (score(a) < enough || (a.provider === 'google' && b.provider === 'google')) return score(b) - score(a); // Google's smartest is also its quickest
-    return turn(a) - turn(b) || score(a) - score(b) || cheaper;
+    if (score(a) < enough) return score(b) - score(a);
+    return turn(a) - turn(b) || (isGoogle(a) && isGoogle(b) ? score(b) - score(a) : score(a) - score(b)) || cheaper; // Google's smartest is also its quickest
   };
 }
 

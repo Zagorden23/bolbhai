@@ -284,9 +284,12 @@ bridgeRouter.post(
   asyncHandler(async (req, res, next) => {
     const { message, conversationId, runId, timezone } = req.body || {};
     if (typeof message !== 'string' || !message.trim() || message.length > 4000) throw new HttpError(400, 'Write what Karjak should do, in at most 4,000 characters.');
-    await selectDevice({ _id: req.bridgeUserId }, req.deviceId);
     req.user = await User.findById(req.bridgeUserId);
     if (!req.user) throw new HttpError(401, 'Account not found.');
+    if (req.user.prefs?.computerMode !== 'physical' || req.user.prefs?.deviceId !== req.deviceId) {
+      await selectDevice(req.user, req.deviceId);
+      req.user.prefs = { ...(req.user.prefs?.toObject?.() || req.user.prefs || {}), computerMode: 'physical', deviceId: req.deviceId };
+    }
     req.body = { message, conversationId, runId, timezone, mode: 'agent', guardMode: true, device: { kind: 'computer' } };
     return takeMessage(req, res, next);
   }),

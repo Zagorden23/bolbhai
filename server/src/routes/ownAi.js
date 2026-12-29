@@ -4,7 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { requireAuth } from '../middleware/auth.js';
 import { AiAccount } from '../models/AiAccount.js';
 import { User } from '../models/User.js';
-import { addAccount, COMPANIES } from '../services/ownAi.js';
+import { addAccount, COMPANIES, invalidateOwnModels } from '../services/ownAi.js';
 import { asyncHandler, HttpError } from '../utils/validate.js';
 
 export const ownAiRouter = Router();
@@ -37,6 +37,7 @@ ownAiRouter.patch(
     const id = mongoose.isValidObjectId(req.params.id) ? req.params.id : null;
     const account = id && (await AiAccount.findOneAndUpdate({ _id: id, userId: req.user._id }, { $set: { auto: req.body?.auto === true } }, { returnDocument: 'after' }));
     if (!account) throw new HttpError(404, 'That account is not here any more.');
+    invalidateOwnModels(req.user._id);
     res.json({ account: account.toPublic() });
   }),
 );
@@ -47,6 +48,7 @@ ownAiRouter.delete(
     const id = mongoose.isValidObjectId(req.params.id) ? req.params.id : null;
     const gone = id && (await AiAccount.findOneAndDelete({ _id: id, userId: req.user._id }));
     if (!gone) throw new HttpError(404, 'That account is not here any more.');
+    invalidateOwnModels(req.user._id);
     await User.updateOne({ _id: req.user._id, 'prefs.defaultModel': new RegExp(`^own:${gone._id}/`) }, { $set: { 'prefs.defaultModel': '' } });
     res.json({ ok: true });
   }),
