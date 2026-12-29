@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.7.0';
+const VERSION = '2.7.1';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -1210,7 +1210,7 @@ public static class BB {
         }
         using (var p = new Pen(Color.FromArgb(225, 240, 249, 253), 1.8f * u)) g.DrawEllipse(p, RectangleF.Inflate(disc, -1 * u, -1 * u));
         // The middle says whether Karjak can act: grass green, or tomato red without a connection.
-        float core = disc.Width * 0.34f;
+        float core = disc.Width * 0.21f;
         using (var middle = new GraphicsPath()) {
           middle.AddEllipse(mx - core, my - core, 2 * core, 2 * core);
           using (var b = new PathGradientBrush(middle) { CenterPoint = new PointF(mx - core * 0.25f, my - core * 0.3f), CenterColor = off ? Color.FromArgb(255, 143, 118) : Color.FromArgb(139, 212, 70), SurroundColors = new[] { off ? Color.FromArgb(205, 52, 28) : Color.FromArgb(38, 120, 28) } }) g.FillPath(b, middle);
@@ -1218,10 +1218,10 @@ public static class BB {
         }
         if (State == "work") using (var p = new Pen(Color.White, 3 * u) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(p, mx - core - 3 * u, my - core - 3 * u, 2 * core + 6 * u, 2 * core + 6 * u, angle * 3, 90);
         var centred = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        using (var font = new Font("Georgia", 23 * u, FontStyle.Bold | FontStyle.Italic, GraphicsUnit.Pixel)) {
+        using (var font = new Font("Georgia", 16 * u, FontStyle.Bold | FontStyle.Italic, GraphicsUnit.Pixel)) {
           var box = new RectangleF(mx - 20 * u, my - 20 * u, 40 * u, 41 * u);
           using (var b = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.DrawString("K", font, b, new RectangleF(box.X + u, box.Y + u, box.Width, box.Height), centred);
-          using (var b = new SolidBrush(Color.White)) g.DrawString("K", font, b, box, centred);
+          using (var b = new SolidBrush(Color.FromArgb(255, 200, 0))) g.DrawString("K", font, b, box, centred); // deep yellow
         }
         if (State == "ask" || State == "new" || off) { // a sign too, for whoever does not see the difference between green and red
           var dot = new RectangleF(side - 25 * u, 1 * u, 22 * u, 22 * u);
