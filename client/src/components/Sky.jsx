@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useScene } from '../lib/useScene.js';
+import { isMobilePerformanceMode } from '../lib/viewport.js';
 
 /** The 3D night sky behind every page. It turns to a new view when the page changes, and dims behind an open chat. */
 export default function Sky() {
@@ -8,7 +9,9 @@ export default function Sky() {
   const host = useScene(() => import('../lib/sky.js').then(({ mountSky }) => mountSky), pathname);
 
   // Under 16 frames a second, three seconds in a row: this device is too slow for a moving background (.is-slow in 01-base.css).
+  // Skipped on mobile phones where 3D WebGL is already disabled, avoiding an idle rAF loop burning phone battery.
   useEffect(() => {
+    if (isMobilePerformanceMode()) return undefined;
     let from = performance.now();
     let frames = 0;
     let slow = 0;

@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/jetbrains-mono';
 import './styles.css';
 import App from './App.jsx';
+import { syncVisualViewport } from './lib/viewport.js';
+
+syncVisualViewport();
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

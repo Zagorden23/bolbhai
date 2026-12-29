@@ -1,8 +1,11 @@
 import { useEffect, useRef } from 'react';
+import { isMobilePerformanceMode } from './viewport.js';
 
 /**
  * Runs a 3D scene inside the element that gets the returned ref.
  * `load` resolves to a mount(element) function, so three.js downloads only when a scene is on the page.
+ * Skipped on phones/mobile touch devices so mobile Safari & Chrome stay locked at 60/120fps without
+ * downloading three.js or starving mobile GPU/WebGL contexts (CSS/SVG fallback renders cleanly).
  * `value` goes to the scene's set() now and on every change.
  */
 export function useScene(load, value) {
@@ -12,6 +15,7 @@ export function useScene(load, value) {
   latest.current = value;
 
   useEffect(() => {
+    if (isMobilePerformanceMode()) return undefined;
     let alive = true;
     load()
       .then((mount) => {

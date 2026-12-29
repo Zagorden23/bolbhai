@@ -1,0 +1,613 @@
+/* ==========================================================================
+   iOS & Android Mobile Fluency, Performance & Screen-Fit Layer
+   Imported LAST in styles.css so no desktop skin layer overrides mobile rules.
+   ========================================================================== */
+
+/* ---- Shared structural helpers (desktop + mobile) -------------------- */
+
+.shell-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mobile-topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.mobile-bottom-nav,
+.sd-mobile-switch,
+.model-menu-backdrop,
+.model-menu-handle {
+  display: none;
+}
+
+.pref-city-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+  padding-left: 42px;
+}
+
+.pref-city-row .input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+/* Real VisualViewport height (tracks iOS Safari & Android Chrome soft keyboard) */
+:root {
+  --screen-h: calc(var(--vvh, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+}
+
+.shell {
+  height: var(--vvh, 100vh);
+  height: var(--vvh, 100dvh);
+}
+
+/* Eliminate accidental horizontal overflow from wide markdown/cards everywhere */
+.block-text,
+.msg-assistant-body,
+.msg-user-inner,
+.tool-card,
+.found-weather,
+.md {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.md pre,
+.md table {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ---- Touch devices & mobile GPU fluency ------------------------------ */
+
+@media (max-width: 900px), (hover: none) and (pointer: coarse) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+    scroll-behavior: auto;
+  }
+
+  /* background-attachment: fixed causes full-screen repaint stutter on iOS Safari & Android Chrome */
+  body {
+    background-attachment: scroll !important;
+  }
+
+  /* Remove full-screen feTurbulence SVG grain overlay on mobile GPUs */
+  body::after {
+    display: none !important;
+  }
+
+  /* Replace infinite 88px blur & conic-swirl animations with calm, zero-cost static cocoa depth */
+  .sky-blob {
+    animation: none !important;
+    filter: none !important;
+    will-change: auto !important;
+    opacity: 0.24 !important;
+  }
+
+  .sky-swirl {
+    display: none !important;
+  }
+
+  .sky-cream {
+    animation: none !important;
+    mix-blend-mode: normal !important;
+    opacity: 0.22 !important;
+  }
+
+  .hero-copy::before,
+  .page-head-copy::before,
+  .welcome::before {
+    filter: none !important;
+    opacity: 0.65;
+  }
+
+  /* Remove 3D perspective page-arrival & card swing-up animations that stall mobile frame pacing */
+  .page-inner,
+  .sd-grid,
+  .auth-art,
+  .auth-main,
+  .auto-stat,
+  .lib-stat,
+  .auto-card,
+  .lib-card,
+  .template-card,
+  .suggest-card,
+  .settings-card,
+  .msg {
+    animation: none !important;
+  }
+
+  /* Strip stacked backdrop-filter blurs on mobile scrolling/chrome; keep clean high-contrast surfaces */
+  .mobile-topbar,
+  .sidebar,
+  .sidebar-backdrop,
+  .ws-head,
+  .ws-panel-backdrop,
+  .sd-topbar,
+  .sd-capsule-bar,
+  .sd-approval-pill,
+  .input,
+  .search-field,
+  .side-search,
+  .filter-chip,
+  .auto-tip,
+  .eyebrow,
+  .toast,
+  .landing-nav {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .mobile-topbar,
+  .ws-head,
+  .sd-topbar {
+    background: rgba(21, 13, 10, 0.97) !important;
+  }
+
+  .sidebar {
+    background: #170f0b !important;
+  }
+
+  .sidebar-backdrop,
+  .ws-panel-backdrop {
+    background: rgba(8, 4, 3, 0.68) !important;
+  }
+
+  /* Fast, isolated native momentum scrolling in every scrollable pane */
+  .ws-messages,
+  .ws-welcome-scroll,
+  .sd-dock-body,
+  .convo-list,
+  .page,
+  .modal-body,
+  .model-menu,
+  .palette-list {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+
+  /* Remove 300ms tap delay & native grey highlight flash */
+  a,
+  button,
+  input,
+  textarea,
+  select,
+  [role='button'],
+  [role='tab'],
+  [role='option'] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* ---- <= 900px : Mobile App Shell, Bottom Nav & Karjak Live Fit ------- */
+
+@media (max-width: 900px) {
+  /* Bottom nav owns the bottom safe area; avoid double padding under iPhone home bar */
+  .shell {
+    padding-bottom: 0;
+  }
+
+  .mobile-topbar {
+    min-height: 48px;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--atelier-border, var(--line));
+  }
+
+  .mobile-topbar .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* Native iOS / Android bottom tab bar */
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    flex: 0 0 auto;
+    border-top: 1px solid var(--atelier-border, var(--line));
+    background: #160e0a;
+    padding: 4px 4px calc(5px + env(safe-area-inset-bottom, 0px));
+    z-index: 35;
+  }
+
+  .mobile-bottom-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 44px;
+    padding: 4px 2px;
+    border-radius: 10px;
+    color: var(--text-4);
+    text-decoration: none;
+    font-family: var(--font-ui, inherit);
+    font-size: 10.5px;
+    font-weight: 550;
+    letter-spacing: 0.01em;
+    transition: color 0.14s ease, background 0.14s ease;
+  }
+
+  .mobile-bottom-item.is-active {
+    color: var(--amber-2);
+    background: rgba(var(--amber-rgb), 0.12);
+  }
+
+  .mobile-bottom-item.is-active svg {
+    color: var(--amber);
+  }
+
+  .mobile-bottom-item:active {
+    transform: scale(0.96);
+  }
+
+  /* Hide bottom nav while soft keyboard is open so typing area gets full height */
+  html.kb-open .mobile-bottom-nav {
+    display: none !important;
+  }
+
+  html.kb-open .composer-hint,
+  html.kb-open .sd-composer-foot {
+    display: none !important;
+  }
+
+  /* Insights 2-column grid stacks cleanly on phones */
+  .insight-pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  /* ---- Karjak Live: single-row control strip + zero nested scroll traps ---- */
+  .sd-page {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+    overflow: hidden;
+  }
+
+  .sd-topbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding: 7px 10px;
+    gap: 7px;
+    justify-content: flex-start;
+  }
+
+  .sd-topbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .sd-topbar-left,
+  .sd-topbar-right {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 6px;
+  }
+
+  /* Mobile topbar already shows "Karjak Live" — drop duplicate desktop title to reclaim 140px+ */
+  .sd-title-group {
+    display: none;
+  }
+
+  .sd-topbar .btn-sm {
+    height: 34px;
+    padding: 0 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .sd-topbar .sd-seg {
+    flex-shrink: 0;
+  }
+
+  .sd-topbar .sd-seg button {
+    height: 30px;
+    white-space: nowrap;
+  }
+
+  /* Clean 2-tab mobile view switcher (Live & Chat vs Stage & Devices) */
+  .sd-mobile-switch {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--atelier-border, var(--line));
+    background: #18100c;
+    flex-shrink: 0;
+  }
+
+  .sd-mobile-switch button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: rgba(248, 241, 237, 0.03);
+    color: var(--text-3);
+    font-family: var(--font-ui, inherit);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .sd-mobile-switch button.is-active {
+    background: rgba(var(--amber-rgb), 0.16);
+    border-color: rgba(var(--amber-rgb), 0.34);
+    color: var(--amber-2);
+  }
+
+  /* Single active pane fits the exact phone height with ONE clean scroll container */
+  .sd-grid {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .sd-grid.is-mobile-dock .sd-stage-col {
+    display: none;
+  }
+
+  .sd-grid.is-mobile-dock .sd-dock-col {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .sd-grid.is-mobile-stage .sd-dock-col {
+    display: none;
+  }
+
+  .sd-grid.is-mobile-stage .sd-stage-col {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+    padding: 10px;
+    gap: 10px;
+    border-bottom: 0;
+  }
+
+  .sd-stage-frame {
+    min-height: 260px;
+  }
+
+  /* When a live desktop screen is active on mobile, show compact pinned screen above dock */
+  .sd-page.has-screen .sd-mobile-switch {
+    display: none;
+  }
+
+  .sd-page.has-screen .sd-grid.is-mobile-dock .sd-stage-col,
+  .sd-page.has-screen .sd-grid.is-mobile-stage .sd-dock-col {
+    display: flex;
+  }
+
+  .sd-page.has-screen .sd-stage-col {
+    flex: 0 0 auto;
+    overflow: visible;
+    padding: 8px 10px;
+  }
+
+  .sd-page.has-screen .sd-stage-toolbar {
+    padding: 0;
+  }
+
+  .sd-page.has-screen .sd-screen {
+    max-height: 32dvh;
+  }
+
+  .sd-page.has-screen .sd-dock-col {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .sd-page.has-screen .sd-dock-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .sd-dock-tabs {
+    padding: 6px 8px;
+  }
+
+  .sd-dock-tabs button {
+    min-height: 36px;
+  }
+
+  .sd-dock-body {
+    padding: 12px 10px;
+  }
+
+  .sd-composer {
+    padding: 8px 10px;
+  }
+
+  .orrery-dock,
+  .orrery-welcome {
+    width: 84px;
+    margin: 0 auto 4px;
+  }
+
+  .orrery-stage {
+    width: 96px;
+    margin: 0 auto;
+  }
+
+  .sd-stage-empty {
+    padding: 18px 14px;
+    gap: 10px;
+  }
+
+  .sd-stage-empty h2 {
+    font-size: 17px;
+  }
+}
+
+/* ---- <= 640px : Native Bottom-Sheet Pickers & Phone Compaction ------- */
+
+@media (max-width: 640px) {
+  /* Model & Effort pickers open as a thumb-friendly bottom sheet (never clips or gets stuck on iOS) */
+  .model-menu-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 895;
+    background: rgba(8, 4, 3, 0.62);
+  }
+
+  .model-menu {
+    top: auto !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: min(74dvh, calc(var(--vvh, 100dvh) - 68px)) !important;
+    border-radius: 20px 20px 0 0;
+    border-bottom: 0;
+    border-left: 0;
+    border-right: 0;
+    padding: 6px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+    animation: sheetUp 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .model-menu-handle {
+    display: block;
+    width: 38px;
+    height: 4px;
+    border-radius: 99px;
+    background: rgba(248, 241, 237, 0.24);
+    margin: 2px auto 8px;
+  }
+
+  .model-option {
+    min-height: 46px;
+    padding: 10px 10px;
+  }
+
+  /* Compact workspace chat header so messages & composer fit comfortably */
+  .ws-head {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .ws-title {
+    font-size: 16px;
+  }
+
+  .ws-messages {
+    padding: 14px 10px 12px;
+  }
+
+  .ws-messages-inner {
+    gap: 16px;
+  }
+
+  .msg-user-inner {
+    max-width: 90%;
+  }
+
+  .composer-wrap {
+    padding: 6px 8px 8px;
+  }
+
+  .composer-tools .icon-btn,
+  .send-btn {
+    min-width: 38px;
+    min-height: 38px;
+  }
+
+  /* Settings manual town pin row fits cleanly edge-to-edge on narrow screens */
+  .pref-city-row {
+    padding-left: 0;
+    flex-wrap: wrap;
+  }
+
+  .pref-city-row .input {
+    flex: 1 1 180px;
+    height: 40px;
+  }
+
+  .pref-city-row .btn {
+    height: 40px;
+  }
+
+  /* Floating Voice Capsule fits phone width cleanly when opened via voice talk */
+  .sd-capsule {
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    left: 8px !important;
+    right: 8px;
+    width: calc(100vw - 16px);
+  }
+
+  .sd-capsule-bar {
+    flex-wrap: wrap;
+    border-radius: 18px;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .sd-cap-form {
+    flex: 1 1 100%;
+    order: 10;
+  }
+
+  .sd-cap-docks {
+    display: none;
+  }
+
+  /* BrainMap SVG scales smoothly inside phone width */
+  .brain-svg,
+  .brain-map svg {
+    max-width: 100%;
+    height: auto;
+  }
+}
+
+@media (max-width: 520px) {
+  .sd-kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .weather-days {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@keyframes sheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

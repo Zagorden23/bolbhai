@@ -248,8 +248,9 @@ export default function KarjakStudio() {
   const [nowClock, setNowClock] = useState(() => new Date());
   const [dockTab, setDockTab] = useState('live');
 
-  // Stage state: 'sandbox' | 'screen'
+  // Stage state: 'sandbox' | 'screen' | 'desktop'
   const [stageSource, setStageSource] = useState(location.state?.stage || 'sandbox');
+  const [mobilePane, setMobilePane] = useState(location.state?.stage === 'desktop' ? 'stage' : 'dock');
   const [visionHeld, setVisionHeld] = useState(blindfold.on);
   const [screenActive, setScreenActive] = useState(false);
   const [screenKind, setScreenKind] = useState('screen'); // 'screen' or 'camera'
@@ -1095,7 +1096,29 @@ export default function KarjakStudio() {
         </div>
       </header>
 
-      <div className="sd-grid">
+      <div className="sd-mobile-switch" role="tablist" aria-label="Karjak mobile view">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobilePane === 'dock'}
+          className={cn(mobilePane === 'dock' && 'is-active')}
+          onClick={() => setMobilePane('dock')}
+        >
+          <Zap size={14} /> Live &amp; Chat
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobilePane === 'stage'}
+          className={cn(mobilePane === 'stage' && 'is-active')}
+          onClick={() => setMobilePane('stage')}
+        >
+          <AppWindow size={14} /> Stage &amp; Devices
+          {screenActive || desktopReady ? <span className="sd-desktop-dot is-on" aria-hidden="true" /> : null}
+        </button>
+      </div>
+
+      <div className={cn('sd-grid', mobilePane === 'stage' ? 'is-mobile-stage' : 'is-mobile-dock')}>
         {/* LEFT: LIVE KARJAK STAGE */}
         <section className="sd-stage-col">
           <div className="sd-stage-toolbar">

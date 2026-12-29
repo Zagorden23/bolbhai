@@ -31,8 +31,19 @@ function PickerMenu({ label, sub, glyph, title, head, headNote, foot, disabled, 
       const btn = btnRef.current;
       const menu = menuRef.current;
       if (!btn || !menu || e?.target === menu) return;
-      const r = btn.getBoundingClientRect();
       const vw = window.innerWidth;
+      // On phones (<= 640px), CSS presents .model-menu as a full-width bottom sheet.
+      if (vw <= 640) {
+        menu.style.width = '';
+        menu.style.left = '';
+        menu.style.top = '';
+        menu.style.bottom = '';
+        menu.style.maxHeight = '';
+        menu.style.transformOrigin = 'bottom center';
+        menu.style.visibility = 'visible';
+        return;
+      }
+      const r = btn.getBoundingClientRect();
       const vh = window.innerHeight;
       const PAD = 10;
       const GAP = 8;
@@ -75,10 +86,10 @@ function PickerMenu({ label, sub, glyph, title, head, headNote, foot, disabled, 
       e.stopPropagation(); // closing a menu is not the first half of the Esc x2 emergency stop
       setOpen(false);
     };
-    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('pointerdown', onDoc);
     document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('pointerdown', onDoc);
       document.removeEventListener('keydown', onKey);
     };
   }, [open, setOpen]);
@@ -109,14 +120,18 @@ function PickerMenu({ label, sub, glyph, title, head, headNote, foot, disabled, 
       </button>
       {open
         ? createPortal(
-            <div ref={menuRef} className="model-menu" role="listbox" aria-label={title} style={{ visibility: 'hidden' }}>
-              <div className="model-menu-head">
-                <span>{head}</span>
-                <em>{headNote}</em>
+            <>
+              <div className="model-menu-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />
+              <div ref={menuRef} className="model-menu" role="listbox" aria-label={title} style={{ visibility: 'hidden' }}>
+                <div className="model-menu-handle" aria-hidden="true" />
+                <div className="model-menu-head">
+                  <span>{head}</span>
+                  <em>{headNote}</em>
+                </div>
+                {children}
+                {foot ? <div className="model-menu-foot">{foot}</div> : null}
               </div>
-              {children}
-              {foot ? <div className="model-menu-foot">{foot}</div> : null}
-            </div>,
+            </>,
             document.body,
           )
         : null}

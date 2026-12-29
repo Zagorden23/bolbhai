@@ -897,11 +897,10 @@ export default function Settings() {
                           </label>
                         </div>
                         {prefs.locationAccess ? (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginTop: 10, paddingLeft: 42 }}>
+                          <div className="pref-city-row">
                             <input
                               type="text"
                               className="input"
-                              style={{ flex: 1, minHeight: 34, padding: '6px 10px', fontSize: 13 }}
                               value={cityDraft}
                               onChange={(e) => setCityDraft(e.target.value)}
                               onKeyDown={(e) => {

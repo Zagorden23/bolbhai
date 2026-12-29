@@ -40,6 +40,14 @@ const NAV = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
+const MOBILE_TABS = [
+  { to: '/karjak', label: 'Karjak', icon: Sparkles },
+  { to: '/app', label: 'Chat', icon: MessageSquare, match: (p) => p.startsWith('/app') },
+  { to: '/autopilot', label: 'Auto', icon: Zap },
+  { to: '/library', label: 'Library', icon: Library },
+  { to: '/settings', label: 'Settings', icon: Settings },
+];
+
 const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 
 const PAGE_TITLES = { '/karjak': 'Karjak Live', '/app': 'Workspace', '/autopilot': 'Autopilot', '/library': 'Library', '/insights': 'Insights', '/settings': 'Settings' };
@@ -342,14 +350,35 @@ export default function AppShell() {
             <Menu size={20} />
           </button>
           <div className="mobile-topbar-title">
-            <LogoMark size={24} />
+            <LogoMark size={22} />
             <span>{pageTitle}</span>
           </div>
-          <button type="button" className="icon-btn" onClick={() => setPaletteOpen(true)} aria-label="Open command palette">
-            <Search size={18} />
-          </button>
+          <div className="mobile-topbar-actions">
+            {location.pathname.startsWith('/app') ? (
+              <button type="button" className="icon-btn" onClick={newChat} aria-label="New chat">
+                <SquarePen size={18} />
+              </button>
+            ) : null}
+            <button type="button" className="icon-btn" onClick={() => setPaletteOpen(true)} aria-label="Open command palette">
+              <Search size={18} />
+            </button>
+          </div>
         </header>
-        <Outlet context={{ openPalette: () => setPaletteOpen(true) }} />
+        <div className="shell-content">
+          <Outlet context={{ openPalette: () => setPaletteOpen(true) }} />
+        </div>
+        <nav className="mobile-bottom-nav" aria-label="Primary navigation">
+          {MOBILE_TABS.map((item) => {
+            const Icon = item.icon;
+            const isActive = item.match ? item.match(location.pathname) : location.pathname.startsWith(item.to);
+            return (
+              <NavLink key={item.to} to={item.to} className={cn('mobile-bottom-item', isActive && 'is-active')}>
+                <Icon size={19} />
+                <span>{item.label}</span>
+              </NavLink>
+            );
+          })}
+        </nav>
       </div>
 
       <KarjakCapsule />
