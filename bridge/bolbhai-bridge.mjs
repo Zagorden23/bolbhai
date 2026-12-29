@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.7.2';
+const VERSION = '2.7.3';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -168,19 +168,103 @@ public static class BB {
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(IntPtr process, ref uint length, StringBuilder id);
   [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
-  [DllImport("winmm.dll")] static extern uint waveInGetNumDevs();
-  [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int mciSendString(string cmd, StringBuilder ret, int retLen, IntPtr hwnd);
-  [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern bool mciGetErrorString(int err, StringBuilder txt, int len);
+  [DllImport("winmm.dll")] static extern int waveInOpen(out IntPtr mic, uint device, ref WAVEFORMAT format, IntPtr tell, IntPtr with, uint how);
+  [DllImport("winmm.dll")] static extern int waveInPrepareHeader(IntPtr mic, IntPtr head, int size);
+  [DllImport("winmm.dll")] static extern int waveInUnprepareHeader(IntPtr mic, IntPtr head, int size);
+  [DllImport("winmm.dll")] static extern int waveInAddBuffer(IntPtr mic, IntPtr head, int size);
+  [DllImport("winmm.dll")] static extern int waveInStart(IntPtr mic);
+  [DllImport("winmm.dll")] static extern int waveInReset(IntPtr mic);
+  [DllImport("winmm.dll")] static extern int waveInClose(IntPtr mic);
+  [StructLayout(LayoutKind.Sequential)] struct WAVEFORMAT { public ushort Tag, Channels; public uint Rate, Bytes; public ushort Block, Bits, More; }
+  [StructLayout(LayoutKind.Sequential)] struct WAVEHEAD { public IntPtr Data; public uint Length, Recorded; public IntPtr User; public uint Flags, Loops; public IntPtr Next, Reserved; }
 
-  static int Mci(string cmd, out string errText) {
-    var ret = new StringBuilder(256);
-    int code = mciSendString(cmd, ret, ret.Capacity, IntPtr.Zero);
-    if (code != 0) {
-      var msg = new StringBuilder(256);
-      mciGetErrorString(code, msg, msg.Capacity);
-      errText = msg.Length > 0 ? msg.ToString() : ("MCI error " + code);
-    } else errText = "";
-    return code;
+  // What the microphone has heard so far, in pieces of 50 ms, and whether somebody spoke and has finished.
+  class Heard {
+    readonly MemoryStream all = new MemoryStream();
+    readonly Queue<double> lately = new Queue<double>();
+    int still, voiced;
+    public int Pieces;
+    public double Level;
+    public double Loudest;
+    public bool Spoke;
+    public bool Finished { get { return Spoke && still >= 32; } } // silent for 1.6 seconds
+
+    public void Add(byte[] piece) {
+      all.Write(piece, 0, piece.Length);
+      Pieces++;
+      double sum = 0;
+      for (int i = 0; i + 1 < piece.Length; i += 2) { double v = BitConverter.ToInt16(piece, i); sum += v * v; Loudest = Math.Max(Loudest, Math.Abs(v)); }
+      Level = Math.Sqrt(sum / Math.Max(1, piece.Length / 2));
+      lately.Enqueue(Level);
+      if (lately.Count > 80) lately.Dequeue();
+      // Louder than the room: its quietest moment in the last 4 seconds, because a fan or a street is always there.
+      // Many built-in microphones are quiet: a room at 10 and a voice at 100 is normal there.
+      if (Level > Math.Max(40, lately.Min() * 2.5)) { voiced++; still = 0; } else still++;
+      if (voiced >= 5) Spoke = true;
+      else if (still > 10) voiced = 0; // that was a click or a knock
+    }
+
+    // The recording, made louder when the microphone is a quiet one.
+    public byte[] Wav() {
+      var sound = all.ToArray();
+      double gain = Math.Min(12, 16000 / Math.Max(1, Loudest));
+      if (gain > 1) for (int i = 0; i + 1 < sound.Length; i += 2) { short v = (short)(BitConverter.ToInt16(sound, i) * gain); sound[i] = (byte)v; sound[i + 1] = (byte)(v >> 8); }
+      var w = new BinaryWriter(new MemoryStream());
+      w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + sound.Length); w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+      w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(16000); w.Write(32000); w.Write((short)2); w.Write((short)16);
+      w.Write(Encoding.ASCII.GetBytes("data")); w.Write(sound.Length); w.Write(sound);
+      return ((MemoryStream)w.BaseStream).ToArray();
+    }
+  }
+
+  // The microphone, read while somebody speaks.
+  class Ear {
+    const int Piece = 1600; // 50 ms of 16 kHz, one channel, 16 bits
+    readonly int size = Marshal.SizeOf(typeof(WAVEHEAD));
+    readonly List<IntPtr> heads = new List<IntPtr>();
+    IntPtr mic;
+    int next;
+    public readonly Heard Sound = new Heard();
+
+    public bool Open() {
+      var format = new WAVEFORMAT { Tag = 1, Channels = 1, Rate = 16000, Bytes = 32000, Block = 2, Bits = 16 };
+      if (waveInOpen(out mic, 0xffffffff, ref format, IntPtr.Zero, IntPtr.Zero, 0) != 0) { mic = IntPtr.Zero; return false; }
+      for (int i = 0; i < 24; i++) {
+        var head = Marshal.AllocHGlobal(size);
+        Marshal.StructureToPtr(new WAVEHEAD { Data = Marshal.AllocHGlobal(Piece), Length = Piece }, head, false);
+        heads.Add(head);
+        waveInPrepareHeader(mic, head, size);
+        waveInAddBuffer(mic, head, size);
+      }
+      if (waveInStart(mic) == 0) return true;
+      Close();
+      return false;
+    }
+
+    public void Listen() {
+      for (int i = 0; i < heads.Count; i++) {
+        var head = (WAVEHEAD)Marshal.PtrToStructure(heads[next], typeof(WAVEHEAD));
+        if ((head.Flags & 1) == 0) return; // not full yet
+        var piece = new byte[head.Recorded];
+        Marshal.Copy(head.Data, piece, 0, piece.Length);
+        Sound.Add(piece);
+        waveInAddBuffer(mic, heads[next], size);
+        next = (next + 1) % heads.Count;
+      }
+    }
+
+    public void Close() {
+      if (mic == IntPtr.Zero) return;
+      waveInReset(mic);
+      foreach (var head in heads) {
+        waveInUnprepareHeader(mic, head, size);
+        Marshal.FreeHGlobal(((WAVEHEAD)Marshal.PtrToStructure(head, typeof(WAVEHEAD))).Data);
+        Marshal.FreeHGlobal(head);
+      }
+      heads.Clear();
+      waveInClose(mic);
+      mic = IntPtr.Zero;
+    }
   }
 
   static readonly Regex Games = new Regex(@"^(VALORANT|cs2|csgo|League of Legends|Fortnite|r5apex|TslGame|RainbowSix|cod\d*$|FC ?\d\d|FIFA ?\d\d|Overwatch|RustClient|EscapeFromTarkov|destiny2|GenshinImpact|RobloxPlayer)", RegexOptions.IgnoreCase);
@@ -1180,6 +1264,8 @@ public static class BB {
     public bool Free { get { return Wanted && DateTime.UtcNow.Ticks > asideUntil && !FillsTheScreen(GetForegroundWindow()); } }
 
     public void Look() {
+      var front = GetForegroundWindow();
+      if (front != IntPtr.Zero && front != talkWindow) talk.Before = front;
       bool shown = Free;
       if (shown && !Visible) Draw();
       else if (!shown && Visible) { Hide(); talk.Hide(); }
@@ -1269,7 +1355,7 @@ public static class BB {
     protected override void OnMouseUp(Forms.MouseEventArgs e) {
       if (e.Button == Forms.MouseButtons.Right) { menu.Show(Forms.Control.MousePosition); return; }
       if (held && moved) Settings.SetValue("RoundWindow", at.X + "," + at.Y);
-      if (held && !moved) { if (talk.Visible) talk.GoAway(); else talk.OpenUp(); }
+      if (held && !moved) talk.Toggle();
       held = false;
     }
   }
@@ -1280,10 +1366,13 @@ public static class BB {
     readonly Forms.RichTextBox said = new Forms.RichTextBox();
     readonly Forms.TextBox line = new Forms.TextBox();
     readonly Forms.Button yes, no, stop, speak, open;
-    readonly Forms.Timer micLimit = new Forms.Timer { Interval = 30000 };
-    IntPtr before; // the window that the user was in
+    readonly Forms.Timer hearing = new Forms.Timer { Interval = 60 };
+    readonly Forms.Panel loud = new Forms.Panel { BackColor = Peach, Visible = false }; // how loud the microphone hears
+    public IntPtr Before; // the window that the user was in
+    string asked = "";
+    Ear ear;
     bool quiet;
-    bool recording;
+    public bool Recording { get { return ear != null; } }
 
     public TalkBox() {
       using (var g = Graphics.FromHwnd(IntPtr.Zero)) u = g.DpiX / 96f;
@@ -1327,22 +1416,23 @@ public static class BB {
       speak = Press("Speak", 288, 274, 76, false, "");
       speak.AccessibleDescription = "Record your voice order with the microphone";
       speak.Click += (s, e) => ToggleMic();
-      micLimit.Tick += (s, e) => StopMic(true);
+      hearing.Tick += (s, e) => Listen();
+      Controls.Add(loud);
       Controls.Add(said);
       Controls.Add(line);
       Buttons("");
       line.KeyDown += (s, e) => {
         if (e.KeyCode == Forms.Keys.Enter) {
           e.SuppressKeyPress = true;
-          if (recording) StopMic(true);
+          if (Recording) StopMic(true);
           else Send();
         }
       };
       KeyDown += (s, e) => {
         if (e.KeyCode == Forms.Keys.Escape) {
-          if (recording) StopMic(false);
+          if (Recording) StopMic(false);
           else GoAway();
-        } else if (e.KeyCode == Forms.Keys.Enter && recording) {
+        } else if (e.KeyCode == Forms.Keys.Enter && Recording) {
           e.SuppressKeyPress = true;
           StopMic(true);
         }
@@ -1386,86 +1476,93 @@ public static class BB {
     }
 
     void ToggleMic() {
-      if (recording) StopMic(true);
+      if (Recording) StopMic(true);
       else StartMic();
     }
 
-    void StartMic() {
-      if (waveInGetNumDevs() == 0) {
-        Write("No microphone was found on this PC. Check Windows Sound settings or type below.");
-        return;
-      }
-      string err;
-      Mci("close bbmic", out err);
-      if (Mci("open new type waveaudio alias bbmic", out err) != 0) {
-        Write("Could not open the microphone (" + err + "). Check Windows Microphone Privacy settings.");
-        return;
-      }
-      Mci("set bbmic time format ms bitspersample 16 channels 1 samplespersec 16000 alignment 2 bytespersec 32000", out err);
-      if (Mci("record bbmic", out err) != 0) {
-        Mci("close bbmic", out err);
-        Write("Could not start recording (" + err + ").");
-        return;
-      }
-      recording = true;
-      speak.Text = "Stop";
-      speak.BackColor = Peach;
-      speak.ForeColor = Choco;
-      Write("Listening… speak now, then click Stop (or press Enter).");
-      micLimit.Stop();
-      micLimit.Start();
+    void SpeakButton(string text, bool on, bool busy) {
+      speak.Text = text;
+      speak.Enabled = !busy;
+      speak.BackColor = on ? Peach : Cocoa;
+      speak.ForeColor = on ? Choco : Cream;
+      loud.Visible = on;
+      hearing.Enabled = on;
     }
 
-    void StopMic(bool send) {
-      if (!recording) return;
-      recording = false;
-      micLimit.Stop();
-      string err;
-      Mci("stop bbmic", out err);
-      if (!send) {
-        Mci("close bbmic", out err);
-        speak.Text = "Speak";
-        speak.Enabled = true;
-        speak.BackColor = Cocoa;
-        speak.ForeColor = Cream;
-        Write("Cancelled voice recording. Click Speak or type below.");
+    void StartMic() {
+      ear = new Ear();
+      if (!ear.Open()) {
+        ear = null;
+        Write("Windows does not let me use the microphone. Is one connected, and is it allowed in the Settings under Privacy and security, Microphone? You can also write your order below.");
         return;
       }
-      string tmp = Path.Combine(Path.GetTempPath(), "bbmic_" + Guid.NewGuid().ToString("N") + ".wav");
-      byte[] wav = null;
-      try {
-        if (Mci("save bbmic \"" + tmp + "\"", out err) == 0 && File.Exists(tmp)) wav = File.ReadAllBytes(tmp);
-      } finally {
-        Mci("close bbmic", out err);
-        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+      loud.Bounds = Box(16, 236, 4, 5);
+      SpeakButton("Done", true, false);
+      Write("I am listening. Just speak: I notice when you have finished.");
+    }
+
+    void Listen() {
+      if (ear == null) return;
+      ear.Listen();
+      loud.Width = S(4 + (float)Math.Min(344, 344 * Math.Sqrt(ear.Sound.Level / 2500)));
+      if (ear.Sound.Finished || ear.Sound.Pieces > 600) StopMic(true); // half a minute at most
+      else if (!ear.Sound.Spoke && ear.Sound.Pieces > 200) {
+        if (ear.Sound.Loudest > 300) { StopMic(true); return; } // perhaps a voice in a loud room
+        StopMic(false);
+        Write("I heard nobody speak for 10 seconds. Is the right microphone switched on in Windows, and not muted? Press Speak to try again, or write your order below.");
       }
-      speak.BackColor = Cocoa;
-      speak.ForeColor = Cream;
-      if (wav == null || wav.Length < 4800) {
-        speak.Text = "Speak";
-        speak.Enabled = true;
-        Write("Recording was too short. Click Speak, say your order clearly, then click Stop.");
+    }
+
+    public void StopMic(bool send) {
+      if (ear == null) return;
+      ear.Listen();
+      ear.Close();
+      var sound = ear.Sound;
+      ear = null;
+      if (!send || sound.Pieces < 6) {
+        SpeakButton("Speak", false, false);
+        Write("I have stopped listening. Press Speak to try again, or write your order below.");
         return;
       }
-      speak.Text = "Hearing…";
-      speak.Enabled = false;
-      Write("Transcribing your voice…");
-      Emit("VOICE " + Convert.ToBase64String(wav));
+      SpeakButton("Speak", false, true);
+      Write("One moment, I am writing down what you said…");
+      Emit("VOICE " + Convert.ToBase64String(sound.Wav()));
+    }
+
+    // A click on the circle. After somebody has spoken it means "go on", not "forget it".
+    public void Toggle() {
+      if (Recording && ear.Sound.Spoke) StopMic(true);
+      else if (Visible) GoAway();
+      else OpenUp();
+    }
+
+    // The order is given: the keyboard goes back to the window before, and the box stays there to show what happens.
+    void Given(string order) {
+      asked = order;
+      Write("“" + order + "”");
+      GoAway();
+      ShowQuietly();
+    }
+
+    void ShowQuietly() {
+      if (Visible || !orb.Free) return;
+      quiet = true; // the user may be writing somewhere else
+      Stand();
+      Show();
     }
 
     void Send() {
       string order = line.Text.Trim();
       if (order == "") return;
       line.Clear();
-      Write(order);
-      GoAway();
+      Given(order);
       Emit("ASK " + Convert.ToBase64String(Encoding.UTF8.GetBytes(order)));
     }
 
     // Hidden, for example by a game, it never goes on listening.
     protected override void OnVisibleChanged(EventArgs e) {
       base.OnVisibleChanged(e);
-      if (!Visible && recording) StopMic(false);
+      if (!Visible && Recording) StopMic(false);
     }
 
     public void Stand() {
@@ -1476,7 +1573,7 @@ public static class BB {
     }
 
     public void OpenUp() {
-      before = GetForegroundWindow();
+      Before = GetForegroundWindow();
       quiet = false;
       Stand();
       Show();
@@ -1488,42 +1585,22 @@ public static class BB {
 
     // Goes, and gives the keyboard back to the window that the user was in, because Karjak may type there next.
     public void GoAway() {
-      if (recording) StopMic(false);
       bool mine = GetForegroundWindow() == Handle;
       Hide();
-      if (mine && before != IntPtr.Zero) SetForegroundWindow(before);
+      if (mine && Before != IntPtr.Zero) SetForegroundWindow(Before);
     }
 
     public void Tell(string what, string text, string word) {
-      if (what == "voice_ready") {
-        speak.Text = "Speak";
-        speak.Enabled = true;
-        speak.BackColor = Cocoa;
-        speak.ForeColor = Cream;
-        if (text != "") Write(text);
-        line.Focus();
-        return;
-      }
-      if (what == "voice_heard") {
-        speak.Text = "Speak";
-        speak.Enabled = true;
-        speak.BackColor = Cocoa;
-        speak.ForeColor = Cream;
-        if (text != "") Write(text);
-        GoAway();
-        return;
-      }
+      if (what == "voice_ready") { SpeakButton("Speak", false, false); Write(text); return; }
+      if (what == "voice_heard") { SpeakButton("Speak", false, false); Given(text); return; }
       if (what == "off" || what == "on") { if (orb.State == "" || orb.State == "off") orb.Set(what == "off" ? "off" : ""); return; }
       Buttons(what);
       if (what == "ask") yes.Text = word;
-      if (text != "") Write(text);
+      if (text != "") Write(what == "work" && asked != "" ? "“" + asked + "”\n\n" + text : text);
       if (what == "work") { orb.Set("work"); return; }
       bool shown = orb.Free;
       orb.Set(what == "ask" ? "ask" : shown ? "" : "new");
-      if (!shown || Visible) return;
-      quiet = true; // the user may be writing somewhere else
-      Stand();
-      Show();
+      ShowQuietly();
     }
   }
 
@@ -4015,7 +4092,7 @@ export function createTalk({ server, auth, show, timezone = '', now = Date.now }
       } catch {
         return show('voice_ready', 'Could not reach BolBhai to write down your words. Check your connection or type below.');
       }
-      if (!text) return show('voice_ready', 'I did not hear any words. Click Speak, say your order clearly, then click Stop.');
+      if (!text) return show('voice_ready', 'I did not hear any words. Press Speak and say your order, a little closer to the microphone.');
       show('voice_heard', text);
       return ask(text);
     },
