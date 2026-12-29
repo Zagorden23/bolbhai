@@ -149,19 +149,29 @@ export function refreshEngines(deviceId) {
   return loadEngines(deviceId, s, { retry: false });
 }
 
+const AGY_TOP_GEMINI = ['agy:gemini-4-neon', 'agy:gemini-4-carbon', 'agy:gemini-helium', 'agy:gemini-4-hydrogen'];
+const agyOrder = (id) => {
+  const idx = AGY_TOP_GEMINI.indexOf(id);
+  return idx >= 0 ? idx : AGY_TOP_GEMINI.length;
+};
+
 export function cleanEngines(engines) {
   if (!Array.isArray(engines)) return [];
   return engines
     .filter((e) => ['opencode', 'agy'].includes(e?.id))
-    .map((e) => ({
-      id: e.id,
-      name: cleanString(e.name, 40),
-      error: cleanString(e.error, 200),
-      models: (Array.isArray(e.models) ? e.models : [])
+    .map((e) => {
+      const models = (Array.isArray(e.models) ? e.models : [])
         .slice(0, 80)
         .map((m) => ({ id: `${e.id}:${cleanString(m?.id, 100)}`, name: cleanString(m?.name, 80), free: Boolean(m?.free) }))
-        .filter((m) => isPcModel(m.id) && !(m.free && ratingOf(m.id).released && !isRecent(ratingOf(m.id).released))),
-    }));
+        .filter((m) => isPcModel(m.id) && !(m.free && ratingOf(m.id).released && !isRecent(ratingOf(m.id).released)));
+      if (e.id === 'agy') models.sort((a, b) => agyOrder(a.id) - agyOrder(b.id));
+      return {
+        id: e.id,
+        name: cleanString(e.name, 40),
+        error: cleanString(e.error, 200),
+        models,
+      };
+    });
 }
 
 const NOT_CONNECTED =

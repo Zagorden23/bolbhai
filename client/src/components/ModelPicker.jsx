@@ -5,7 +5,7 @@ import { AlertTriangle, Check, ChevronDown, Laptop, Loader2, RefreshCw, Sparkles
 import { api } from '../lib/api.js';
 import { cn } from '../lib/utils.js';
 import { useApp } from '../context/AppContext.jsx';
-import { connectOpenRouter, EFFORTS, isPcModel, LEVELS, modelName, useBridge } from '../lib/models.js';
+import { agyTopGeminiModels, connectOpenRouter, EFFORTS, isAgyTopGemini, isPcModel, LEVELS, modelName, useBridge } from '../lib/models.js';
 
 /**
  * Button + dropdown shared by the model and the effort picker.
@@ -193,7 +193,7 @@ function ConnectOpenRouter() {
   );
 }
 
-function ComputerModels({ bridge, value, pick }) {
+function ComputerModels({ bridge, value, pick, filter }) {
   const connect = (text, action) => (
     <div className="model-menu-note">
       <span>{text}</span>
@@ -205,7 +205,7 @@ function ComputerModels({ bridge, value, pick }) {
   if (!bridge) return null;
   if (!bridge.online) {
     return connect(
-      'Optional: connect a PC to use its OpenCode (DeepSeek, Muse and more, free) and Antigravity (Gemini Neon, Claude) here. Without one, the models above do everything.',
+      'Connect your PC bridge to use Google Antigravity (Gemini Neon, Carbon, Helium, Hydrogen) and OpenCode (DeepSeek, Muse, free) right here.',
       'Connect a computer',
     );
   }
@@ -214,7 +214,7 @@ function ComputerModels({ bridge, value, pick }) {
     return (
       <div className="model-menu-note">
         <span>
-          <Loader2 size={12} className="spin" /> Looking for OpenCode and Antigravity on your PC…
+          <Loader2 size={12} className="spin" /> Loading Google Antigravity and OpenCode models from your PC…
         </span>
       </div>
     );
@@ -235,18 +235,24 @@ function ComputerModels({ bridge, value, pick }) {
         </div>
       </div>
     ) : (
-      <ModelGroup key={engine.id} name={engine.name} models={engine.models.filter((m) => !isFreeOpenCode(m))} value={value} pick={pick} />
+      <ModelGroup
+        key={engine.id}
+        name={engine.id === 'agy' ? `${engine.name} · More` : engine.name}
+        models={filter(engine.models.filter((m) => !isFreeOpenCode(m) && !isAgyTopGemini(m)))}
+        value={value}
+        pick={pick}
+      />
     ),
   );
 }
 
-export function ModelPicker({ value, onChange, meta, metaError, disabled, allowPc = true }) {
+export function ModelPicker({ value, onChange, meta, metaError, disabled, allowPc = true, eagerPc = false }) {
   const { user } = useApp();
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [find, setFind] = useState('');
   const [overrideBridge, setOverrideBridge] = useState(null);
-  const polledBridge = useBridge(allowPc && (open || isPcModel(value)));
+  const polledBridge = useBridge(allowPc && (eagerPc || open || isPcModel(value)));
   const bridge = overrideBridge?.lastSeen && (!polledBridge?.lastSeen || overrideBridge.lastSeen >= polledBridge.lastSeen) ? overrideBridge : polledBridge;
   const all = meta?.models || [];
   const wanted = find.trim().toLowerCase();
@@ -255,6 +261,7 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled, allowP
   const own = models.filter((m) => m.provider === 'own');
   const ownAccounts = [...new Set(own.map((m) => m.id.split('/')[0]))];
   const openRouter = user?.openRouter || meta?.openRouterShared;
+  const agyGeminiOnPc = allowPc ? matching(agyTopGeminiModels(bridge)) : [];
   const freeOnPc = allowPc ? matching((bridge?.engines || []).flatMap((e) => e.models).filter(isFreeOpenCode)) : [];
   const onPc = allowPc && isPcModel(value);
   const pick = (id) => {
@@ -293,8 +300,8 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled, allowP
       headNote="Free for everyone"
       foot={
         allowPc
-          ? "Free models may keep what you send, to make them better: never send passwords or private papers. Models on your PC use your own OpenCode and Google accounts. They work in your BolBhai folder, without BolBhai's tools, memory or Library."
-          : 'Free models may keep what you send, to make them better: never send passwords or private papers. Pick Auto or any model above for Karjak Live; PC models (OpenCode & Antigravity) are available in Chat.'
+          ? 'Free models may keep what you send, to make them better: never send passwords or private papers. Antigravity & OpenCode run on your own PC via ACP with your signed-in accounts, ask before risky commands, and still need internet.'
+          : 'Free models may keep what you send, to make them better: never send passwords or private papers.'
       }
       disabled={disabled}
       open={open}
@@ -315,13 +322,14 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled, allowP
             />
           )}
           <ModelGroup name="Ready to use · no account needed" models={models.filter((m) => !['openrouter', 'own'].includes(m.provider))} value={value} pick={pick} />
+          <ModelGroup name="Google Antigravity · Top Gemini (on your PC)" models={agyGeminiOnPc} value={value} pick={pick} />
           <ModelGroup name="OpenCode on your PC · free" models={freeOnPc} value={value} pick={pick} />
           {openRouter ? (
             <ModelGroup name="With your OpenRouter account · free" models={models.filter((m) => m.provider === 'openrouter')} value={value} pick={pick} />
           ) : (
             <ConnectOpenRouter />
           )}
-          {wanted && !models.length && !freeOnPc.length ? (
+          {wanted && !models.length && !agyGeminiOnPc.length && !freeOnPc.length ? (
             <div className="model-menu-note">
               <span>No model has “{find.trim()}” in its name.</span>
             </div>
@@ -365,7 +373,7 @@ export function ModelPicker({ value, onChange, meta, metaError, disabled, allowP
               ) : null}
             </span>
           </div>
-          <ComputerModels bridge={bridge} value={value} pick={pick} />
+          <ComputerModels bridge={bridge} value={value} pick={pick} filter={matching} />
         </>
       ) : null}
     </PickerMenu>

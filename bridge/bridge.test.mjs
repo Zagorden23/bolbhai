@@ -1264,3 +1264,59 @@ test('live-check: runs all 10 read-only checks without calling any mutating acti
   assert.equal(bad.checks.find((c) => c.name === 'screen').ok, false);
   assert.equal(bad.checks.find((c) => c.name === 'taskbar').ok, false);
 });
+
+test('Antigravity ACP runner sorts top 4 Gemini models first and recovers when a cached child exits', async () => {
+  const AGY_FAKE = `
+const rl = require('node:readline').createInterface({ input: process.stdin });
+const out = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+let sessions = 0;
+const opts = () => ({ sessionId: 's' + (++sessions), configOptions: [
+  { id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [
+    { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+    { value: 'gemini-4-hydrogen', name: 'Gemini Hydrogen' },
+    { value: 'gemini-helium', name: 'Gemini Helium' },
+    { value: 'gemini-4-carbon', name: 'Gemini Carbon' },
+    { value: 'gemini-4-neon', name: 'Gemini Neon' },
+  ] },
+  { id: 'thought_level', category: 'thought_level', currentValue: 'high', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+] });
+rl.on('line', (l) => {
+  const m = JSON.parse(l);
+  if (m.method === 'initialize') out({ id: m.id, result: { protocolVersion: 1 } });
+  else if (m.method === 'session/new') {
+    if (process.env.EXIT_ON_SECOND === '1' && sessions === 1) process.exit(0);
+    out({ id: m.id, result: opts() });
+  } else if (m.method === 'session/set_config_option') out({ id: m.id, result: { configOptions: opts().configOptions } });
+  else if (m.method === 'session/prompt') {
+    out({ method: 'session/update', params: { sessionId: m.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } });
+    out({ id: m.id, result: { stopReason: 'end_turn', usage: { totalTokens: 4 } } });
+  } else if (m.method === 'session/close') out({ id: m.id, result: {} });
+});`;
+  const runner = createAgentRunner({
+    specs: {
+      agy: {
+        name: 'Google Antigravity',
+        installed: () => true,
+        command: [process.execPath, ['-e', AGY_FAKE]],
+        env: { EXIT_ON_SECOND: '1' },
+        keep: () => true,
+        free: () => false,
+      },
+    },
+    dir: path.join(os.tmpdir(), 'bolbhai-agy-test'),
+    sendEvents: async () => {},
+  });
+  try {
+    const { engines } = await runner.handle({ action: 'models' });
+    assert.deepEqual(
+      engines[0].models.slice(0, 4).map((m) => m.id),
+      ['gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen'],
+    );
+    // Second session hits EXIT_ON_SECOND=1 on the cached child; runner restarts cleanly and finishes.
+    const run = await runner.handle({ id: 'a1', action: 'agent', engine: 'agy', model: 'gemini-4-carbon', effort: 'high', prompt: 'hi' });
+    assert.equal(run.ok, true);
+    assert.equal(run.stopReason, 'end_turn');
+  } finally {
+    runner.stop();
+  }
+});

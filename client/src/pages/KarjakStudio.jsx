@@ -48,7 +48,7 @@ import { screenSharing } from '../lib/deviceControl.js';
 import { blindfold, setBlindfold, shareLive } from '../lib/liveScreen.js';
 import { cachedLocation, requestBrowserLocation, syncBrowserLocation } from '../lib/location.js';
 import { useComputer } from '../lib/useComputer.js';
-import { EFFORTS, isPcModel, modelName } from '../lib/models.js';
+import { EFFORTS, modelName } from '../lib/models.js';
 import { cn, formatDuration, localTimezone, speakText, timeAgo } from '../lib/utils.js';
 import { micProblem } from '../lib/voice.js';
 
@@ -239,7 +239,7 @@ export default function KarjakStudio() {
   const { user, setUser, meta, metaError, notify } = useApp();
 
   const [mode, setMode] = useState(location.state?.launchMode || 'act');
-  const [model, setModel] = useState(() => (isPcModel(user?.prefs?.defaultModel) ? '' : user?.prefs?.defaultModel || ''));
+  const [model, setModel] = useState(() => user?.prefs?.defaultModel || '');
   const [effort, setEffort] = useState(user?.prefs?.effort || 'auto');
   const [lastModel, setLastModel] = useState('');
   const [guardMode, setGuardMode] = useState(user?.prefs?.guardMode !== false);
@@ -761,6 +761,7 @@ export default function KarjakStudio() {
                 setConversationId(ev.conversationId);
               }
               setLastModel(ev.modelName || '');
+              if (ev.note) notify(ev.note, 'info');
               if (resume) setMessages((prev) => prev.map((m) => (m.id === userMsg.id ? { ...m, content: ev.userMessage?.content || '' } : m)));
               updateAssistant((m) => ({ ...m, serverId: ev.assistantId, model: ev.model, modelName: ev.modelName }));
             } else if (ev.type === 'status') {
@@ -1031,7 +1032,7 @@ export default function KarjakStudio() {
             </button>
           </div>
 
-          <ModelPicker value={model} onChange={setModel} meta={meta} metaError={metaError} disabled={streaming} allowPc={false} />
+          <ModelPicker value={model} onChange={setModel} meta={meta} metaError={metaError} disabled={streaming} eagerPc />
           <EffortPicker value={effort} onChange={setEffort} disabled={streaming} />
         </div>
 

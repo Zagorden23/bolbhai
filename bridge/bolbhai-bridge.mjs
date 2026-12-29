@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.5.0';
+const VERSION = '2.5.1';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -2875,6 +2875,24 @@ const ENGINES = {
   },
 };
 
+const AGY_TOP_GEMINI = ['gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen'];
+const agyRank = (id) => {
+  const i = AGY_TOP_GEMINI.indexOf(String(id || ''));
+  return i >= 0 ? i : AGY_TOP_GEMINI.length;
+};
+const MODEL_PROBE_MS = 45_000;
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} took too long to respond.`)), ms);
+      timer.unref?.();
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 const LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 /** The program's own thinking level for a BolBhai effort: the highest it offers that is not above the ask. */
@@ -3034,14 +3052,16 @@ export function createAgentRunner({ sendEvents, specs = ENGINES, dir = AGENT_DIR
         let e;
         let sessionId;
         try {
-          e = await engine(id);
-          const state = await newSession(e);
+          e = await withTimeout(engine(id), MODEL_PROBE_MS, spec.name);
+          const state = await withTimeout(newSession(e), MODEL_PROBE_MS, spec.name);
           sessionId = state?.sessionId;
           const models = valuesOf(optionOf(state, 'model'))
             .filter((o) => spec.keep(o.value))
             .map((o) => ({ id: o.value, name: String(o.name || o.value).replace(/^opencode\//i, ''), free: spec.free(o.value) }));
+          if (id === 'agy') models.sort((a, b) => agyRank(a.id) - agyRank(b.id));
           return { id, name: spec.name, models };
         } catch (err) {
+          stopEngine(id);
           return { id, name: spec.name, models: [], error: err.message };
         } finally {
           await closeSession(e, sessionId);
@@ -3058,16 +3078,25 @@ export function createAgentRunner({ sendEvents, specs = ENGINES, dir = AGENT_DIR
     let sessionId;
     try {
       e = await engine(cmd.engine);
-      const state = await newSession(e);
+      let state;
+      try {
+        state = await newSession(e);
+      } catch (err) {
+        if (!e.acp.closed) throw err;
+        // Cached ACP child closed between runs: spawn one fresh process transparently.
+        stopEngine(cmd.engine);
+        e = await engine(cmd.engine);
+        state = await newSession(e);
+      }
       sessionId = state.sessionId;
       const set = (option, value) =>
         option && value && option.currentValue !== value ? e.acp.request('session/set_config_option', { sessionId, configId: option.id, value }) : null;
       const afterModel = (await set(optionOf(state, 'model'), cmd.model)) || state;
       const level = optionOf(afterModel, 'thought_level');
-      await set(level, pickLevel(valuesOf(level).map((o) => o.value), cmd.effort));
+      await Promise.resolve(set(level, pickLevel(valuesOf(level).map((o) => o.value), cmd.effort))).catch(() => null);
       // "default" is the mode that asks before risky steps.
       const mode = optionOf(afterModel, 'mode');
-      if (valuesOf(mode).some((o) => o.value === 'default')) await set(mode, 'default');
+      if (valuesOf(mode).some((o) => o.value === 'default')) await Promise.resolve(set(mode, 'default')).catch(() => null);
 
       const seen = new Map(); // tool id -> latest merged update
       const sendTool = (update, status) => {

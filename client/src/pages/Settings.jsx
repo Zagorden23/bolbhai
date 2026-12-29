@@ -719,7 +719,7 @@ export default function Settings() {
                           </optgroup>
                         ))}
                         {(bridge?.engines || []).map((engine) => (
-                          <optgroup key={engine.id} label={`${engine.name} on your PC (Chat only)`}>
+                          <optgroup key={engine.id} label={`${engine.name} on your PC`}>
                             {engine.models.map((m) => (
                               <option key={m.id} value={m.id}>
                                 {m.name}

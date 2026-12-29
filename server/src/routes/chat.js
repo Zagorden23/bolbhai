@@ -127,8 +127,6 @@ async function answer(req, res, run) {
 
   const effort = cleanEffort(req.body?.effort, convo?.effort || req.user.prefs?.effort || 'auto');
   let choice = modelChoice(req.body?.model ?? (convo ? convo.chosenModel() : req.user.prefs?.defaultModel)) || '';
-  // Guide and Act need BolBhai's own screen tools, which the programs on the user's computer do not have.
-  if (isPcModel(choice) && (mode === 'guide' || mode === 'act')) choice = '';
   // That computer is off, or the model there is at its limit: BolBhai's own AI answers this one, and the choice stays.
   const pcOff = isPcModel(choice) && (!pcReady(req.user) || pcResting(req.user, choice));
   const eyes = Boolean(inlineFrame) || assets.some((a) => /^image\//.test(a.mime));

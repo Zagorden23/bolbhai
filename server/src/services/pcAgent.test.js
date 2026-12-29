@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import mongoose from 'mongoose';
-import { bridgeStatus, deliverDesktopEvents, deliverDesktopResult, pollForCommand } from './desktopBridge.js';
+import { bridgeStatus, cleanEngines, deliverDesktopEvents, deliverDesktopResult, pollForCommand } from './desktopBridge.js';
 import { resolveApproval } from './safetyGate.js';
-import { freePcModel, limitMs, pcPrompt, pcResting, runPcAgent } from './pcAgent.js';
+import { ANTIGRAVITY_TOP_GEMINI, freePcModel, limitMs, pcModelName, pcPrompt, pcResting, runPcAgent } from './pcAgent.js';
 
 mongoose.set('bufferCommands', false); // the flight recorder is best-effort; there is no database here
 
@@ -146,4 +146,58 @@ test('Auto takes a free OpenCode model, DeepSeek first, and leaves one that just
 test('pcPrompt carries the conversation, the new message and the files', () => {
   const p = pcPrompt({ mode: 'chat', history: [{ role: 'user', content: 'A' }, { role: 'assistant', content: 'B' }], userText: 'C', attached: ['- File: x'] });
   assert.match(p, /User: A\n\nAssistant: B[\s\S]*\[New message\][\s\S]*C[\s\S]*- File: x/);
+});
+
+test('Karjak Live Antigravity top 4 Gemini models sort first, keep friendly names, and forward live stage frames', async () => {
+  const cleaned = cleanEngines([
+    {
+      id: 'agy',
+      name: 'Google Antigravity',
+      models: [
+        { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', free: false },
+        { id: 'gemini-4-hydrogen', name: 'Gemini Hydrogen', free: false },
+        { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', free: false },
+        { id: 'gemini-helium', name: 'Gemini Helium', free: false },
+        { id: 'gemini-4-carbon', name: 'Gemini Carbon', free: false },
+        { id: 'gemini-4-neon', name: 'Gemini Neon', free: false },
+      ],
+    },
+  ]);
+  assert.deepEqual(
+    cleaned[0].models.slice(0, 4).map((m) => m.id),
+    ANTIGRAVITY_TOP_GEMINI.map((m) => m.id),
+  );
+  for (const m of ANTIGRAVITY_TOP_GEMINI) {
+    assert.equal(pcModelName({ _id: 'offline-user' }, m.id), m.name);
+  }
+
+  const user = { _id: 'u5', prefs: { deviceId: 'pc5' } };
+  let sentCmd = null;
+  const stop = fakeBridge('pc5', (cmd) => {
+    if (cmd.action === 'models') {
+      deliverDesktopResult('pc5', { id: cmd.id, ok: true, engines: cleaned });
+    } else if (cmd.action === 'agent') {
+      sentCmd = cmd;
+      deliverDesktopEvents('pc5', { id: cmd.id, seq: 1, events: [{ type: 'text', text: 'Saw the screen.' }] });
+      deliverDesktopResult('pc5', { id: cmd.id, ok: true, stopReason: 'end_turn', usage: { inputTokens: 12, outputTokens: 4, totalTokens: 16 } });
+    }
+  });
+  try {
+    const out = await runPcAgent({
+      user,
+      mode: 'act',
+      effort: 'high',
+      model: 'agy:gemini-4-neon',
+      userText: 'Check what is on the stage',
+      inlineFrame: { dataUrl: 'data:image/jpeg;base64,AAAA' },
+      screenContext: { source: 'live-screen-stream', label: 'User Shared Screen', resolution: '1920x1200', interactiveElements: [{ label: 'Submit' }] },
+    });
+    assert.equal(out.status, 'done');
+    assert.equal(sentCmd.engine, 'agy');
+    assert.equal(sentCmd.model, 'gemini-4-neon');
+    assert.deepEqual(sentCmd.images, [{ mimeType: 'image/jpeg', data: 'AAAA' }]);
+    assert.match(sentCmd.prompt, /\[Karjak live stage\][\s\S]*live-screen-stream[\s\S]*Submit/);
+  } finally {
+    stop();
+  }
 });
