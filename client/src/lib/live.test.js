@@ -578,6 +578,53 @@ test('when the voice only says that it did a plain order, it is really done, onc
   assert.equal(other.sets().length, 0);
 });
 
+test('an app that is not there is told to the user, instead of being looked for all over the screen', async () => {
+  const t = talk({ act: async () => ({ did: [], failed: 'Spotify', error: 'There is no app called "Spotify" on this computer: it is not among the installed apps and not on the taskbar.' }) });
+  t.news = true;
+  await t.says('Open the Spotify app');
+  t.computer([{ action: 'open', target: 'Spotify', text: 'Spotify' }]);
+  t.turn(false);
+  await t.run(1000);
+  assert.match(t.turns()[0], /There is no app called "Spotify"/);
+  assert.match(t.turns()[0], /Tell the user/);
+  assert.doesNotMatch(t.turns()[0], /Try another way/);
+  t.act = async () => ({ did: [], matches: [] });
+  t.computer([{ action: 'find_ui', target: 'Spotify', text: 'Spotify' }]);
+  t.turn(false);
+  await t.run(1000);
+  assert.match(t.turns()[1], /not there.*click nothing/i);
+});
+
+test('an app that is not in front is not open yet: the voice hears it, and cannot finish at once', async () => {
+  const t = talk({ act: async () => ({ opened: '"YouTube" was started, but the window in front is "notes - Visual Studio Code".', notInFront: true, frontmostTitle: 'notes - Visual Studio Code' }) });
+  t.news = true;
+  await t.says('Open the YouTube app from the taskbar');
+  const open = async () => {
+    t.computer([{ action: 'open', target: 'YouTube', text: 'YouTube' }]);
+    t.turn(false);
+    await t.run(1000);
+  };
+  await open();
+  assert.match(t.turns()[0], /"YouTube" was started, but the window in front is "notes/);
+  t.hands.call({ id: '2', name: 'finish' });
+  assert.match(t.last()[1], /not in front/);
+  assert.equal(t.hands.working(), true);
+  t.act = async () => ({ opened: '"YouTube" is open and in front now.', notInFront: false, frontmostTitle: 'YouTube' });
+  await open();
+  t.hands.call({ id: '3', name: 'finish' });
+  assert.deepEqual([t.last()[1], t.hands.working()], ['ok', false]);
+});
+
+test('the voice hears the real names of the icons, in their order', async () => {
+  const icon = (name, x, more) => ({ role: 'Button', name, x, y: 970, w: 20, h: 20, cx: x + 10, cy: 980, ...more });
+  const t = talk({ act: async () => ({ taskbar: [icon('WhatsApp', 397), icon('YouTube', 426, { state: 'open' }), icon('Google Chrome', 455)] }) });
+  await t.says('What is the icon next to YouTube?');
+  t.computer([{ action: 'taskbar', target: 'taskbar' }]);
+  t.turn(false);
+  await t.run(1000);
+  assert.match(t.turns()[0], /from left to right: "WhatsApp" \(x=407, y=980\); "YouTube", open \(x=436, y=980\); "Google Chrome" \(x=465, y=980\)/);
+});
+
 test('a slider that did not move is not done, whatever else has changed on the screen', async () => {
   const t = talk({ act: async () => ({ hitSummary: 'step 1 landed on the slider "Seek", state UNCHANGED at 45%', unmoved: true }) });
   t.news = true; // the picture of the screen in BolBhai's own page changes all the time

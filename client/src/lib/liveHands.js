@@ -58,6 +58,7 @@ export function requiresSave(text) {
   const s = String(text || '').trim();
   return Boolean(s && ASKS_TO_SAVE.test(s) && !LEAVES_UNSAVED.test(s));
 }
+const NOT_THERE = 'It is not there: tell the user so, and click nothing in its place.';
 const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', move: 'Point at', drag: 'Drag', type: 'Type into', key: 'Press', scroll: 'Scroll', open: 'Open', wait: 'Wait', monitor: 'Look at monitor', taskbar: 'Read taskbar icons', controls: 'Read controls', find_ui: 'Find UI element', installed_apps: 'List installed apps' };
 const describe = ({ action, target, text }) => `${DOES[action] || action || ''} ${(['key', 'open', 'monitor'].includes(action) && text) || target || text || ''}`.trim();
 const RUNNING = { status: 'Running. The next picture shows the result.' };
@@ -76,7 +77,7 @@ export function liveHands({ screen, say, on }) {
   let nextTurn = null; // Google says late that a turn is over, so the answer to news can be the turn after it
   let frameAt = 0;
   let lookedAt = 0;
-  let order = { run: newRunId(), said: '', did: '', calls: 0, idle: 0, stuck: false };
+  let order = { run: newRunId(), said: '', did: '', calls: 0, idle: 0, stuck: '' };
   let latest = ''; // the user's newest sentence
   let fresh = false; // they said something since the last steps
   let heeded = true; // the voice did something about it
@@ -128,32 +129,32 @@ export function liveHands({ screen, say, on }) {
     on.work(null);
   };
 
-  const report = ({ did, error, failed, left, held: question, stopped, rejected, dryRun, wouldDo, taskbar, matches, apps, controls, settings, settingsSummary, hitSummary, unmoved, misclicked, wrongApp, frontmostTitle, openedApp }, cloud) => {
+  const report = ({ did, error, failed, left, held: question, stopped, rejected, dryRun, wouldDo, taskbar, matches, apps, controls, settings, settingsSummary, hitSummary, unmoved, opened, notInFront, frontmostTitle }, cloud) => {
     note(did);
-    order.stuck = Boolean(unmoved || misclicked || wrongApp);
+    order.stuck = unmoved ? 'the last control you used did not move, so nothing has changed' : notInFront ? 'the app is not in front' : '';
     if (stopped) rest();
     else if (dryRun) tell(`Nothing was done, because this is a dry run. You would have done: ${wouldDo || 'the steps'}. Tell the user in one short sentence what would have happened, and ask whether to do it for real.`);
     else if (question) {
       ask({ ...question, cloud, expiresAt: now + QUESTION_MS, said: '' });
       tell(`This is the screen now. The next step has not happened, because it needs the yes of the user: ${question.title}. Ask them in one short question whether to do it, and wait for their answer.`);
     } else if (rejected) tell('The user said no, so it was not done. Ask in one short sentence what they want instead.');
-    else if (error) tell(`${failed ? `"${failed}" did not work, and nothing after it was done` : 'It did not work'}: ${error} This is the screen now.${wish()} Try another way, or tell the user.`);
+    else if (error) tell(`${failed ? `"${failed}" did not work, and nothing after it was done` : 'It did not work'}: ${error} This is the screen now.${wish()} ${/^There is no app called/.test(error) ? 'Tell the user that in one short sentence, and do nothing else for it.' : 'Try another way, or tell the user.'}`);
     else if (settings?.length) tell(`${inWords(outcome({ settings, settingsSummary }))}${wish()}`);
     else if (Array.isArray(taskbar)) {
       const summary = taskbar.length
-        ? taskbar.slice(0, 30).map((b) => `[${b.role}] "${b.name}" at (x=${b.cx ?? Math.round(b.x + b.w / 2)}, y=${b.cy ?? Math.round(b.y + b.h / 2)})`).join('; ')
+        ? taskbar.slice(0, 40).map((b) => `"${b.name}"${b.state ? `, ${b.state}` : ''} (x=${b.cx ?? Math.round(b.x + b.w / 2)}, y=${b.cy ?? Math.round(b.y + b.h / 2)})`).join('; ')
         : 'NONE';
-      tell(`Exact Windows Taskbar icons on this PC: ${summary}. Use ONLY these exact verified names and coordinates — never guess taskbar icon names or positions.${wish()}`);
+      tell(`The icons on the taskbar, from left to right: ${summary}. Use only these names and places.${wish()}`);
     } else if (Array.isArray(apps)) {
       const summary = apps.length
         ? apps.slice(0, 15).map((a) => `${a.name}${a.version ? ` (${a.version})` : ''}`).join(', ')
         : 'NONE FOUND';
-      tell(`Verified installed apps on this PC: ${summary}. NEVER uninstall or click a different app if the requested app is not in this verified list.${wish()}`);
+      tell(`Verified installed apps on this PC: ${summary}. ${apps.length ? 'NEVER uninstall or click a different app if the requested app is not in this verified list.' : NOT_THERE}${wish()}`);
     } else if (Array.isArray(matches)) {
       const summary = matches.length
         ? matches.slice(0, 12).map((m) => `[${m.role}] "${m.name}"${m.scope ? ` [${m.scope}]` : ''} at (x=${m.cx ?? m.x}, y=${m.cy ?? m.y})`).join('; ')
         : 'NONE VISIBLE ON SCREEN';
-      tell(`Verified UI matches (window, taskbar & desktop): ${summary}. Use ONLY these exact verified coordinates, or call taskbar / open if none matched.${wish()}`);
+      tell(`Found in the window in front, on the taskbar and on the desktop: ${summary}. ${matches.length ? 'Use only these names and places.' : NOT_THERE}${wish()}`);
     } else if (Array.isArray(controls) && !left && !hitSummary) {
       const summary = controls.length
         ? controls.slice(0, 24).map((c) => `[${c.role}] "${c.name}"${c.scope ? ` [${c.scope}]` : ''}${c.state ? ` (${c.state})` : ''} at (x=${Math.round(c.x + c.w / 2)}, y=${Math.round(c.y + c.h / 2)})`).join('; ')
@@ -161,15 +162,8 @@ export function liveHands({ screen, say, on }) {
       tell(`Visible controls & taskbar icons: ${summary}.${wish()}`);
     } else {
       const more = { steps: true, delay: cloud ? 600 : 0 }; // the video is a little behind
-      const winNote = frontmostTitle ? ` Active window now: "${frontmostTitle}".` : '';
-      const appNote = openedApp ? ` Launched app: "${openedApp}".` : '';
-      const missNote = misclicked
-        ? ` WRONG TARGET CLICKED: you aimed for "${misclicked.wanted}", but clicked the ${misclicked.role} "${misclicked.actual}". Do NOT claim it worked! Call computer with action taskbar or find_ui to get the exact verified icon coordinates, or action open with the clean app name.`
-        : '';
-      const wrongAppNote = wrongApp
-        ? ` VERIFICATION CHECK: you tried to open "${wrongApp.wanted}", but the window in front is "${wrongApp.actual}". Do NOT claim "${wrongApp.wanted}" opened unless the new picture confirms it; call taskbar or find_ui to locate the real app.`
-        : '';
-      const landed = `${hitSummary ? ` What they landed on: ${hitSummary}.` : ''}${appNote}${winNote}${missNote}${wrongAppNote}${unmoved ? ' So that did not work. Never say that it did, and never click around at random: try one other way, or tell the user.' : ''}`;
+      const winNote = frontmostTitle && !notInFront ? ` The window in front is "${frontmostTitle}".` : '';
+      const landed = `${hitSummary ? ` What they landed on: ${hitSummary}.` : ''}${opened ? ` ${opened}` : ''}${winNote}${unmoved ? ' So that did not work. Never say that it did, and never click around at random: try one other way, or tell the user.' : ''}`;
       if (left) tell(`Only the first of your steps are done, and this is the screen now.${landed}${wish()} Not done yet, because the screen could change before it: ${left}. If it fits this picture, do all of it now, with the places in this picture. Look at each field first: when there is text in it already, type with replace.`, { ...more, left });
       else tell(`Your steps are done, and this is the screen now.${landed} Check in it that they did what you wanted.${wish()} Go on, or if it is all done, call finish and say so in one short sentence.`, more);
     }
@@ -220,7 +214,7 @@ export function liveHands({ screen, say, on }) {
     if (held && !held.said) return no('The step before still needs the yes of the user. Wait for their answer.', 'SILENT');
     const target = screen.aim(wanted);
     if (!target) return no(wanted ? `No connected device is called "${wanted}".` : 'No device of the user is connected. Tell them to connect one in Karjak Live, under My Computer.');
-    if (fresh) Object.assign(order, { run: newRunId(), calls: 0, idle: 0, stuck: false });
+    if (fresh) Object.assign(order, { run: newRunId(), calls: 0, idle: 0, stuck: '' });
     fresh = false;
     order.calls += 1;
     if (order.calls > MAX_CALLS) return no('You have been at this for very long. Ask the user whether to go on.');
@@ -268,8 +262,9 @@ export function liveHands({ screen, say, on }) {
   const finish = (call) => {
     // Goal-completion save guard: if the user explicitly asked to save and no save step was done yet, ask once.
     if (order.stuck) {
-      order.stuck = false; // only once: then it may tell the user that it cannot be done
-      say.answer(call, { error: 'Not done: the last control you used did not move, so nothing has changed. Do it in another way, or tell the user honestly that it did not work, and then call finish.' }, 'WHEN_IDLE');
+      const why = order.stuck;
+      order.stuck = ''; // only once: then it may tell the user that it cannot be done
+      say.answer(call, { error: `Not done: ${why}. Do it in another way, or tell the user honestly that it did not work, and then call finish.` }, 'WHEN_IDLE');
       return;
     }
     if (active && !nudged && requiresSave(order.said) && !SAVE_DONE.test(order.did)) {
@@ -292,7 +287,7 @@ export function liveHands({ screen, say, on }) {
   };
 
   const sendSetting = async (wanted, args) => {
-    if (fresh && !busy) Object.assign(order, { run: newRunId(), calls: 0, idle: 0, stuck: false });
+    if (fresh && !busy) Object.assign(order, { run: newRunId(), calls: 0, idle: 0, stuck: '' });
     fresh = false;
     const { run } = order;
     const withdrawn = held?.token; // they said something else than yes or no, and this is what came of it
@@ -385,7 +380,7 @@ export function liveHands({ screen, say, on }) {
     if (!target) return false;
     const hit = matchInstant(text, { lastScroll: lastInstant, now });
     if (!hit) return false;
-    if (fresh) Object.assign(order, { run: newRunId(), calls: 0, idle: 0, stuck: false });
+    if (fresh) Object.assign(order, { run: newRunId(), calls: 0, idle: 0, stuck: '' });
     fresh = false;
     order.calls += 1;
     device = target.name;

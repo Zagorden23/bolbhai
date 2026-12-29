@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { inflateSync } from 'node:zlib';
-import { androidBackend, androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, matchApp, parseControlsTsv, parseInstalledAppsTsv, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
+import { androidBackend, androidKeys, adbText, changedBoxes, createRunner, createView, patchChanged, png, shrinkRaw, keysToVk, linuxBackend, macBackend, macKey, markLines, isInFront, matchApp, parseControlsTsv, parseInstalledAppsTsv, pickApp, steadyNative, windowsBackend, xdoKeys, xdoTyping,
   changeablePath, connectionStore, isPrivateHostIp, isSafeOpenTarget, createAgentRunner, eventQueue, fileAction, pickLevel, VERSION } from './bolbhai-bridge.mjs';
 import { runLiveChecks } from './live-check.mjs';
 
@@ -40,6 +40,8 @@ test('isSafeOpenTarget allows URLs and plain app names only', () => {
   assert.ok(isSafeOpenTarget('https://example.com/a?b=1'));
   assert.ok(isSafeOpenTarget('notepad'));
   assert.ok(isSafeOpenTarget('msedge'));
+  assert.ok(isSafeOpenTarget('Notepad++'));
+  assert.ok(isSafeOpenTarget('ইউটিউব'), 'the name of an app can be in any script');
   assert.ok(!isSafeOpenTarget('cmd /c del C:\\x'));
   assert.ok(!isSafeOpenTarget('calc & shutdown'));
   assert.ok(!isSafeOpenTarget('file:///C:/Windows/System32/cmd.exe'));
@@ -360,7 +362,9 @@ test('Windows: an app opens by the name of its shortcut when Windows does not kn
   const menu = ['VALORANT\tgame', 'Uninstall VALORANT\tnever', 'Riot Client\triot', 'WordPad\tpad', 'Word\tword', 'Visual Studio Code\tcode', 'WhatsApp\tchat'];
   const apps = menu.map((l) => ({ name: l.split('\t')[0], id: l.split('\t')[1] }));
   const id = (name) => matchApp(name, apps)?.id;
-  assert.deepEqual(['valorant', 'Riot', 'word', 'whats app', 'vs code', 'code', 'uninstall valorant', '...'].map(id), ['game', 'riot', 'word', 'chat', undefined, 'code', undefined, undefined]);
+  assert.deepEqual(['valorant', 'Riot', 'word', 'whats app', 'vs code', 'code', 'uninstall valorant', '...'].map(id), ['game', 'riot', 'word', 'chat', 'code', 'code', undefined, undefined]);
+  const more = ['Chrome Remote Desktop', 'Google Chrome', 'WordPad', 'Microsoft Word', 'Drive', 'Google Drive'].map((name) => ({ name, id: name }));
+  assert.deepEqual(['chrome', 'word', 'drive', 'google drive'].map((name) => matchApp(name, more).name), ['Google Chrome', 'Microsoft Word', 'Drive', 'Google Drive'], 'people leave out who made it');
   const opened = [];
   const native = { async call(line) {
     if (line === 'apps') return Buffer.from(menu.join('\n')).toString('base64');
@@ -374,6 +378,22 @@ test('Windows: an app opens by the name of its shortcut when Windows does not kn
   await pc.open('notepad');
   assert.deepEqual(opened, ['game', 'notepad']);
   await assert.rejects(pc.open('no such thing'), /no app called/);
+});
+
+test('Windows: a relative of the app that was asked for is not opened, only named', async () => {
+  const names = ['YouTube Music', 'OBS Studio', 'VLC media player', 'Telegram Desktop', 'Adobe Photoshop 2025', 'Epic Games Launcher', 'Python 3.12 (64-bit)', 'Calculator', 'Visual Studio Code'];
+  const apps = names.map((name) => ({ name, id: name }));
+  const of = (name) => matchApp(name, apps)?.name;
+  assert.deepEqual(['obs', 'vlc', 'telegram', 'photoshop', 'epic games', 'python', 'calc', 'youtube music'].map(of), ['OBS Studio', 'VLC media player', 'Telegram Desktop', 'Adobe Photoshop 2025', 'Epic Games Launcher', 'Python 3.12 (64-bit)', 'Calculator', 'YouTube Music']);
+  assert.deepEqual(['youtube', 'youtube app', 'visual studio'].map(of), [undefined, undefined, undefined]);
+  const opened = [];
+  const native = { async call(line) {
+    if (line === 'apps') return Buffer.from(names.map((n) => `${n}\t${n}`).join('\n')).toString('base64');
+    if (line.startsWith('open ')) { opened.push(Buffer.from(line.slice(5), 'base64').toString()); throw new Error('The system cannot find the file specified'); }
+    return '';
+  } };
+  await assert.rejects(windowsBackend(native, { width: 100, height: 100 }).open('youtube app'), /no app called "youtube app".*near: YouTube Music\./);
+  assert.ok(!opened.includes('YouTube Music'), opened.join());
 });
 
 test('Windows: a helper that stops or hangs costs one step, not the connection', async () => {
@@ -563,7 +583,7 @@ function livePc(changedAt = '', patience = 0) {
   const native = { async call(line) {
     const [op, ...rest] = line.split(' ');
     if (op === 'pos') return state.cursor.join(' ');
-    if (op === 'focus') return '';
+    if (op === 'focus' || op === 'icons') return '';
     if (op === 'hit') return Buffer.from(state.hits.shift() || '').toString('base64');
     if (op === 'findui') return Buffer.from('Button\tSave\t400\t300\t80\t30\n').toString('base64');
     if (op === 'controls') return Buffer.from('Slider\tVolume\t700\t840\t200\t20\t45%\n').toString('base64');
@@ -1098,54 +1118,183 @@ test('live talk: looking for controls works among other steps, and a device that
   for (const action of ['find_ui', 'controls', 'installed_apps', 'taskbar']) await assert.rejects(phone({ action, query: 'x' }), /cannot list/, action);
 });
 
-test('taskbar & app launch: matchApp strips filler words, prefers real apps over .url bookmarks, and taskbar fallback clicks exact icon center', async () => {
-  const apps = [
-    { name: 'YouTube', id: 'C:\\Users\\A\\Desktop\\YouTube.url' },
-    { name: 'YouTube', id: 'C:\\Users\\A\\Start Menu\\Brave Apps\\YouTube.lnk' },
-    { name: 'YouTube Music', id: 'shell:AppsFolder\\YTMusic' },
-    { name: 'WhatsApp', id: 'shell:AppsFolder\\5319275A.WhatsAppDesktop!App' },
-    { name: 'Google Chrome', id: 'shell:AppsFolder\\Chrome' },
-    { name: 'BolBhai — The autonomous AI workspace', id: 'shell:AppsFolder\\Chrome._crx_bolbhai' },
-  ];
-  for (const q of ['YouTube', 'youtube app', 'YouTube windows app', 'YouTube app from the taskbar', 'open YouTube icon on taskbar']) {
-    const m = matchApp(q, apps);
-    assert.equal(m?.id, 'C:\\Users\\A\\Start Menu\\Brave Apps\\YouTube.lnk', `query="${q}"`);
-  }
-  assert.equal(matchApp('WhatsApp desktop app', apps)?.name, 'WhatsApp');
-  assert.equal(matchApp('Google Chrome', apps)?.name, 'Google Chrome');
+/* What Windows knows about some apps: the id it gives them, the program, and the title of their window. */
+const DESK = {
+  YouTube: ['Brave._crx_yt', 'brave', 'YouTube'],
+  'YouTube Music': ['Chrome._crx_music', 'chrome', 'YouTube Music'],
+  'Google Chrome': ['Chrome', 'chrome', 'YouTube - Google Chrome'],
+  WhatsApp: ['WhatsAppDesktop!App', 'WhatsApp', 'WhatsApp'],
+  'Microsoft Store': ['Microsoft.WindowsStore!App', 'WinStore.App', 'Microsoft Store'],
+  'Windows Security': ['Microsoft.SecHealthUI!App', 'SecHealthUI', 'Windows Security'],
+  'Norton Security': ['{6D80}\\Norton\\norton.exe', 'norton', 'Norton'],
+  Word: ['Microsoft.Office.WINWORD', 'WINWORD', 'YouTube ideas - Word'],
+  'Visual Studio Code': ['Microsoft.VisualStudioCode', 'Code', 'youtube.js - site - Visual Studio Code'],
+  'Notepad++': ['{6D80}\\Notepad++\\notepad++.exe', 'notepad++', 'new 1'],
+  'Riot Client': ['com.riot.client', 'RiotClientUx', 'Riot Client'],
+};
 
-  // Taskbar fallback when an app is pinned on taskbar even if not in Start Menu / AppsFolder
-  const clicks = [];
-  const tbTsv = [
-    'Button\tWhatsApp pinned\t382\t950\t29\t50\t\ttaskbar',
-    'Button\tYouTube pinned\t411\t950\t29\t50\t\ttaskbar',
-    'Button\tGoogle Chrome pinned\t440\t950\t29\t50\t\ttaskbar',
-  ].join('\n');
-  const native = {
-    async call(line) {
-      if (line.startsWith('open ')) throw new Error('not found');
-      if (line === 'apps') return Buffer.from('').toString('base64');
-      if (line === 'taskbar') return Buffer.from(tbTsv).toString('base64');
-      if (line === 'focus') return `brave\t${Buffer.from('YouTube').toString('base64')}`;
-      if (line === 'pos') return '426 975';
-      if (line.startsWith('shot')) return '1280 800 /9j/';
-      if (line.startsWith('click ')) { clicks.push(line); return '426 975'; }
-      return '';
-    },
+/**
+ * A PC with a taskbar, whose windows come to the front as on a real one. `running` says how many windows an app has,
+ * `opens` which app comes up instead of another, and `behind` that new windows stay behind the one in front.
+ */
+function deskPc({ installed = Object.keys(DESK).filter((n) => n !== 'Riot Client'), bar = ['WhatsApp', 'YouTube', 'Google Chrome', 'Riot Client', 'Visual Studio Code'], running = {}, front = '', opens = {}, behind = false, covered = false, game = false } = {}) {
+  const state = { front, running: { ...running }, started: [], clicks: [], lists: 0, cursor: [500, 500] };
+  const b64 = (text) => Buffer.from(text).toString('base64');
+  const left = (i) => 200 + i * 30; // 30 of the 1000 wide, side by side, 950 to 1000 from the top
+  const rows = () => bar.map((name, i) => {
+    const n = state.running[name] || 0;
+    return ['Button', `${name}${n ? ` - ${n} running window${n > 1 ? 's' : ''}` : ''} pinned`, left(i), 950, 30, 50, '', 'taskbar', DESK[name][0]].join('\t');
+  }).concat('Button\tStart\t0\t950\t30\t50\t\ttaskbar\t', 'Button\tVolume Speakers: 40%\t900\t950\t15\t50\t\ttaskbar\t').join('\n');
+  const show = (name) => { state.running[name] ||= 1; if (!behind || !state.front) state.front = name; };
+  const native = { async call(line) {
+    const [op, a, b] = line.split(' ');
+    if (op === 'apps') state.lists += 1;
+    if (op === 'apps') return b64(installed.map((n) => `${n}\tshell:AppsFolder\\${DESK[n][0]}`).join('\n'));
+    if (op === 'taskbar' || op === 'findui' || op === 'controls') return b64(rows());
+    if (op === 'hit') return b64(state.hit || '');
+    if (op === 'icons') return Number(b) >= 950 && !covered ? b64(rows()) : '';
+    if (op === 'focus') return state.front ? [DESK[state.front][1], b64(DESK[state.front][2]), b64(DESK[state.front][0])].join('\t') : 'explorer';
+    if (op === 'open') {
+      const target = Buffer.from(a, 'base64').toString();
+      state.started.push(target);
+      const name = Object.keys(DESK).find((n) => target === `shell:AppsFolder\\${DESK[n][0]}`);
+      if (!name) throw new Error('The system cannot find the file specified');
+      show(opens[name] || name);
+    }
+    if (op === 'click') {
+      if (game) throw new Error('A game is open in front.');
+      state.clicks.push([Number(a), Number(b)]);
+      state.cursor = [Number(a), Number(b)];
+      const name = Number(b) >= 950 && bar[Math.floor((a - 200) / 30)];
+      state.hit = name ? `Button\t${name}${state.running[name] ? ' - 1 running window' : ''} pinned\t\t` : '';
+      if (name && state.front === name) state.front = ''; // a click on the icon of the window in front minimises it
+      else if (name) { behind = false; show(name); }
+    }
+    if (op === 'shot') return '1280 800 /9j/';
+    if (op === 'still') return '1';
+    return state.cursor.join(' ');
+  } };
+  const backend = windowsBackend(native, { width: 1000, height: 1000, monitors: 1 }, 30);
+  return { state, backend, run: createRunner(backend, () => {}, 0) };
+}
+const icon = (i) => [215 + i * 30, 975];
+
+test('open: exactly the app that was asked for, and it says whether that one is in front', async () => {
+  for (const name of ['YouTube', 'youtube app', 'YouTube windows app', 'the YouTube app from the taskbar', 'open YouTube icon on taskbar']) {
+    const { state, backend } = deskPc();
+    assert.deepEqual(await backend.open(name), { openedApp: 'YouTube', openedInFront: true }, name);
+    assert.deepEqual(state.started, ['shell:AppsFolder\\Brave._crx_yt'], name);
+  }
+  const wrong = deskPc({ opens: { YouTube: 'Google Chrome' } });
+  const seen = await wrong.run({ action: 'open', target: 'YouTube app', runId: 'r' });
+  assert.deepEqual([seen.openedApp, seen.openedInFront, seen.frontmostTitle], ['YouTube', false, 'YouTube - Google Chrome'], 'the website in Chrome is not the app');
+  for (const [name, app] of [['Windows Security app', 'Windows Security'], ['Microsoft Word', 'Word'], ['vs code', 'Visual Studio Code'], ['whats app', 'WhatsApp'], ['Notepad++', 'Notepad++']]) {
+    const { backend } = deskPc();
+    assert.deepEqual(await backend.open(name), { openedApp: app, openedInFront: true }, name);
+  }
+});
+
+test('icons have the same name everywhere: without the words that Windows adds to it', async () => {
+  const { run } = deskPc({ running: { YouTube: 1 } });
+  for (const [action, list] of [['taskbar', 'taskbar'], ['find_ui', 'matches'], ['controls', 'controls']]) {
+    const names = (await run({ action, query: 'youtube', runId: 'r' }))[list].map((c) => c.name);
+    assert.ok(names.includes('YouTube') && names.includes('WhatsApp') && !names.some((n) => /pinned|running/.test(n)), `${action}: ${names}`);
+  }
+  assert.deepEqual((await run({ action: 'click', x: icon(1)[0], y: 975, label: 'YouTube', runId: 'r' })).hits.map((h) => h.name), ['YouTube']);
+});
+
+test('open: a running app gets its own window back by its icon, and is not minimised or started twice', async () => {
+  const back = deskPc({ running: { YouTube: 1 }, front: 'Word' });
+  assert.deepEqual(await back.backend.open('youtube'), { openedApp: 'YouTube', openedInFront: true });
+  assert.deepEqual([back.state.clicks, back.state.started], [[icon(1)], []]);
+  const there = deskPc({ running: { YouTube: 1 }, front: 'YouTube' });
+  assert.equal((await there.backend.open('youtube')).openedInFront, true);
+  assert.deepEqual([there.state.clicks, there.state.started, there.state.front], [[], [], 'YouTube']);
+  for (const why of [{ covered: true }, { game: true }, { running: { YouTube: 2 } }]) { // two windows only show small pictures of both
+    const other = deskPc({ running: { YouTube: 1 }, front: 'Word', ...why });
+    assert.equal((await other.backend.open('youtube')).openedInFront, true, JSON.stringify(why));
+    assert.deepEqual([other.state.clicks, other.state.started.length], [[], 1], JSON.stringify(why));
+  }
+  const behind = deskPc({ front: 'Word', behind: true });
+  assert.equal((await behind.backend.open('youtube')).openedInFront, true, 'it opened behind the others, and its icon brings it up');
+  assert.deepEqual([behind.state.started.length, behind.state.clicks], [1, [icon(1)]]);
+  const other = deskPc({ front: 'Word', opens: { YouTube: 'Google Chrome' }, running: { YouTube: 0 } });
+  assert.equal((await other.backend.open('youtube')).openedInFront, false);
+  assert.deepEqual(other.state.clicks, [], 'something came up: another click could minimise it');
+});
+
+test('open: an app that is only on the taskbar, one that is missing, one that is new, and a name that several have', async (t) => {
+  const riot = deskPc();
+  assert.deepEqual(await riot.backend.open('riot client'), { openedApp: 'Riot Client', openedInFront: true });
+  assert.deepEqual(riot.state.clicks, [icon(3)]);
+  assert.equal((await riot.backend.open('youtube')).openedInFront, true);
+  assert.equal(riot.state.lists, 1);
+  const none = deskPc({ installed: ['YouTube Music', 'Google Chrome', 'Norton Security', 'Windows Security'], bar: ['Google Chrome'] });
+  await assert.rejects(none.backend.open('Spotify'), /no app called "Spotify" on this computer/);
+  assert.equal(none.state.front, '', 'and nothing else is opened in its place');
+  await assert.rejects(none.backend.open('youtube app'), /no app called "youtube app".*near: YouTube Music\./, 'a relative is named, not opened');
+  assert.equal(none.state.front, '');
+  await assert.rejects(none.backend.open('security'), /Norton Security, Windows Security/, 'never one of them at random');
+  const installed = ['Google Chrome'];
+  const { backend } = deskPc({ installed, bar: [] });
+  await assert.rejects(backend.open('whatsapp'), /no app called/);
+  installed.push('WhatsApp');
+  const now = performance.now.bind(performance);
+  t.mock.method(performance, 'now', () => now() + 60_000);
+  assert.equal((await backend.open('whatsapp')).openedInFront, true, 'installed a minute ago');
+});
+
+test('what is in front counts as an app by the id from Windows, and by its name only where a document cannot fake it', () => {
+  const front = (name) => ({ appId: DESK[name][0], app: DESK[name][1], title: DESK[name][2] });
+  const app = (name) => ({ name, appId: DESK[name][0] });
+  assert.equal(isInFront(app('YouTube'), front('YouTube')), true);
+  assert.equal(isInFront(app('YouTube'), front('Google Chrome')), false);
+  assert.equal(isInFront(app('YouTube'), { ...front('Word'), appId: '' }), false, 'a document with that name');
+  assert.equal(isInFront(app('WhatsApp'), { app: 'Code', title: 'WhatsApp.js - site - Visual Studio Code' }), false);
+  assert.equal(isInFront(app('Google Chrome'), { ...front('Google Chrome'), appId: 'Chrome.UserData.Profile 6' }), true);
+  assert.equal(isInFront(app('Google Chrome'), front('YouTube Music')), false, 'a web app is not the browser');
+  assert.equal(isInFront(app('Visual Studio Code'), { ...front('Visual Studio Code'), appId: '' }), true);
+  assert.equal(isInFront(app('Notepad++'), { app: 'notepad++', title: 'new 1' }), true);
+  assert.equal(isInFront({ name: 'calc' }, { app: 'ApplicationFrameHost', title: 'Calculator' }), true);
+  for (const [name, title, right] of [['Word', 'Letter - Word', true], ['Word', 'Letter - WordPad', false], ['Notepad', 'new 1 - Notepad++', false], ['Visual Studio', 'site - Visual Studio Code', false], ['Paint', 'Untitled - Paint 3D', false],
+    ['Unity Hub', 'Unity Hub 3.9.1', true], ['Visual Studio Code', 'a.js - Visual Studio Code [Administrator]', true], ['Google Classroom (1)', 'Google Classroom', true]]) {
+    assert.equal(isInFront({ name, appId: 'some.id' }, { app: 'other', title }), right, `${name}: ${title}`);
+  }
+  assert.equal(isInFront(app('YouTube'), { app: '', title: '' }), false);
+});
+
+test('on the taskbar the name decides, not the place: never the icon next to it', async () => {
+  const click = async (i, label, more = {}) => {
+    const pc = deskPc({ bar: ['WhatsApp', 'YouTube', 'Google Chrome', 'Microsoft Store', 'Word'], ...more });
+    const seen = await pc.run({ id: 'a', runId: 'r', pace: 'fast', steps: [{ action: 'click', x: icon(i)[0] + 4, y: 970, label }] });
+    return [pc.state.clicks[0], seen.error];
   };
-  const pc = windowsBackend(native, { width: 1000, height: 1000, monitors: 1 });
-  const run = createRunner(pc, () => {});
-  const tbRes = await run({ id: 'tb1', action: 'taskbar' });
-  assert.deepEqual(tbRes.taskbar.map((b) => [b.name, b.scope, b.cx, b.cy]), [
-    ['WhatsApp pinned', 'taskbar', 397, 975],
-    ['YouTube pinned', 'taskbar', 426, 975],
-    ['Google Chrome pinned', 'taskbar', 455, 975],
+  for (const label of ['YouTube', 'YouTube icon on the taskbar', 'red YouTube app icon', 'YouTube pinned']) {
+    assert.deepEqual(await click(2, label), [icon(1), ''], `${label}: aimed at Chrome`);
+    assert.deepEqual(await click(1, label), [[249, 970], ''], `${label}: aimed right`);
+  }
+  assert.deepEqual(await click(3, 'Microsoft Word icon'), [icon(4), ''], 'the same maker is not the same app');
+  assert.deepEqual(await click(2, 'the third icon in the taskbar'), [[279, 970], ''], 'a label without a name goes where it points');
+  const [nothing, why] = await click(2, 'Spotify icon');
+  assert.equal(nothing, undefined);
+  assert.match(why, /"Google Chrome".*not "Spotify icon".*WhatsApp, YouTube, Google Chrome/s);
+  assert.deepEqual(await click(2, 'YouTube icon', { covered: true }), [[279, 970], ''], 'something else is there, not the taskbar');
+  const far = deskPc();
+  await far.run({ id: 'a', runId: 'r', steps: [{ action: 'click', x: 279, y: 300, label: 'YouTube video' }] });
+  assert.deepEqual(far.state.clicks, [[279, 300]]);
+  const start = deskPc();
+  await start.run({ id: 'a', runId: 'r', steps: [{ action: 'click', x: 10, y: 975, label: 'Start button' }] });
+  assert.deepEqual(start.state.clicks, [[10, 975]]);
+});
+
+test('the names of the icons: as the user reads them, with the middle of each and whether it runs', async () => {
+  const { run } = deskPc({ running: { 'Visual Studio Code': 1 } });
+  const seen = await run({ id: 'a', action: 'taskbar' });
+  assert.deepEqual(seen.taskbar.map((c) => [c.name, c.state, c.cx, c.cy]), [
+    ['Start', undefined, 15, 975], ['WhatsApp', undefined, 215, 975], ['YouTube', undefined, 245, 975], ['Google Chrome', undefined, 275, 975],
+    ['Riot Client', undefined, 305, 975], ['Visual Studio Code', 'open', 335, 975], ['Volume Speakers: 40%', undefined, 908, 975],
   ]);
-  assert.equal(tbRes.frontmostApp, 'brave');
-  assert.equal(tbRes.frontmostTitle, 'YouTube');
-  const openRes = await run({ id: 'op1', action: 'open', target: 'YouTube app from taskbar', runId: 'r1' });
-  assert.equal(openRes.openedApp, 'YouTube');
-  assert.deepEqual(clicks, ['click 426 975 left 1 0']);
+  assert.ok(seen.taskbar.every((c) => !('appId' in c)), 'the ids are of no use to an AI');
 });
 
 test('bridge hardening: IPv6 SSRF parser, macOS -- separator, Android leading minus, fresh setting after stop, and quantized volume tolerance', async (t) => {
@@ -1187,11 +1336,14 @@ test('bridge hardening: IPv6 SSRF parser, macOS -- separator, Android leading mi
     screen: { width: 10, height: 10 },
     cursor: async () => [0, 0],
     screenshot: async () => ({ image: 'P' }),
-    settings: { volume: { get: async () => vol, set: async () => { vol = 47; } } },
+    settings: { volume: { get: async () => vol, set: async () => { vol = 47; }, near: 4 }, brightness: { get: async () => 40, set: async () => {} } },
   }, () => {});
   run.stop();
+  vol = 60;
   const res = await run({ id: 's1', runId: 'r1', fresh: true, action: 'setting', setting: 'volume', value: 45 });
   assert.equal(res.settings[0].reached, true);
+  const stuck = await run({ id: 's2', runId: 'r1', action: 'setting', setting: 'brightness', value: 43 });
+  assert.equal(stuck.settings[0].reached, false, 'near is not there: it did not move at all');
 });
 
 test('live-check: runs all 10 read-only checks without calling any mutating action or setting.set', async () => {
@@ -1214,7 +1366,7 @@ test('live-check: runs all 10 read-only checks without calling any mutating acti
   const native = {
     async call(line) {
       if (line === 'apps') return Buffer.from(appsTsv).toString('base64');
-      if (line === 'taskbar') return Buffer.from(tbTsv).toString('base64');
+      if (line === 'taskbar' || line.startsWith('icons ')) return Buffer.from(tbTsv).toString('base64');
       if (line.startsWith('findui ')) return Buffer.from('Button\tStart\t10\t960\t30\t40\t\ttaskbar').toString('base64');
       if (line.startsWith('installed_apps ')) return Buffer.from(installedTsv).toString('base64');
       if (line === 'focus') return `Code\t${Buffer.from('bolbhai - Visual Studio Code').toString('base64')}`;

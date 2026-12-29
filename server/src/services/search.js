@@ -3,6 +3,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { KEENABLE_API_KEY } from '../config.js';
 import { clampInt, cleanString } from '../utils/validate.js';
 import { cleanUrl, combineSignal, domainOf, readLimited, safeFetch, workingUrl } from '../utils/web.js';
+import { consolidateWikiFromSearch } from './wikiMemory.js';
 
 /* ------------------------------------------------------------------ */
 /* Two search services that work without an account                     */
@@ -275,6 +276,9 @@ export async function implWebSearch(args, ctx) {
     site ? [] : ask('encyclopedia', searchWikipedia(query, 2, signal)),
   ]);
   wiki = onTopic(wiki, searchWords(query));
+  if (wiki.length && ctx.user?._id && ctx.user?.prefs?.memoryEnabled !== false) {
+    consolidateWikiFromSearch(ctx.user._id, wiki);
+  }
   let news = [];
   if (!web.length) {
     [web, news] = await Promise.all([

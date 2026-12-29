@@ -6,7 +6,7 @@ import { recordAudit } from './agent.js';
 import { cloudCommand } from './cloudComputer.js';
 import { activeDevice } from './computers.js';
 import { bridgeStatus, sendDesktopCommand, trackRun } from './desktopBridge.js';
-import { describeHits, describeMeasuredSettings, misclickedHit, notForDevice, settingOrder, unmoved, wrongWindowOpened } from './deviceSettings.js';
+import { describeHits, describeMeasuredSettings, describeOpened, notForDevice, settingOrder, unmoved } from './deviceSettings.js';
 import { activeRuns } from './runs.js';
 import { isRisky, looksLikeSecretText, isSensitiveLabel, requestApproval, resolveApproval } from './safetyGate.js';
 import { desktopCommand, pickComputer, screenAnswer, screenMarks } from './tools.js';
@@ -240,7 +240,7 @@ export async function liveAct(user, body, gone) {
     if (signal.aborted || gone.aborted) return { stopped: true };
     result = { done: 0, error: err.message };
   }
-  const error = cleanString(result.error, 400);
+  const error = cleanString(result.error, 800); // it may name all the icons of a taskbar
   recordAudit(user._id, {
     runId: run,
     kind: held ? 'approval' : 'cursor',
@@ -252,9 +252,6 @@ export async function liveAct(user, body, gone) {
   });
   const done = result.done ?? 0; // a device that failed as a whole may not say it
   const seen = result.image || Array.isArray(result.parts) ? { ...screenAnswer(result, have), cursor: result.cursor || null } : {};
-  const openedStep = (commands || []).slice(0, done).findLast((c) => c.action === 'open');
-  const misclick = misclickedHit(result.hits);
-  const wrongApp = openedStep ? wrongWindowOpened(openedStep.target, result) : null;
   return {
     did: inWords((commands || []).slice(0, done), 60),
     error,
@@ -263,15 +260,13 @@ export async function liveAct(user, body, gone) {
     held,
     ...(result.frontmostApp ? { frontmostApp: cleanString(result.frontmostApp, 80) } : {}),
     ...(result.frontmostTitle ? { frontmostTitle: cleanString(result.frontmostTitle, 160) } : {}),
-    ...(result.openedApp ? { openedApp: cleanString(result.openedApp, 100) } : {}),
+    ...(result.openedApp ? { opened: describeOpened(result), notInFront: result.openedInFront === false } : {}),
     ...(Array.isArray(result.taskbar) ? { taskbar: result.taskbar.slice(0, 50) } : {}),
     ...(Array.isArray(result.matches) ? { matches: result.matches.slice(0, 40) } : {}),
     ...(Array.isArray(result.apps) ? { apps: result.apps.slice(0, 80) } : {}),
     ...(Array.isArray(result.controls) ? { controls: result.controls.slice(0, 80) } : {}),
     ...(Array.isArray(result.settings) ? { settings: result.settings.slice(0, 10), settingsSummary: describeMeasuredSettings(result.settings) } : {}),
     ...(Array.isArray(result.hits) ? { hitSummary: describeHits(result.hits), unmoved: unmoved(result.hits) } : {}),
-    ...(misclick ? { misclicked: misclick } : {}),
-    ...(wrongApp ? { wrongApp } : {}),
     ...seen,
   };
 }

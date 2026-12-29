@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.5.2';
+const VERSION = '2.6.0';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -115,6 +115,15 @@ interface IAudioEndpointVolume { // all of it up to GetMute, because the order i
   [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
 }
 
+[ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IPropertyStore {
+  [PreserveSig] int GetCount(out uint count);
+  [PreserveSig] int GetAt(uint index, out PropertyKey key);
+  [PreserveSig] int GetValue(ref PropertyKey key, [Out] PropVariant value);
+}
+[StructLayout(LayoutKind.Sequential, Pack = 4)] struct PropertyKey { public Guid id; public uint pid; }
+[StructLayout(LayoutKind.Sequential)] class PropVariant { public ushort type; public ushort a, b, c; public IntPtr value; public IntPtr more; }
+
 public static class BB {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
@@ -150,6 +159,14 @@ public static class BB {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint which);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int max);
+  [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr window, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+  [DllImport("ole32.dll")] static extern int PropVariantClear([In, Out] PropVariant value);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint id);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(IntPtr process, ref uint length, StringBuilder id);
   [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
   static readonly Regex Games = new Regex(@"^(VALORANT|cs2|csgo|League of Legends|Fortnite|r5apex|TslGame|RainbowSix|cod\d*$|FC ?\d\d|FIFA ?\d\d|Overwatch|RustClient|EscapeFromTarkov|destiny2|GenshinImpact|RobloxPlayer)", RegexOptions.IgnoreCase);
 
@@ -162,10 +179,40 @@ public static class BB {
     } catch { return ""; }
   }
 
+  // The program in front, the title of its window, and the id by which Windows knows the app.
   static string FocusInfo() {
-    string app = FocusApp();
-    string title = FocusTitle();
-    return title != "" ? app + "\t" + Convert.ToBase64String(Encoding.UTF8.GetBytes(title)) : app;
+    return FocusApp() + "\t" + Convert.ToBase64String(Encoding.UTF8.GetBytes(FocusTitle())) + "\t" + Convert.ToBase64String(Encoding.UTF8.GetBytes(AppId(GetForegroundWindow())));
+  }
+
+  static string ClassOf(IntPtr window) {
+    var name = new StringBuilder(120);
+    GetClassName(window, name, name.Capacity);
+    return name.ToString();
+  }
+
+  // A web app, such as YouTube from a browser, has its id on the window; an app from the Store has it on the program.
+  static string AppId(IntPtr window) {
+    try {
+      var iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+      IPropertyStore store;
+      if (SHGetPropertyStoreForWindow(window, ref iid, out store) == 0 && store != null) {
+        var key = new PropertyKey { id = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 }; // System.AppUserModel.ID
+        var value = new PropVariant();
+        try {
+          if (store.GetValue(ref key, value) == 0 && value.type == 31) return CleanLine(Marshal.PtrToStringUni(value.value), 200);
+        } finally { PropVariantClear(value); Marshal.ReleaseComObject(store); }
+      }
+      if (ClassOf(window) == "CabinetWClass") return "Microsoft.Windows.Explorer"; // a folder, not the desktop
+      uint id;
+      GetWindowThreadProcessId(window, out id);
+      var program = OpenProcess(0x1000, false, id);
+      if (program == IntPtr.Zero) return "";
+      try {
+        uint length = 200;
+        var own = new StringBuilder(200);
+        return GetApplicationUserModelId(program, ref length, own) == 0 ? CleanLine(own.ToString(), 200) : "";
+      } finally { CloseHandle(program); }
+    } catch { return ""; }
   }
 
   static string FocusTitle() {
@@ -271,7 +318,12 @@ public static class BB {
     hit = known ? at : null;
     hitAs = known ? was : "";
   }
-  static void Aim(int x, int y) { var point = new System.Windows.Point(A.X + x, A.Y + y); Aim(() => UIA.AutomationElement.FromPoint(point)); }
+  static void Aim(int x, int y) {
+    var point = new System.Windows.Point(A.X + x, A.Y + y);
+    var top = TopAt(x, y);
+    // Asked for a point, the taskbar answers with all of itself, without a name. So its icon there is found by its place.
+    Aim(() => (TaskbarHandles().Contains(top) ? TaskbarIcons(top).Find(el => el.Cached.BoundingRectangle.Contains(point)) : null) ?? UIA.AutomationElement.FromPoint(point));
+  }
 
   static string Hit() {
     var el = hit;
@@ -317,7 +369,38 @@ public static class BB {
     return IntPtr.Zero;
   }
 
-  static void AppendElement(StringBuilder sb, UIA.AutomationElement el, UIA.AutomationElement.AutomationElementInformation cur, string scope, int maxName, ref int count) {
+  // The window that one sees at (x, y).
+  static IntPtr TopAt(int x, int y) { return GetAncestor(WindowFromPoint(new POINT { X = A.X + x, Y = A.Y + y }), 2); }
+
+  static List<UIA.AutomationElement> Icons(IntPtr window, UIA.ControlType type) {
+    var ask = new UIA.CacheRequest();
+    foreach (var p in new[] { UIA.AutomationElement.NameProperty, UIA.AutomationElement.AutomationIdProperty, UIA.AutomationElement.ControlTypeProperty, UIA.AutomationElement.BoundingRectangleProperty, UIA.AutomationElement.IsOffscreenProperty }) ask.Add(p);
+    using (ask.Activate())
+      return UIA.AutomationElement.FromHandle(window).FindAll(UIA.TreeScope.Descendants, new UIA.PropertyCondition(UIA.AutomationElement.ControlTypeProperty, type))
+        .Cast<UIA.AutomationElement>().Where(el => !el.Cached.IsOffscreen && !string.IsNullOrWhiteSpace(el.Cached.Name)).ToList();
+  }
+
+  // All icons of a taskbar at once, which takes 30 ms. One after the other it took 250, and the last ones were left out.
+  static List<UIA.AutomationElement> TaskbarIcons(IntPtr bar) { return Icons(bar, UIA.ControlType.Button); }
+
+  static void AppendIcons(StringBuilder sb, List<UIA.AutomationElement> icons, string scope, ref int count) {
+    foreach (var el in icons) {
+      string id = el.Cached.AutomationId ?? "";
+      AppendElement(sb, null, el.Cached, scope, 110, ref count, id.StartsWith("Appid: ") ? CleanLine(id.Substring(7), 200) : "");
+    }
+  }
+
+  // The icons where (x, y) is: those of the taskbar or of the desktop. Nothing when another window covers that place.
+  static string IconsAt(int x, int y) {
+    var top = TopAt(x, y);
+    var sb = new StringBuilder();
+    int count = 0;
+    if (TaskbarHandles().Contains(top)) AppendIcons(sb, TaskbarIcons(top), "taskbar", ref count);
+    else if (ClassOf(top) == "Progman" || ClassOf(top) == "WorkerW") AppendIcons(sb, Icons(DesktopListHandle(), UIA.ControlType.ListItem), "desktop", ref count);
+    return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
+  }
+
+  static void AppendElement(StringBuilder sb, UIA.AutomationElement el, UIA.AutomationElement.AutomationElementInformation cur, string scope, int maxName, ref int count, string appId = "") {
     var r = cur.BoundingRectangle;
     if (r.IsEmpty || double.IsNaN(r.X) || double.IsInfinity(r.X) || r.Width < 2 || r.Height < 2) return;
     double left = r.Left - A.X, top = r.Top - A.Y;
@@ -328,7 +411,7 @@ public static class BB {
     int nh = Math.Max(1, Math.Min(1000, (int)Math.Round(r.Height * 1000.0 / A.Height)));
     string role = (cur.ControlType.ProgrammaticName ?? "").Replace("ControlType.", "");
     string name = CleanLine(cur.Name ?? "", maxName);
-    sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\t').Append(State(el)).Append('\t').Append(scope).Append('\n');
+    sb.Append(role).Append('\t').Append(name).Append('\t').Append(nx).Append('\t').Append(ny).Append('\t').Append(nw).Append('\t').Append(nh).Append('\t').Append(el == null ? "" : State(el)).Append('\t').Append(scope).Append('\t').Append(appId).Append('\n');
     count++;
   }
 
@@ -366,12 +449,12 @@ public static class BB {
     } catch { }
   }
 
-  // Exact read-only UIA enumeration of all visible Windows Taskbar icons/buttons on the active monitor.
+  // The icons of the taskbar on this monitor, with the names that Windows gives them.
   static string Taskbar() {
     if (A.Width <= 0 || A.Height <= 0) return "";
     var sb = new StringBuilder();
     int total = 0;
-    foreach (var tb in TaskbarHandles()) ScanControlsRoot(tb, "taskbar", sb, 45, 700, 260, 12, true, ref total);
+    foreach (var tb in TaskbarHandles()) AppendIcons(sb, TaskbarIcons(tb), "taskbar", ref total);
     return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
   }
 
@@ -384,7 +467,7 @@ public static class BB {
     var fg = GetForegroundWindow();
     var tbs = TaskbarHandles();
     if (fg != IntPtr.Zero && !tbs.Contains(fg)) ScanControlsRoot(fg, "window", sb, 65, 1100, 280, 14, false, ref total);
-    foreach (var tb in tbs) ScanControlsRoot(tb, "taskbar", sb, 35, 600, 200, 12, true, ref total);
+    foreach (var tb in tbs) AppendIcons(sb, TaskbarIcons(tb), "taskbar", ref total);
     return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
   }
 
@@ -399,6 +482,11 @@ public static class BB {
     var parts = raw.Split(new[] { ' ', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
     var meaningful = parts.Where(p => !QUERY_NOISE.Contains(p)).ToArray();
     return meaningful.Length > 0 ? string.Join(" ", meaningful) : raw;
+  }
+
+  static bool Fits(string name, string qLow, string qFold, string[] qTokens) {
+    string low = name.ToLowerInvariant();
+    return low.Contains(qLow) || FoldAlphaNum(low).Contains(qFold) || (qTokens.Length > 1 && qTokens.All(tok => low.Contains(tok)));
   }
 
   static void SearchUiRoot(IntPtr hwnd, string scope, string qLow, string qFold, string[] qTokens, StringBuilder sb, int maxCount, int maxVisited, int maxMs, int maxDepth, ref int totalCount) {
@@ -420,12 +508,7 @@ public static class BB {
           var cur = el.Current;
           if (cur.IsPassword) continue;
           string rawName = CleanLine(cur.Name ?? "", 140);
-          if (rawName.Length > 0 && !cur.IsOffscreen) {
-            string nLow = rawName.ToLowerInvariant();
-            string nFold = FoldAlphaNum(nLow);
-            bool hit = nLow.Contains(qLow) || nFold.Contains(qFold) || (qTokens.Length > 1 && qTokens.All(tok => nLow.Contains(tok)));
-            if (hit) AppendElement(sb, el, cur, scope, 120, ref totalCount);
-          }
+          if (rawName.Length > 0 && !cur.IsOffscreen && Fits(rawName, qLow, qFold, qTokens)) AppendElement(sb, el, cur, scope, 120, ref totalCount);
           if (depth < maxDepth) {
             for (var child = walker.GetFirstChild(el); child != null && visited < maxVisited && sw.ElapsedMilliseconds < maxMs; child = walker.GetNextSibling(child)) {
               queue.Enqueue(Tuple.Create(child, depth + 1));
@@ -448,7 +531,7 @@ public static class BB {
     int total = 0;
     var fg = GetForegroundWindow();
     var tbs = TaskbarHandles();
-    foreach (var tb in tbs) SearchUiRoot(tb, "taskbar", qLow, qFold, qTokens, sb, 40, 700, 260, 12, ref total);
+    foreach (var tb in tbs) AppendIcons(sb, TaskbarIcons(tb).Where(el => Fits(el.Cached.Name, qLow, qFold, qTokens)).ToList(), "taskbar", ref total);
     if (fg != IntPtr.Zero && !tbs.Contains(fg)) SearchUiRoot(fg, "window", qLow, qFold, qTokens, sb, 40, 3000, 500, 16, ref total);
     if (total < 10) {
       var desk = DesktopListHandle();
@@ -1083,6 +1166,7 @@ public static class BB {
           case "focus": res = FocusInfo(); break;
           case "geo": res = Geo(); break;
           case "taskbar": res = Taskbar(); break;
+          case "icons": res = IconsAt(int.Parse(p[1]), int.Parse(p[2])); break;
           case "controls": res = Controls(); break;
           case "findui": res = FindUi(p.Length > 1 ? B64(p[1]) : ""); break;
           case "installed_apps": res = InstalledApps(p.Length > 1 ? B64(p[1]) : ""); break;
@@ -1230,7 +1314,7 @@ export function keysToVk(combo) {
 }
 
 export function isSafeOpenTarget(target) {
-  return /^https?:\/\/[^\s"]+$/i.test(target) || /^[\w .-]{1,80}$/.test(target);
+  return /^https?:\/\/[^\s"]+$/i.test(target) || /^[\p{L}\p{M}\p{N}_ .,+'’()!-]{1,80}$/u.test(target);
 }
 
 const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
@@ -1250,8 +1334,10 @@ const PACE = { careful: { wait: 1.5, glide: 450, gap: 400 }, balanced: { wait: 1
  * still(x, y) says whether a place looks as in the last view, and say(text) shows what BolBhai does. idle() says for how
  * many ms the user has touched nothing; only a backend with another way to stop, such as Esc twice, may have it, because
  * with it a moved mouse is a pause and not a stop. `settings` holds what the device itself lets be read (get) or changed
- * (set), by name: 0-100 for volume and brightness, 'on' or 'off' for a switch. hit() says what the last click, drag or
- * text really landed on: { role, name, before, now }, with how it stood before and stands now, or null.
+ * (set), by name: 0-100 for volume and brightness, 'on' or 'off' for a switch; `near` is how far a step of the device may miss. hit() says what the last click, drag or
+ * text really landed on: { role, name, before, now }, with how it stood before and stands now, or null. aim(x, y, label)
+ * gives the place of the icon that the label names, where icons are known by name. open(target) returns { openedApp, openedInFront }
+ * where it can see that: the real name of the app, and whether its window is the one in front now.
  * `steps` is a command with several steps, from the live talk: it ends with one picture, also when a step did not work.
  */
 export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolBhai's server gives a step 45 s
@@ -1353,10 +1439,7 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
       note = 'The sound was muted. That is off now.';
     }
     let now = await one.get();
-    // Quantized hardware (phones with 15 volume steps, discrete WMI brightness) rounds to the nearest step.
-    const reached = () =>
-      now === wanted ||
-      (typeof wanted === 'number' && Math.abs(now - wanted) <= 4 && (!change || now !== before || wanted === 0 || wanted === 100));
+    const reached = () => now === wanted || (one.near >= Math.abs(now - wanted) && now !== before); // `near`: it moves in steps
     for (let i = 0; i < 10 && !reached(); i += 1) { // Windows switches Bluetooth a moment after it has agreed to
       await sleep(100);
       now = await one.get();
@@ -1396,9 +1479,11 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
         break;
       case 'click':
       case 'double_click':
-      case 'right_click':
-        await backend.click(x, y, a === 'right_click' ? 'right' : 'left', a === 'double_click' ? 2 : 1, glide);
+      case 'right_click': {
+        const place = (step.label && (await backend.aim?.(x, y, step.label))) || [x, y];
+        await backend.click(...place, a === 'right_click' ? 'right' : 'left', a === 'double_click' ? 2 : 1, glide);
         break;
+      }
       case 'drag':
         await backend.drag(x, y, px(step.toX, width), px(step.toY, height), glide);
         break;
@@ -1419,8 +1504,8 @@ export function createRunner(backend, onTakeover, patienceMs = 15_000) { // BolB
         break;
       case 'open': {
         if (!isSafeOpenTarget(String(step.target || ''))) throw new Error('Open only accepts an http(s) URL or a plain app name.');
-        const res = await backend.open(String(step.target));
-        return res && typeof res === 'object' && res.openedApp ? { openedApp: res.openedApp } : {};
+        const opened = await backend.open(String(step.target));
+        return opened?.openedApp ? opened : {};
       }
       case 'monitor':
         if (!backend.monitor) throw new Error('BolBhai sees only one monitor of this device.');
@@ -1580,30 +1665,94 @@ function pngParts(before, { rgb, width, height }) {
   return changedBoxes(before.rgb, rgb, width).map((box) => ({ image: dataUrl('png', png(rgb, width, box)), x: box.left, y: box.top }));
 }
 
-const APP_NOISE = new Set([
-  'app', 'apps', 'application', 'program', 'software', 'windows', 'desktop', 'icon', 'shortcut',
-  'from', 'on', 'in', 'the', 'my', 'taskbar', 'start', 'menu', 'pinned', 'window', 'open', 'launch',
-]);
+/* What people say around the name of an app or an icon: "the red YouTube app icon on the taskbar". */
+const APP_NOISE = new Set(
+  `app apps application program software windows window desktop icon icons button logo symbol shortcut browser from on in at of to the a an my this that
+  taskbar start menu bar pinned open opened launch click tap press pc computer laptop please running active red green blue yellow orange purple pink
+  black white grey gray colorful colourful small big round square left right top bottom middle center first second third fourth fifth last next`.split(/\s+/),
+);
+const MAKERS = new Set(['microsoft', 'ms', 'google', 'adobe']); // "Microsoft Word" is only called "Word" in the Start menu
+// What a name may have more than people say, and still be that app: "OBS Studio", "VLC media player", "Python 3.12 (64-bit)".
+const KINDS_OF_APP = new Set(['studio', 'visual', 'media', 'player', 'client', 'launcher', 'games', 'suite', 'edition', 'bit', 'beta', 'for']);
+const words = (text) => String(text || '').toLowerCase().match(/[\p{L}\p{M}\p{N}+#]+/gu) || [];
+const isNoise = (w) => APP_NOISE.has(w);
+const joined = (thing) => words(thing.name).join('');
+const withoutMaker = (thing) => words(thing.name).filter((w) => !MAKERS.has(w)).join('');
 const cleanTaskbarTitle = (name) =>
   String(name || '')
     .replace(/\s*-\s*\d+\s+running\s+windows?\b/i, '')
     .replace(/\s+\bpinned\b$/i, '')
     .trim();
 
-/** The installed app that a plain name means: strips filler like "app"/"from taskbar", prefers real installed apps over web links. */
-export function matchApp(name, apps) {
-  const words = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
-  const raw = words(name);
-  if (!raw.length) return undefined;
-  const meaningful = raw.filter((w) => !APP_NOISE.has(w));
-  const want = meaningful.length ? meaningful : raw;
+/** The things that have exactly this name, also when it is said with more words around it or without its maker. */
+function calledExactly(name, things) {
+  const said = words(name);
+  const parts = said
+    .flatMap((_, i) => said.slice(i).map((__, n) => [i, i + n + 1]))
+    .filter(([from, to]) => [...said.slice(0, from), ...said.slice(to)].every(isNoise))
+    .sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
+  for (const [from, to] of parts) {
+    for (const own of [joined, withoutMaker]) {
+      const found = things.filter((t) => own(t) === said.slice(from, to).join(''));
+      if (found.length) return found;
+    }
+  }
+  return [];
+}
+
+/** The things that a name may mean, such as "chrome" for Google Chrome and "vs code" for Visual Studio Code. */
+function called(name, things) {
+  const rest = words(name).filter((w) => !isNoise(w));
+  for (const want of [rest, rest.filter((w) => !MAKERS.has(w))]) {
+    if (!want.length) continue;
+    const exact = calledExactly(want === rest ? name : want.join(' '), things);
+    if (exact.length) return exact;
+    const starts = things.filter((t) => want.every((w) => words(t.name).some((x) => x.startsWith(w))));
+    if (starts.length) return starts;
+    const short = things.filter((t) => {
+      const own = words(t.name);
+      const initials = own.map((w) => w[0]).join('');
+      return want.every((w) => own.some((x) => x.startsWith(w)) || (w.length > 1 && initials.includes(w)));
+    });
+    if (short.length) return short;
+  }
+  return [];
+}
+
+/** Whether this is the app itself and not a relative of it: "YouTube Music" is not what "YouTube" means. */
+function isTheOne(app, name) {
+  const said = words(name);
+  const own = words(app.name);
+  const extra = own.filter((w) => !said.some((s) => w.startsWith(s) || s.includes(w)) && !isNoise(w) && !MAKERS.has(w) && !KINDS_OF_APP.has(w) && !/^\d+$/.test(w));
+  return !extra.length || said.some((s) => s.length > 1 && own.map((w) => w[0]).join('').includes(s)); // "vs" stands for Visual Studio
+}
+
+/** The installed app that a name means, or undefined. With `whole` it must be the app's whole name. Throws when it could be several. */
+export function matchApp(name, apps, whole = false) {
   const real = apps.filter((app) => !/uninstall/i.test(app.name));
-  const rank = (app) => (/\.url$/i.test(String(app.id || app.path || '')) ? 1 : 0);
-  const exact = real.filter((app) => words(app.name).join('') === want.join('')).sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length);
-  if (exact.length) return exact[0];
-  return real
-    .filter((app) => want.every((w) => words(app.name).some((x) => x.startsWith(w))))
-    .sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length)[0];
+  const rank = ({ id }) => (/\.url$/i.test(id) ? 2 : /^shell:/i.test(id) ? 0 : 1); // Windows' own list has the ids of the apps, a .url is only a link
+  const found = (whole ? calledExactly(name, real) : called(name, real)).sort((a, b) => a.name.length - b.name.length || rank(a) - rank(b));
+  if (!found.length || found.every((app) => joined(app).startsWith(joined(found[0])))) return found.find((app) => isTheOne(app, name));
+  throw new Error(`"${name}" could be one of these: ${[...new Set(found.map((app) => app.name))].slice(0, 12).join(', ')}. Say the whole name of the one you mean.`);
+}
+
+const BROWSERS = /^(chrome|msedge|brave|firefox|opera|vivaldi|arc|chromium|zen)$/i;
+
+/** Whether the window in front is that of this app: by the id that Windows gives both, else by the program and the title. */
+export function isInFront({ name, appId = '' }, front) {
+  const [want, have, program] = [appId, front.appId, front.app].map((text) => String(text || '').toLowerCase());
+  if (want && have) {
+    // "Chrome.UserData.Profile 1" is Chrome too, but "Chrome._crx_..." is a web app of its own.
+    if (have === want || (have.startsWith(`${want}.`) && !have.slice(want.length).includes('_crx_'))) return true;
+    if (BROWSERS.test(program)) return false;
+  }
+  if (want.includes('_crx_')) return false;
+  if (program && want.endsWith(`\\${program}.exe`)) return true;
+  // "YouTube ideas - Word" is Word: before the last dash stands what is open in it. Neither "(64-bit)" nor "3.9.1" is a name.
+  const plain = (text) => words(text.replace(/[([].*$/, '')).join(' ').replace(/( \d+)+$/, '');
+  const mine = plain(name);
+  const seen = [String(front.title || '').split(/\s[-–—|]\s/).at(-1), program].map(plain);
+  return mine !== '' && seen.some((one) => one === mine || (!want && one.startsWith(mine))); // without an id it may be short, such as "calc"
 }
 
 const MARK_COLORS = { amber: '#e0a070', cyan: '#5fd3dc', mint: '#6fdc98', violet: '#c49bf0', rose: '#ff86ad' };
@@ -1633,7 +1782,7 @@ export function parseControlsTsv(raw, max = 80) {
   const items = [];
   for (const line of String(raw || '').split(/\r?\n/)) {
     if (!line) continue;
-    const [roleRaw, nameRaw, xRaw, yRaw, wRaw, hRaw, stateRaw, scopeRaw] = line.split('\t');
+    const [roleRaw, nameRaw, xRaw, yRaw, wRaw, hRaw, stateRaw, scopeRaw, appIdRaw] = line.split('\t');
     const role = clean(roleRaw, 32);
     if (!role || /password/i.test(role)) continue;
     const name = clean(nameRaw, 120);
@@ -1643,7 +1792,8 @@ export function parseControlsTsv(raw, max = 80) {
     const h = clamp(hRaw, 1);
     const state = clean(stateRaw, 24);
     const scope = clean(scopeRaw, 16);
-    items.push({ role, name, x, y, w, h, ...(state ? { state } : {}), ...(scope ? { scope } : {}) });
+    const appId = clean(appIdRaw, 200);
+    items.push({ role, name, x, y, w, h, ...(state ? { state } : {}), ...(scope ? { scope } : {}), ...(appId ? { appId } : {}) });
   }
   items.sort((a, b) => Math.floor(a.y / 18) - Math.floor(b.y / 18) || a.x - b.x);
   return items.slice(0, max).map((c, idx) => ({ n: idx + 1, ...c }));
@@ -1717,8 +1867,65 @@ const WINDOWS_PAGES = {
   sign_in: 'signinoptions', account: 'yourinfo',
 };
 
-export function windowsBackend(native, screen) {
+export function windowsBackend(native, screen, frontMs = 8_000) {
   const start = (target) => native.call(`open ${b64(target)}`);
+  const textOf = async (cmd) => Buffer.from(await native.call(cmd), 'base64').toString('utf8');
+  const listOf = async (cmd, max) =>
+    parseControlsTsv(await textOf(cmd), max).map(({ appId, ...c }) => ({ ...c, ...(c.scope === 'taskbar' ? { name: cleanTaskbarTitle(c.name) } : {}), cx: Math.min(1000, Math.round(c.x + c.w / 2)), cy: Math.min(1000, Math.round(c.y + c.h / 2)) }));
+  const iconsOf = async (cmd) => parseControlsTsv(await textOf(cmd), 200).map((c) => ({ ...c, name: cleanTaskbarTitle(c.name), windows: Number(/ - (\d+) /.exec(c.name)?.[1]) || 0 }));
+  const middle = (c) => [Math.round(((c.x + c.w / 2) / 1000) * screen.width), Math.round(((c.y + c.h / 2) / 1000) * screen.height)];
+  const focusInfo = async () => {
+    const [app = '', ...rest] = String(await native.call('focus').catch(() => '')).split('\t');
+    const [title = '', appId = ''] = rest.map((text) => Buffer.from(text, 'base64').toString('utf8').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim());
+    return { app: app.trim(), title: title.slice(0, 160), appId };
+  };
+
+  let known = { at: -Infinity, apps: [] }; // reading them takes a second
+  async function installed(maxAgeMs = 600_000) {
+    if (performance.now() - known.at > maxAgeMs) {
+      const lines = (await textOf('apps')).split('\n').filter(Boolean).map((l) => l.split('\t'));
+      known = { at: performance.now(), apps: lines.map(([name, id = '']) => ({ name, id, appId: /^shell:AppsFolder\\(.+)/i.exec(id)?.[1] || '' })) };
+    }
+    return known.apps;
+  }
+
+  const onTaskbar = async () => (await iconsOf('taskbar').catch(() => [])).filter((c) => c.appId).map(({ name, appId }) => ({ name, appId }));
+
+  /** Clicks the app's icon on the taskbar, as the user would. False when it has none, or when something covers it. */
+  async function clickIcon({ name, appId }, onlyRunning) {
+    const icons = await iconsOf('taskbar').catch(() => []);
+    const icon = icons.find((c) => (appId && c.appId ? c.appId === appId : c.name === name));
+    if (!icon || (onlyRunning && icon.windows !== 1)) return false; // with more windows it only shows small pictures of them
+    const [x, y] = middle(icon);
+    const there = await iconsOf(`icons ${x} ${y}`).catch(() => []);
+    if (!there.some((c) => c.name === icon.name)) return false;
+    return native.call(`click ${x} ${y} left 1 150`).then(() => true, () => false); // refused while a game is in front
+  }
+
+  /** Waits until an app is in front: at most `ms`, and at once when it is. `each` runs after every look at the window in front. */
+  async function comesUp(app, ms, each = async () => {}) {
+    for (const from = performance.now(); ; await sleep(Math.min(200, ms / 10))) {
+      const front = await focusInfo();
+      if (isInFront(app, front)) return true;
+      if (performance.now() - from >= ms) return false;
+      await each(front, performance.now() - from);
+    }
+  }
+
+  /** Shows an app: its open window, or a new one. True when it really is in front in the end. */
+  async function bringUp(app) {
+    const before = await focusInfo();
+    if (isInFront(app, before)) return true; // a click on its icon would minimise it
+    if ((await clickIcon(app, Boolean(app.id))) && (await comesUp(app, frontMs / 3))) return true;
+    if (!app.id) return false;
+    await start(app.id);
+    let clicked = false;
+    return comesUp(app, frontMs, async ({ app: program, title }, ms) => {
+      // It opened behind the others. Once another window has come up, a click could minimise the right one.
+      if (!clicked && ms > frontMs / 5 && program === before.app && title === before.title) clicked = await clickIcon(app, true);
+    });
+  }
+
   const own = (name, check, from = String) => ({
     get: async () => from(await native.call(`setting ${name}`)),
     set: async (value) => native.call(`setting ${name} ${check(value)}`),
@@ -1752,13 +1959,7 @@ export function windowsBackend(native, screen) {
     say: (text) => native.call(`say ${b64(`BolBhai: ${text}`)}`).catch(() => {}), // only a note; the step itself says what is wrong
     draw: (marks, ms) => native.call(`draw ${b64(markLines(marks, screen))} ${ms}`),
     clearMarks: () => native.call('clear'),
-    focusApp: async () => String(await native.call('focus').catch(() => '')).split('\t')[0].trim(),
-    focusInfo: async () => {
-      const raw = String(await native.call('focus').catch(() => ''));
-      const [app = '', titleB64 = ''] = raw.split('\t');
-      const title = titleB64 ? Buffer.from(titleB64, 'base64').toString('utf8').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 160) : '';
-      return { app: app.trim(), title };
-    },
+    focusInfo,
     geo: async () => {
       const raw = await native.call('geo').catch(() => '');
       const [lat, lon, acc] = String(raw || '').trim().split(/\s+/).map(Number);
@@ -1767,24 +1968,15 @@ export function windowsBackend(native, screen) {
       return { lat, lon, ...(Number.isFinite(acc) && acc > 0 ? { accuracy: acc } : {}) };
     },
     taskbar: async () =>
-      parseControlsTsv(Buffer.from(await native.call('taskbar'), 'base64').toString('utf8'), 50).map((c) => ({
-        ...c,
-        cx: Math.min(1000, Math.round(c.x + c.w / 2)),
-        cy: Math.min(1000, Math.round(c.y + c.h / 2)),
-      })),
-    controls: async () => parseControlsTsv(Buffer.from(await native.call('controls'), 'base64').toString('utf8'), 100),
-    findUi: async (query) =>
-      parseControlsTsv(Buffer.from(await native.call(`findui ${b64(query)}`), 'base64').toString('utf8'), 40).map((c) => ({
-        ...c,
-        cx: Math.min(1000, Math.round(c.x + c.w / 2)),
-        cy: Math.min(1000, Math.round(c.y + c.h / 2)),
-      })),
+      (await iconsOf('taskbar')).map(({ appId, windows, n, role, scope, ...c }) => ({ n, role, name: c.name, ...(windows ? { state: 'open' } : {}), scope, cx: Math.round(c.x + c.w / 2), cy: Math.round(c.y + c.h / 2), ...c })),
+    controls: async () => (await listOf('controls', 120)).map(({ cx, cy, ...c }) => c),
+    findUi: (query) => listOf(`findui ${b64(query)}`, 40),
     installedApps: async (query = '') =>
       parseInstalledAppsTsv(Buffer.from(await native.call(`installed_apps ${b64(query)}`), 'base64').toString('utf8'), query),
     async hit() {
       const all = Buffer.from(await native.call('hit'), 'base64').toString('utf8').split('\t');
       const [role, name, before, now] = all.map((text) => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 100));
-      return all.length === 4 ? { role, name, ...(before ? { before } : {}), ...(now ? { now } : {}) } : null;
+      return all.length === 4 ? { role, name: role === 'Button' ? cleanTaskbarTitle(name) : name, ...(before ? { before } : {}), ...(now ? { now } : {}) } : null;
     },
     cursor: async () => (await native.call('pos')).split(' ').map(Number),
     idle: async () => Number(await native.call('idle')),
@@ -1794,32 +1986,31 @@ export function windowsBackend(native, screen) {
     scroll: (x, y, notches) => native.call(`scroll ${x} ${y} ${notches}`),
     type: (text) => native.call(`type ${b64(text)}`),
     key: (combo) => native.call(`keys ${keysToVk(combo).join(',')}`),
+    /**
+     * Where a click with this label goes. The taskbar's icons are tiny and side by side, and an AI that points by eye often
+     * hits the next one. So the name decides there: [x, y] of that icon, or undefined to click where it points.
+     */
+    async aim(x, y, label) {
+      const icons = await iconsOf(`icons ${x} ${y}`).catch(() => []);
+      const [nx, ny] = [(x / screen.width) * 1000, (y / screen.height) * 1000];
+      const here = icons.find((c) => nx >= c.x && nx <= c.x + c.w && ny >= c.y && ny <= c.y + c.h);
+      const named = called(label, icons);
+      if (!icons.length || named.includes(here) || words(label).every(isNoise)) return undefined;
+      if (named.length === 1) return middle(named[0]);
+      const apps = icons.filter((c) => c.appId);
+      if (here && !(apps.length ? here.appId : here.scope === 'taskbar')) return undefined; // a file on the desktop, the clock: the AI may describe those in its own words
+      if (!here && !named.length) return undefined;
+      throw new Error(`Nothing was clicked: at that place is ${here ? `"${here.name}"` : 'no icon'}, not "${label}". The icons there are: ${(apps.length ? apps : icons).map((c) => c.name).join(', ')}. Click one by its name, or use open with the name of the app.`);
+    },
     async open(target) {
-      try {
-        await start(target); // a website, or a name that Windows itself knows, such as notepad or chrome
-        return /^https?:/i.test(target) ? undefined : { openedApp: target };
-      } catch (err) {
-        if (/^https?:/i.test(target)) throw err;
-      }
-      const lines = Buffer.from(await native.call('apps'), 'base64').toString('utf8').split('\n').filter(Boolean);
-      const app = matchApp(target, lines.map((l) => ({ name: l.split('\t')[0], id: l.split('\t')[1] })));
-      if (app) {
-        await start(app.id);
-        return { openedApp: app.name };
-      }
-      // Fallback: if the app is pinned/open on the Windows Taskbar, click its exact verified UIA center.
-      const tbRaw = await native.call('taskbar').catch(() => '');
-      if (tbRaw) {
-        const btns = parseControlsTsv(Buffer.from(tbRaw, 'base64').toString('utf8'), 50);
-        const btn = matchApp(target, btns.map((b) => ({ name: cleanTaskbarTitle(b.name), id: b })));
-        if (btn?.id) {
-          const cx = Math.max(0, Math.min(screen.width - 1, Math.round(((btn.id.x + btn.id.w / 2) / 1000) * screen.width)));
-          const cy = Math.max(0, Math.min(screen.height - 1, Math.round(((btn.id.y + btn.id.h / 2) / 1000) * screen.height)));
-          await native.call(`click ${cx} ${cy} left 1 0`);
-          return { openedApp: btn.name };
-        }
-      }
-      throw new Error(`There is no app called "${target}" on this computer. Look for it on the screen instead.`);
+      if (/^https?:/i.test(target)) return void (await start(target));
+      let app = matchApp(target, await installed(), true);
+      // A name that Windows itself knows, such as chrome or winword.
+      if (!app && /^[\w .-]+$/.test(target) && (await start(target).then(() => true, () => false))) return { openedApp: target, openedInFront: await comesUp({ name: target }, frontMs) };
+      app ||= matchApp(target, await installed()) || matchApp(target, await onTaskbar()) || matchApp(target, await installed(5_000)); // the last for one that is new
+      const near = app ? '' : [...new Set(called(target, await installed()).filter((a) => !/uninstall/i.test(a.name)).map((a) => a.name))].slice(0, 5).join(', ');
+      if (!app) throw new Error(`There is no app called "${target}" on this computer: it is not among the installed apps and not on the taskbar.${near ? ` Another app comes near: ${near}. Ask the user before you open that.` : ''} When the user asked for the app, tell them so and open nothing else in its place. When they meant a website, open its address.`);
+      return { openedApp: app.name, openedInFront: await bringUp(app) };
     },
     openPath: start,
     settings: {
@@ -2402,6 +2593,7 @@ export async function androidBackend(serial, run = exec) {
           return Math.round((now / max) * 100);
         },
         set: async (value) => shell(`cmd media_session volume --stream 3 --set ${Math.round((percent(value) / 100) * (await sound()).max)}`),
+        near: 4, // a phone has 15 steps
       },
       brightness: {
         get: async () => Math.round((Number(await shell('settings get system screen_brightness')) / 255) * 100),

@@ -14,6 +14,7 @@ import { banditLeaders, recordOf } from '../services/modelRecords.js';
 import { allCatalogModels } from '../services/providers.js';
 import { pastOrders } from '../services/recipes.js';
 import { buildBrainConnectome, getCachedMemories } from '../services/brainMemory.js';
+import { getWikiPoolStats } from '../services/wikiMemory.js';
 import { loadUserCognition, summarizeCognition } from '../services/semanticMemory.js';
 import { baseNet } from '../services/understand.js';
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
@@ -107,11 +108,12 @@ insightsRouter.get(
   '/habits',
   asyncHandler(async (req, res) => {
     if (!learningOn(req.user)) return res.json({ learning: false, habits: null });
-    const [habits, orders, cogProfile, memoryPool] = await Promise.all([
+    const [habits, orders, cogProfile, memoryPool, wikiPool] = await Promise.all([
       habitsOf(req.user, normalizeTimezone(req.query.timezone)),
       pastOrders(req.user),
       loadUserCognition(req.user._id),
       getCachedMemories(req.user._id, { limit: 120 }),
+      getWikiPoolStats(req.user._id),
     ]);
     const instructionDocs = memoryPool.docs.filter((m) => m.category === 'instruction');
     const ruleCount = instructionDocs.length;
@@ -138,6 +140,7 @@ insightsRouter.get(
         ...summarizeCognition(cogProfile),
         banditLeaders: banditLeaders(catalog),
         brain: brainStats,
+        wikiPool,
       },
     }); // one model can come from two places
   }),

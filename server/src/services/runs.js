@@ -6,7 +6,6 @@ const HEARTBEAT_MS = 15_000;
 const ORPHAN_MS = 10 * 60_000; // nobody watching for this long: nobody is there to approve or stop anything
 const KEEP_ENDED_MS = 2 * 60_000; // long enough for a phone to come back for the end of the answer
 const MAX_ACTIVE_PER_USER = 6;
-const MAX_BUFFERED_EVENTS = 4000;
 
 const runs = new Map(); // `${userId}:${runId}` -> run
 const keyOf = (userId, runId) => `${userId}:${runId}`;
@@ -75,9 +74,7 @@ export function createRun({ userId, runId, conversationId = '', mode = '' }) {
         if (frame >= 0) events[frame] = { ...events[frame], image: '' };
         frame = events.length;
       }
-      if (events.length < MAX_BUFFERED_EVENTS || event.type === 'done' || event.type === 'error') {
-        events.push(slimForReplay(event));
-      }
+      events.push(slimForReplay(event)); // every one: a phone that comes back asks for them by number
       for (const res of readers.keys()) write(res, line(event));
     },
     /** Sends what was said from event number `after` on, then everything new, until the run ends. */

@@ -13,11 +13,7 @@ import {
   steadyNative,
   windowsBackend,
 } from './bolbhai-bridge.mjs';
-import {
-  describeMeasuredSettings,
-  misclickedHit,
-  wrongWindowOpened,
-} from '../server/src/services/deviceSettings.js';
+import { describeMeasuredSettings } from '../server/src/services/deviceSettings.js';
 
 const READABLE_SETTINGS = ['volume', 'mute', 'brightness', 'dark_mode', 'wifi', 'bluetooth', 'battery'];
 
@@ -171,25 +167,19 @@ export async function runLiveChecks(backend, { native = null, platform = backend
     return { ok, detail: ok ? `${shot.width}x${shot.height} (~${kb} KB in-memory, not saved)` : 'invalid screenshot payload' };
   }));
 
-  checks.push(await runCheck('anti_hallucination_guards', async () => {
-    // Pick two distinct real adjacent taskbar icons when available so the misclick guard is proven on live names.
-    let iconA = 'YouTube pinned';
-    let iconB = 'WhatsApp pinned';
-    for (let i = 0; i + 1 < taskbarItems.length; i += 1) {
-      const a = cleanName(taskbarItems[i].name);
-      const b = cleanName(taskbarItems[i + 1].name);
-      if (a && b && a.toLowerCase() !== b.toLowerCase() && misclickedHit([{ step: 1, role: 'Button', wanted: a, name: b }])) {
-        iconA = taskbarItems[i].name;
-        iconB = taskbarItems[i + 1].name;
-        break;
-      }
+  checks.push(await runCheck('aim_by_name', async () => {
+    if (!backend?.aim) return { ok: true, skipped: true, detail: `aiming by name not used on ${platform}` };
+    // Points at the neighbour on purpose: the name must win. Nothing is clicked.
+    const icons = taskbarItems.filter((i) => i.name !== 'Start'); // "start" is also what people say for opening something
+    const place = (c) => [c.cx, c.cy].map((n, k) => Math.round((n / 1000) * (k ? backend.screen.height : backend.screen.width)));
+    if (icons.length && native && !(await native.call(`icons ${place(icons[0]).join(' ')}`))) return { ok: true, skipped: true, detail: 'the window in front covers the taskbar' };
+    const wrong = [];
+    for (let i = 0; i + 1 < icons.length; i += 1) {
+      const got = await backend.aim(...place(icons[i + 1]), icons[i].name);
+      const [want] = place(icons[i]);
+      if (!got || Math.abs(got[0] - want) > 4) wrong.push(icons[i].name);
     }
-    const exactOk = misclickedHit([{ step: 1, role: 'Button', wanted: iconA, name: iconA }]) === null;
-    const neighborCaught = misclickedHit([{ step: 1, role: 'Button', wanted: iconA, name: iconB }]) !== null;
-    const wrongBrowser = wrongWindowOpened('YouTube app', { frontmostApp: 'chrome', frontmostTitle: 'New Tab - Google Chrome' }) !== null;
-    const rightApp = wrongWindowOpened('YouTube app', { frontmostApp: 'msedge_proxy', frontmostTitle: 'YouTube' }) === null;
-    const ok = exactOk && neighborCaught && wrongBrowser && rightApp;
-    return { ok, detail: `exact "${cleanName(iconA)}" ok, neighbor "${cleanName(iconB)}" rejected, browser-vs-app guard active` };
+    return { ok: !wrong.length, detail: wrong.length ? `not found by name: ${wrong.join(', ')}` : `${Math.max(0, icons.length - 1)} icons found by name from the place of their neighbour` };
   }));
 
   const passed = checks.filter((c) => c.ok && !c.skipped).length;

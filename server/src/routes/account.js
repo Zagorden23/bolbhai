@@ -6,6 +6,7 @@ import { Message } from '../models/Message.js';
 import { Asset } from '../models/Asset.js';
 import { Artifact } from '../models/Artifact.js';
 import { Memory } from '../models/Memory.js';
+import { WikiKnowledge } from '../models/WikiKnowledge.js';
 import { Schedule, ScheduleRun } from '../models/Schedule.js';
 import { Routine } from '../models/Routine.js';
 import { AuditEvent } from '../models/AuditEvent.js';
@@ -223,6 +224,7 @@ accountRouter.delete(
       Asset.deleteMany({ userId: uid }),
       Artifact.deleteMany({ userId: uid }),
       Memory.deleteMany({ userId: uid }),
+      WikiKnowledge.deleteMany({ userId: uid }),
       Schedule.deleteMany({ userId: uid }),
       ScheduleRun.deleteMany({ userId: uid }),
       Routine.deleteMany({ userId: uid }),

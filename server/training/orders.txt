@@ -161,6 +161,9 @@ ajker {khobor|news|khela|petrol er dam} {ki|bolo|dao|dekhao|koto}
 {फोन|लैपटॉप|टैबलेट|टीवी} की {स्क्रीन|बैटरी|डिस्प्ले} {बदलने|ठीक कराने} का {खर्च|रेट} {कितना है|बताओ}
 {নতুন|সস্তা|ভালো} {ফোন|ল্যাপটপ|স্পিকার|ট্যাবলেট|ইয়ারফোন|টিভি} {@budget টাকার মধ্যে |}{দেখাও|কোনটা কিনব|বলো}
 {ফোনের|ল্যাপটপের|ট্যাবলেটের|টিভির} {স্ক্রিন|ব্যাটারি|ডিসপ্লে} {বদলাতে|সারাতে} কত {খরচ|টাকা লাগবে|লাগে}
+{which|what} is the best {app|software|antivirus|browser|program} {for|to} {editing videos|taking notes|making music|scanning documents|learning english|recording the screen}{ in @year| for free|}
+{latest|new} {news|update|features} {of|about|in} {the |}{new |}@app{ app|}
+{how much does|what does} {@app|netflix|canva pro|office 365|spotify premium} {cost|cost in india|cost per month}
 
 [weather]
 {what is|what's|tell me|check|give me|fetch} the {current |live |accurate |today's |}{weather|weather data|temperature|forecast|humidity|air quality|aqi|rain forecast} {of my location|at my location|in my current location|here|right now|today}
@@ -256,6 +259,16 @@ in @app {make a new file|bold the first line|insert a table|draw a circle|open a
 {open|launch} {the |my |}{camera app|webcam} {on @pc|and snap a picture|and click a selfie|}
 {press|hit} {alt tab|ctrl c|ctrl v|win d|enter|escape|page down|next tab} {on @pc|}
 {scroll|move} {down|up} {a bit|more|on the page} {in @app|on @pc|}
+{bring|get|pull} {the |}@app {window |}{to the front|up|on top}
+{go back to|return to|show me} {the |}@app {window|app}
+{minimise|minimize|maximise|close|hide} {the |}@app{ window| app|}
+is {the |}@app {app |window |}{open|running|in front}{ right now| now|}
+{which|what} {app|icon} is {the |}{first|second|fourth|last} {one |icon |}{on|in} {my |the |}{taskbar|task bar}
+what {is|are} {the name of |}{this|that|the} {green|yellow|round|small|orange} {icon|button|app} {at the bottom|in the corner|on the left|down there}
+{no|wrong|not that one}{, | }{open|i said|i mean|i want} {the |}{right app|other app|@app app|@app application}
+{i want|i need} {the |}@app {app|application|program} {open|started|running}{ please| now|}
+{ইউটিউব|হোয়াটসঅ্যাপ|ক্রোম|টেলিগ্রাম|নোটপ্যাড|ডিসকর্ড} {অ্যাপ |অ্যাপটা |}{খোলো|খুলে দাও|চালু করো|বন্ধ করো}
+{यूट्यूब|व्हाट्सएप|क्रोम|टेलीग्राम|नोटपैड|डिस्कॉर्ड} {ऐप |}{खोलो|खोल दो|चालू करो|बंद करो}
 
 [device]
 {increase|raise|turn up|boost|crank up|set} {the |my |}{device |pc |laptop |computer |system |}{sound|volume|audio|speakers} {fully|to full|to max|to maximum|to 100|to 100%|all the way|all the way up}
@@ -395,6 +408,8 @@ amar {dokan|school|project|channel|biye} er jonno {website|poster|card|app|page}
 {dark theme|battery icon|sound effect|volume button} {wala|wali} {website|app|page|game} {banao|bana do}
 {ডার্ক থিমের|ব্যাটারি আইকনওয়ালা|সাউন্ড এফেক্ট দেওয়া} {একটা |}{অ্যাপ|গেম|পেজ} {বানাও|তৈরি করো|বানিয়ে দাও}
 {look on|search|check} {wikipedia|google|youtube|the web} for @topic{,|} {and then|then|after that} {make|prepare|create|build} {a |}{presentation|report page|chart|poster|slide show|ppt|infographic}
+{make|build|create} {a |me a |}{clone|copy|version} of {the |}@app{ app| website|}
+{make|design|create|draw} {an icon|a logo|a banner|a splash screen|a thumbnail} for {my|our} {app|shop|channel|website|college club}
 
 [talk]
 {explain|what is|define|tell me about|describe} @concept{ in simple words| with an example| briefly| for a kid|}
@@ -455,6 +470,10 @@ amar {phone|laptop|mobile|tv} {garam hoy keno|eto slow keno|charge hoy na keno|b
 amar {porer|notun|ager} {vlog|gaan|project|channel|reel} {er jonno|er} {ekta |}{bhalo |}{naam|idea|caption|topic} {dao|bolo|bhabo}
 {kemon acho|bhalo acho|ki korcho|tumi ki ki kaj paro|amar sathe kotha bolo|tumi ki bangla bojho|tumi kon model}
 {kaise ho|tum kya kya kar sakte ho|mere sath baat karo|kya tum hindi samajhte ho|aap kaun ho|aapki kya capabilities hain}
+{what is|what are|explain|tell me about} {the start menu|the system tray|a desktop shortcut|the recycle bin|a web browser|a background app|an operating system|a file extension|the clipboard}{ in windows| in a computer| in simple words|}
+{how do|how are} {apps|mobile apps|games|notifications|app icons|web browsers} {work|made}{ in simple words|}
+{write|draft|compose} a {short |polite |}{message|text|note} {to|for|asking|telling|inviting} {@friend|my neighbour|my landlord|the principal} {about the @acc group|for the notes|to call me back|that the class is cancelled|to join on @acc}
+{why|how} does {@app|windows|my browser} {use so much memory|start so slowly|make money|work}
 
 [calc]
 {what is|whats|calculate|compute|how much is|solve} {25 + 37|340 / 8|12 * 19|15% of 2400|7 to the power 5|the square root of 1764|99 - 47.5|3/4 + 5/6|45 percent of 900|2x + 5 = 17|the factorial of 12}
@@ -507,6 +526,7 @@ remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorro
 {geyser|pump|main gate|power bank} {bondho korte|on korte|charge dite} mone koriye {dio|debe} {@time e|kal sokale|rate}
 {गीजर|पंप|मेन गेट} बंद करने की याद {दिलाना|दिला देना} {रात 10 बजे|सुबह 6 बजे|आधे घंटे में}
 {গিজার|পাম্প|মেন গেট} বন্ধ করতে মনে করিয়ে {দিও|দেবে} {রাত ১০টায়|সকাল ৬টায়|আধ ঘণ্টা পরে}
+{remind me|tell me} {at @time|@day} to {open|close|update|check} {the |}{@app|bank|college} app
 
 [remember]
 {remember|keep in mind|note|save|memorize} that {my birthday is on 5 june|i live in @city|i am vegetarian|my name is rohan|i study in @class|my exam is in march|my dog is called bruno|i hate long answers}
@@ -528,6 +548,7 @@ remind me {to @todo |}{at @time|on @day|every day at @time|in 20 minutes|tomorro
 {মনে রাখবে|মনে রেখো|মনে রাখো|নোট করো} {যে |}{আমি কলকাতায় থাকি|আমার জন্মদিন ৫ জুন|আমার নাম রোহন|আমি নিরামিষ খাই|আমার বাদামে অ্যালার্জি আছে|আমি @class এ পড়ি|আমি @citybn থাকি}
 {এখন থেকে|সব সময়|এরপর থেকে} {বাংলায়|সহজ ভাষায়|সংক্ষেপে|পয়েন্ট করে} উত্তর {দেবে|দিও}
 {remember|note|keep in mind} that {my laptop has a cracked screen|my tablet is five years old|my speaker is a jbl|i use a mac at work|my monitor is 27 inch|i like low light at night|loud sounds give me a headache}
+{remember|keep in mind|note} that {i always use|i prefer|i like} {the |}@app {app |}{and not|instead of|more than} {the website|the browser|@app}
 
 [other]
 {yes|yeah|ok|okay|sure|no|nope|yes do it|go ahead|continue|carry on|do it|please do|not now|leave it|stop|cancel|wait|again|try again|once more}

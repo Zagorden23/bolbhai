@@ -8,6 +8,8 @@ import { loadRecords } from './services/modelRecords.js';
 import { tryNewModels } from './services/newModels.js';
 import { keepFreeModelsFresh } from './services/providers.js';
 import { baseNet } from './services/understand.js';
+import { getWikiPool } from './services/wikiMemory.js';
+import { WikiKnowledge } from './models/WikiKnowledge.js';
 import { log } from './utils/logger.js';
 
 async function connectWithRetry(attempts = 5) {
@@ -30,9 +32,11 @@ async function main() {
   log.info(`Starting BolBhai server (${isProd ? 'production' : 'development'})`);
   await connectWithRetry();
   log.info(`MongoDB connected: ${safeUri}`);
+  WikiKnowledge.createIndexes().catch(() => {});
 
   const app = createApp();
   baseNet(); // warm UnderstandNet v3 into RAM at startup so first user turn skips 115ms binary unpack
+  getWikiPool(); // warm 12-domain long-term Wikipedia Knowledge Pool + inverted index into RAM at startup
   const server = app.listen(PORT, '0.0.0.0', () => {
     log.info(`BolBhai listening on http://0.0.0.0:${PORT}`);
   });

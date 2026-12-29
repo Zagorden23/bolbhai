@@ -10,7 +10,7 @@ import { Routine } from '../models/Routine.js';
 import { sendMail } from './mailer.js';
 import { cloudCommand, syncCloudLocation } from './cloudComputer.js';
 import { computerMode, deviceId, listDevices } from './computers.js';
-import { describeHits, describeMeasuredSettings, misclickedHit, notForDevice, SETTINGS, settingCommand, unmoved, wrongWindowOpened } from './deviceSettings.js';
+import { describeHits, describeMeasuredSettings, describeOpened, notForDevice, SETTINGS, settingCommand, unmoved } from './deviceSettings.js';
 import { effectiveLocation, fetchWeather, geocodePlace, rememberLocation } from './location.js';
 import { isDocument, MAX_DOCUMENT, readDocument } from './docText.js';
 import { readHtml } from './pageText.js';
@@ -23,6 +23,7 @@ import { implIdentifySong } from './songs.js';
 import { NO_PICTURES, picturesAllowed } from './traffic.js';
 import { implPlayVideo } from './videos.js';
 import { implFindFile } from './webFiles.js';
+import { getWikiPoolStats, getUserWikiEntries, learnWikipediaTopic, recallWikiKnowledge } from './wikiMemory.js';
 import { runInThread } from '../utils/thread.js';
 import { computeNextRun, normalizeTimezone, parseTime, describeSchedule } from '../utils/scheduleUtils.js';
 import { truncate, clampInt, cleanString, escapeRegex } from '../utils/validate.js';
@@ -249,6 +250,19 @@ export const TOOL_SPECS = {
       required: ['id'],
     },
   },
+  wiki_knowledge: {
+    description:
+      'Access and grow BolBhai\'s long-term multi-domain Wikipedia Knowledge Pool (over 1,000 topics in 13 domains, stability 365 days, plus user-learned articles). Use action="recall" for instant encyclopedic recall, action="learn" when the user asks to study, train, or keep a Wikipedia topic in long-term memory, or action="domains" to list trained knowledge domains.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['recall', 'learn', 'domains'], description: 'Default "recall". Use "learn" to fetch a verified Wikipedia article and save it into permanent long-term memory.' },
+        query: { type: 'string', description: 'Concept, topic, or question (required for recall and learn; English, Bengali, or Hindi supported).' },
+        domain: { type: 'string', description: 'Optional domain filter (e.g. physics_astronomy, computer_science_ai, mathematics_logic, biology_medicine, chemistry_materials, india_bengal_heritage, world_history, geography_earth, engineering_tech, economics_civics, literature_arts_philosophy, space_everyday_science).' },
+        lang: { type: 'string', enum: ['en', 'bn', 'hi'], description: 'Optional Wikipedia language edition for action="learn".' },
+      },
+    },
+  },
   create_schedule: {
     description:
       'Create an autopilot schedule that runs a prompt automatically on a recurring basis or once in the future. The result appears in the user\'s Autopilot page. Always tell the user the exact schedule, next run time and timezone.',
@@ -346,7 +360,7 @@ export const TOOL_SPECS = {
   },
   desktop: {
     description:
-      'Operate or inspect the screen of the user\'s own real computer or of their private cloud computer (the system prompt says which are there): screenshot, taskbar (list EVERY pinned/running Windows Taskbar icon with its EXACT OS name and exact 0-1000 center point — NEVER guess taskbar icon names or coordinates!), controls (list visible UI elements of the active window AND taskbar with their center point and state), find_ui (search the active window, Windows Taskbar, and Desktop icons by exact text/name and get exact 0-1000 center coordinates), installed_apps (read-only list/search of installed Windows programs from Control Panel & Store so you NEVER guess an app name), click, double_click, right_click, move, drag, scroll, type text, press a key combo, open an app or URL, or wait. Every acting step returns a fresh screenshot, `frontmostTitle` (real active window title), and `hits` (what the step actually landed on). Coordinates are normalized 0-1000. For volume, brightness and other settings of the device use `device_control`. Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting, or uninstalling.',
+      'Operate or inspect the screen of the user\'s own real computer or of their private cloud computer (the system prompt says which are there): screenshot, taskbar (every icon on the Windows taskbar with its real name and the point to click), controls (the visible UI elements of the window in front and the taskbar with the point to click and their state, such as a slider at 45% or a switch that is off), find_ui (search the window in front, the taskbar and the desktop icons by text/name and get the exact 0-1000 point to click), installed_apps (read-only list/search of installed Windows programs from Control Panel & Store so you NEVER guess an app name before uninstalling), click, double_click, right_click, move, drag, scroll, type text, press a key combo, open an app by its name or a web address, or wait. Every acting step returns a fresh screenshot, `frontmostTitle` (the title of the window in front) and, where the program tells it, `hits`: what the step really landed on and its state before and after. Coordinates are normalized 0-1000. For volume, brightness and other settings of the device use `device_control`. Set risk_level="sensitive" before sending, posting, submitting, purchasing, deleting, or uninstalling.',
     parameters: {
       type: 'object',
       properties: {
@@ -458,7 +472,7 @@ export const TOOL_SPECS = {
   },
 };
 
-const EVERYWHERE = ['web_search', 'find_papers', 'find_file', 'play_video', 'identify_song', 'get_weather', 'ask_sign_in'];
+const EVERYWHERE = ['web_search', 'find_papers', 'find_file', 'play_video', 'identify_song', 'get_weather', 'wiki_knowledge', 'ask_sign_in'];
 const MODE_TOOLS = {
   chat: [...EVERYWHERE, 'read_url', 'run_javascript', 'save_memory', 'search_memories'],
   agent: Object.keys(TOOL_SPECS),
@@ -849,6 +863,66 @@ async function implDeleteMemory(args, ctx) {
   return { content: { ok: true }, display: { deleted: true } };
 }
 
+async function implWikiKnowledge(args, ctx) {
+  const action = ['recall', 'learn', 'domains'].includes(args.action) ? args.action : 'recall';
+  const userId = ctx.user?._id || null;
+
+  if (action === 'domains') {
+    const stats = await getWikiPoolStats(userId);
+    return {
+      content: { ok: true, ...stats },
+      display: { wiki: { action: 'domains', count: stats.totalArticles, domains: stats.totalDomains, learned: stats.learnedArticles } },
+    };
+  }
+
+  const query = cleanString(args.query, 240);
+  if (!query) throw new Error('A topic or question is required in `query`.');
+
+  if (action === 'learn') {
+    if (ctx.user?.prefs?.memoryEnabled === false) {
+      throw new Error('Memory is turned off in the user\'s settings.');
+    }
+    const learned = await learnWikipediaTopic(userId, query, {
+      domain: cleanString(args.domain || '', 60),
+      lang: cleanString(args.lang || '', 4),
+      signal: ctx.signal,
+    });
+    return {
+      content: {
+        ok: true,
+        storedInLongTermMemory: true,
+        article: learned,
+      },
+      display: {
+        wiki: { action: 'learn', title: learned.title, domain: learned.domainLabel, url: learned.url, stability: learned.stability },
+      },
+    };
+  }
+
+  const userEntries = userId ? await getUserWikiEntries(userId) : [];
+  const hits = recallWikiKnowledge(query, {
+    limit: 5,
+    domain: cleanString(args.domain || '', 60),
+    spontaneous: false,
+    userId,
+    extraEntries: userEntries,
+  });
+  return {
+    content: {
+      ok: true,
+      query,
+      count: hits.length,
+      articles: hits,
+      note: hits.length
+        ? 'Verified long-term Wikipedia Knowledge Pool recall. Use web_search additionally for current/changing facts (officeholders, live prices, breaking news).'
+        : 'No close match in the local Wikipedia Knowledge Pool. Call wiki_knowledge with action="learn" to fetch and memorize this topic from Wikipedia permanently.',
+    },
+    display: {
+      wiki: { action: 'recall', query, count: hits.length, titles: hits.map((h) => h.title) },
+    },
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Schedules                                                           */
 /* ------------------------------------------------------------------ */
@@ -1127,7 +1201,7 @@ export function desktopCommand(args = {}) {
     cmd.target = cleanString(args.target || args.text || '', 500);
     // "isro.gov.in" is a website, "notepad.exe" is a program
     if (/^(?:[\w-]+\.)+[a-z]{2,}(?:[/?#]\S*)?$/i.test(cmd.target) && !/\.(exe|msc|lnk|bat|cmd|app)$/i.test(cmd.target)) cmd.target = `https://${cmd.target}`;
-    if (!/^https?:\/\/\S+$/i.test(cmd.target) && !/^[\w .-]{1,80}$/.test(cmd.target)) {
+    if (!/^https?:\/\/\S+$/i.test(cmd.target) && !/^[\p{L}\p{M}\p{N}_ .,+'’()!-]{1,80}$/u.test(cmd.target)) {
       throw new Error('open accepts an http(s) URL or a plain app name (no paths or arguments).');
     }
     const denied = deniedShellReason('open', cmd.target);
@@ -1180,7 +1254,7 @@ async function implDesktop(args, ctx) {
   const result = cloud
     ? await cloudCommand(ctx.user, cmd, { signal: ctx.signal, onStatus: (message) => ctx.emit?.({ type: 'status', message }) })
     : await sendDesktopCommand(device, cmd, { signal: ctx.signal });
-  if (!result?.ok) throw new Error(cleanString(result?.error || 'The desktop action failed.', 300));
+  if (!result?.ok) throw new Error(cleanString(result?.error || 'The desktop action failed.', 800));
   if (action === 'setting') {
     const measured = describeMeasuredSettings(result.settings);
     const failed = Boolean(result.settings?.some(({ reached }) => reached === false));
@@ -1194,12 +1268,9 @@ async function implDesktop(args, ctx) {
   // The browser already has the cloud computer's live picture, so only the action is sent for that one.
   if (image) ctx.screenShown = true;
   if (image) ctx.emit?.({ type: 'desktop_frame', cloud, device, image: cloud ? '' : image, action, x: cmd.x, y: cmd.y, label, width, height });
-  const misclick = misclickedHit(result.hits);
-  const wrongApp = action === 'open' ? wrongWindowOpened(cmd.target, result) : null;
   // Said again here because small models forget the same rule in their instructions.
   const notes = [
-    misclick && `WRONG TARGET CLICKED: you aimed for "${misclick.wanted}" but landed on the ${misclick.role} "${misclick.actual}"${result.frontmostTitle ? ` (active window is now "${cleanString(result.frontmostTitle, 120)}")` : ''}. Do NOT claim it worked! Call desktop with action="find_ui" or action="taskbar" to get the exact verified icon coordinates, or action="open" with the app name.`,
-    wrongApp && `VERIFICATION CHECK: you tried to open "${wrongApp.wanted}", but the active window in front is now "${wrongApp.actual}". Confirm on the screenshot before claiming "${wrongApp.wanted}" opened; if it did not open, call desktop action="taskbar" or action="find_ui" to locate the exact app.`,
+    describeOpened(result),
     unmoved(result.hits) && 'That control stands as it did before, so this did not work. Try another way or say so, and never claim that it worked.',
     ctx.onPhone &&
       'The user sees this screen on their PHONE, so that phone cannot scan a QR code shown on it. For a QR sign-in, tell them: press "Take control" above the screen and choose the other way in, such as "Log in with phone number".',
@@ -1212,7 +1283,6 @@ async function implDesktop(args, ctx) {
       cursor: result.cursor || null,
       ...(result.frontmostApp ? { frontmostApp: cleanString(result.frontmostApp, 80) } : {}),
       ...(result.frontmostTitle ? { frontmostTitle: cleanString(result.frontmostTitle, 160) } : {}),
-      ...(result.openedApp ? { openedApp: cleanString(result.openedApp, 100) } : {}),
       ...(Array.isArray(result.taskbar) ? { taskbar: clickable(result.taskbar, 50) } : {}),
       ...(Array.isArray(result.controls) ? { controls: clickable(result.controls, 80) } : {}),
       ...(Array.isArray(result.matches) ? { query: result.query || cmd.query || '', matches: clickable(result.matches, 40) } : {}),
@@ -1424,6 +1494,7 @@ const IMPLEMENTATIONS = {
   save_memory: implSaveMemory,
   search_memories: implSearchMemories,
   delete_memory: implDeleteMemory,
+  wiki_knowledge: implWikiKnowledge,
   create_schedule: implCreateSchedule,
   list_schedules: implListSchedules,
   delete_schedule: implDeleteSchedule,
@@ -1508,6 +1579,7 @@ export const TOOL_LABELS = {
   save_memory: 'Save memory',
   search_memories: 'Search memories',
   delete_memory: 'Delete memory',
+  wiki_knowledge: 'Wikipedia memory',
   create_schedule: 'Create automation',
   list_schedules: 'List automations',
   delete_schedule: 'Delete automation',

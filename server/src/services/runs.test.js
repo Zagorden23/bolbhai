@@ -127,3 +127,16 @@ test('abortUserRuns stops all runs for a user, user cap rejects 7th concurrent r
     r.end();
   }
 });
+
+test('a phone that comes back late in a very long run gets the rest and the end of it', () => {
+  const run = createRun({ userId: 'u_long', runId: 'long' });
+  run.attach(reader());
+  for (let i = 0; i < 6000; i += 1) run.push({ type: 'text', delta: `${i} ` });
+  run.push({ type: 'done', status: 'done' });
+  const back = reader();
+  run.attach(back, 4500);
+  run.end();
+  assert.equal(back.events().length, 1501);
+  assert.equal(back.events()[0].delta, '4500 ');
+  assert.equal(back.events().at(-1).type, 'done');
+});

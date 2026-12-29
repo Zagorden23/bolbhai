@@ -2,7 +2,9 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import { pipeline, Readable } from 'node:stream';
 import tls from 'node:tls';
+import zlib from 'node:zlib';
 
 const NATIVE_FETCH = globalThis.fetch;
 
@@ -127,7 +129,9 @@ export async function fetchPinned(urlObj, pinned, init = {}) {
     if (init.headers instanceof Headers) init.headers.forEach((v, k) => { headers[k] = v; });
     else Object.assign(headers, init.headers);
   }
-  if (!Object.keys(headers).some((k) => k.toLowerCase() === 'host')) headers.Host = hostHeader;
+  const given = Object.keys(headers).map((k) => k.toLowerCase());
+  if (!given.includes('host')) headers.Host = hostHeader;
+  if (!given.includes('accept-encoding')) headers['Accept-Encoding'] = 'gzip, deflate, br';
   const body = init.body;
   return new Promise((resolve, reject) => {
     const req = mod.request(
@@ -154,20 +158,11 @@ export async function fetchPinned(urlObj, pinned, init = {}) {
           else if (v !== undefined) respHeaders.set(k, String(v));
         }
         const nullBody = [101, 204, 205, 304].includes(status);
-        const stream = nullBody
-          ? null
-          : new ReadableStream({
-              start(controller) {
-                res.on('data', (chunk) => controller.enqueue(new Uint8Array(chunk)));
-                res.on('end', () => controller.close());
-                res.on('error', (err) => controller.error(err));
-              },
-              cancel() {
-                res.destroy();
-              },
-            });
+        // Unlike fetch, this does not unpack by itself what a site sends compressed.
+        const encoding = String(res.headers['content-encoding'] || '').toLowerCase();
+        const unpack = /gzip|deflate/.test(encoding) ? zlib.createUnzip() : encoding === 'br' ? zlib.createBrotliDecompress() : null;
         if (nullBody) res.resume();
-        resolve(new Response(stream, { status, statusText: res.statusMessage || '', headers: respHeaders }));
+        resolve(new Response(nullBody ? null : Readable.toWeb(unpack ? pipeline(res, unpack, () => {}) : res), { status, statusText: res.statusMessage || '', headers: respHeaders }));
       },
     );
     req.on('error', reject);

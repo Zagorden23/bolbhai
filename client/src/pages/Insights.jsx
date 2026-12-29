@@ -138,6 +138,7 @@ function Learned({ learned, onSetUp, onDismiss }) {
   const tested = Array.isArray(learned.testedModels) ? learned.testedModels : [];
   const cog = learned.cognition || null;
   const brain = cog?.brain || null;
+  const wikiPool = cog?.wikiPool || null;
   const leaders = Array.isArray(cog?.banditLeaders) ? cog.banditLeaders : [];
   const transitions = Array.isArray(cog?.topTransitions) ? cog.topTransitions : [];
   const weakIntents = Array.isArray(cog?.weakIntents) ? cog.weakIntents : [];
@@ -164,6 +165,8 @@ function Learned({ learned, onSetUp, onDismiss }) {
     orders > 0 && `From ${amount(orders, ['order', 'orders'])} of yours, BolBhai learned what you mean and which way works.`,
     brain?.totalMemories > 0 &&
       `Bi-hemispheric memory links ${amount(brain.totalMemories, ['engram', 'engrams'])} (${brain.leftCount} Left analytical, ${brain.rightCount} Right holistic${brain.bilateralCount ? `, ${brain.bilateralCount} Bilateral` : ''}) across ${amount(brain.totalSynapses, ['synapse', 'synapses'])} and ${amount(brain.callosalBridges, ['Corpus Callosum bridge', 'Corpus Callosum bridges'])}${brain.totalStimulations ? ` (${amount(brain.totalStimulations, ['stimulation', 'stimulations'])})` : ''}.`,
+    wikiPool?.totalArticles > 0 &&
+      `Long-term Wikipedia Knowledge Pool holds ${amount(wikiPool.totalArticles, ['article', 'articles'])} across ${amount(wikiPool.totalDomains, ['domain', 'domains'])} (${wikiPool.trainedArticles} trained${wikiPool.learnedArticles ? `, ${wikiPool.learnedArticles} learned by you` : ''}; ${amount(wikiPool.totalSynapses, ['synapse', 'synapses'])}, ${wikiPool.stabilityDays || 365}-day retention).`,
     cog?.adaptations > 0 && `UnderstandNet v${cog.neuralVersion || 3} has adapted across ${amount(cog.adaptations, ['interaction', 'interactions'])} to predict your workflows faster.`,
     weakSummary.length > 0 &&
       `Auto mode is currently raising effort and adding self-checks on: ${weakSummary.join(', ')}.`,

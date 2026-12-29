@@ -245,6 +245,30 @@ test('liveCommands and liveAct support direct verified device settings and propa
   assert.equal(hitRes.unmoved, true, 'so that nobody can say it worked');
 });
 
+test('whether an app that was opened is in front is what the device measured, by voice and in a chat', async (t) => {
+  const { user, device } = connect(t, { live: true, platform: 'win32' }, ({ steps, target = steps[0].target }) => ({
+    ok: true, done: 1, image: JPEG, openedApp: target, openedInFront: target === 'YouTube', frontmostApp: 'Code', frontmostTitle: 'notes.txt - Visual Studio Code',
+  }));
+  user.prefs.deviceId = device;
+  const open = (text) => liveAct(user, { device, run: 'r1', steps: [{ action: 'open', target: 'the app', text }] }, never);
+  const chat = async (target) => JSON.parse((await executeTool('desktop', { action: 'open', target }, { mode: 'act', user, runId: 'r2' })).content);
+  const good = await open('YouTube');
+  assert.deepEqual([/"YouTube" is open and in front/.test(good.opened), good.notInFront, good.frontmostTitle], [true, false, 'notes.txt - Visual Studio Code']);
+  assert.match((await chat('YouTube')).note, /"YouTube" is open and in front/);
+  const bad = await open('WhatsApp');
+  assert.deepEqual([/"WhatsApp" was started, but the window in front is "notes/.test(bad.opened), bad.notInFront], [true, true]);
+  assert.match((await chat('WhatsApp')).note, /"WhatsApp" was started, but the window in front is "notes/);
+  const names = Array.from({ length: 25 }, (_, i) => `Application ${i}`).join(', ');
+  const wrong = connect(t, { live: true, platform: 'win32' }, () => ({ ok: false, done: 0, error: `Nothing was clicked. The icons there are: ${names}.` }));
+  wrong.user.prefs.deviceId = wrong.device;
+  const click = { action: 'click', x: 1, y: 1 };
+  assert.match((await liveAct(wrong.user, { device: wrong.device, run: 'r1', steps: [{ ...click, target: 'YouTube' }] }, never)).error, /Application 24/, 'no name is cut off');
+  assert.match((await executeTool('desktop', { ...click, target_label: 'YouTube' }, { mode: 'act', user: wrong.user, runId: 'r2' })).content, /Application 24/);
+  assert.equal(liveCommands([{ action: 'open', target: 'হোয়াটসঅ্যাপ' }])[0].target, 'হোয়াটসঅ্যাপ', 'apps have names in every script');
+  assert.equal(liveCommands([{ action: 'open', target: 'Notepad++ (64-bit)' }])[0].target, 'Notepad++ (64-bit)');
+  for (const bad of ['C:\\Windows\\notepad.exe', 'notepad & calc', 'a"b', '$(calc)', 'x|y', 'file:///c:/x']) assert.throws(() => liveCommands([{ action: 'open', target: bad }]), /plain app name/, bad);
+});
+
 const FULL = { action: 'setting', setting: 'volume', value: 'full' };
 const DRAG = { action: 'drag', target: 'volume slider', x: 450, y: 900, to_x: 990, to_y: 900 };
 /** A device that sets its volume to what it is told, or stays at 45%. */

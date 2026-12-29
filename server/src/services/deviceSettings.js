@@ -135,11 +135,22 @@ export const unmoved = (hits) => known(hits).some(stuck);
 export const describeHits = (hits) =>
   known(hits)
     .map((hit) => {
-      const [name, before, now] = [hit.name, hit.before, hit.now].map((v) => cleanString(v, 100));
+      const [name, before, now, wanted] = [hit.name, hit.before, hit.now, hit.wanted].map((v) => cleanString(v, 100));
+      const [a, b] = [name, wanted].map((v) => v.toLowerCase());
+      const meant = a && b && !a.includes(b) && !b.includes(a) ? `, meant for "${wanted}",` : ''; // "compose" and "New mail" may be the same: the AI judges
       const state = stuck(hit) ? `, state UNCHANGED at ${now}` : now === 'gone' ? ', which is gone now' : before && now && before !== now ? `, ${before} -> ${now}` : now ? `, ${now}` : '';
-      return `step ${Number(hit.step) || 1} landed on the ${KINDS[hit.role]}${name ? ` "${name}"` : ''}${state}`;
+      return `step ${Number(hit.step) || 1}${meant} landed on the ${KINDS[hit.role]}${name ? ` "${name}"` : ''}${state}`;
     })
     .join('; ');
+
+/** What came of opening an app: its real name, and whether the device found its window in front. '' when it measured nothing. */
+export function describeOpened({ openedApp, openedInFront, frontmostTitle, frontmostApp } = {}) {
+  const name = cleanString(openedApp, 100);
+  if (!name || typeof openedInFront !== 'boolean') return '';
+  if (openedInFront) return `"${name}" is open and in front now. If that is another app than the user asked for, tell them so.`;
+  const front = cleanString(frontmostTitle || frontmostApp, 120);
+  return `"${name}" was started, but ${front ? `the window in front is "${front}"` : 'it is not in front'}. Look at the new picture, and say that it is open only when you see it there.`;
+}
 
 const OF_AN_APP = /\b(youtube|video|player|spotify|vlc|music|song|tab|app|zoom|meet|teams|discord|game|mixer|chrome|edge|firefox|browser|mic|microphone)\b/i;
 
@@ -167,98 +178,4 @@ export function notForDevice(name, info, commands) {
   }
   const slider = commands.map(ownSlider).find((setting) => info?.settings?.includes(setting));
   return slider ? `Nothing was done. The mouse often misses the ${slider} slider, and this device sets it exactly by itself: call device_control with setting "${slider}" and a value from 0 to 100, or with change.` : '';
-}
-
-/* ---- Wrong-target click & wrong-window app verification ---- */
-
-const TARGET_NOISE = new Set([
-  'click', 'double', 'right', 'tap', 'press', 'open', 'launch', 'start', 'select', 'hit',
-  'icon', 'button', 'app', 'apps', 'application', 'program', 'software', 'windows', 'window',
-  'tab', 'item', 'entry', 'row', 'tile', 'shortcut', 'taskbar', 'tray', 'desktop', 'menu',
-  'bar', 'panel', 'field', 'box', 'input', 'link', 'switch', 'slider', 'control', 'area',
-  'pinned', 'running', 'active', 'current', 'selected', 'from', 'on', 'in', 'at', 'of', 'to',
-  'the', 'my', 'this', 'that', 'a', 'an', 'for', 'with', 'next', 'first', 'second', 'last', 'one',
-]);
-
-const APP_ALIASES = {
-  code: ['visual', 'studio', 'vscode', 'code'],
-  vscode: ['visual', 'studio', 'code'],
-  msedge: ['edge', 'microsoft'],
-  edge: ['msedge', 'microsoft'],
-  chrome: ['google', 'chrome'],
-  explorer: ['file', 'explorer', 'files'],
-  winword: ['word', 'microsoft'],
-  powerpnt: ['powerpoint', 'microsoft'],
-  calc: ['calculator', 'calculatorapp'],
-  calculatorapp: ['calculator', 'calc'],
-  cmd: ['command', 'prompt', 'terminal', 'windowsterminal'],
-  windowsterminal: ['terminal', 'powershell', 'cmd'],
-  wt: ['terminal', 'windowsterminal'],
-  notepad: ['notepad'],
-  whatsapp: ['whatsapp'],
-  youtube: ['youtube'],
-  spotify: ['spotify'],
-};
-
-function identityTokens(text) {
-  const words = String(text || '')
-    .toLowerCase()
-    .replace(/\b\d+\s+running\s+windows?\b/gi, ' ')
-    .match(/[\p{L}\p{N}]+/gu) || [];
-  return words.filter((w) => w.length >= 2 && !TARGET_NOISE.has(w) && !/^\d+$/.test(w));
-}
-
-function tokensMatch(wantTokens, gotTokens) {
-  if (!wantTokens.length || !gotTokens.length) return true;
-  const expandedWant = new Set(wantTokens);
-  for (const t of wantTokens) for (const a of APP_ALIASES[t] || []) expandedWant.add(a);
-  const expandedGot = new Set(gotTokens);
-  for (const t of gotTokens) for (const a of APP_ALIASES[t] || []) expandedGot.add(a);
-  const wantJoined = wantTokens.join('');
-  const gotJoined = gotTokens.join('');
-  if (gotJoined.includes(wantJoined) || wantJoined.includes(gotJoined)) return true;
-  for (const w of expandedWant) {
-    for (const g of expandedGot) {
-      if (w === g || (w.length >= 3 && g.startsWith(w)) || (g.length >= 3 && w.startsWith(g))) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Detects when a click/double-click aimed at one named icon/button (e.g. "YouTube pinned") actually landed on
- * a completely different UIA control (e.g. "Google Chrome pinned" or "WhatsApp pinned").
- */
-export function misclickedHit(hits) {
-  for (const hit of known(hits)) {
-    const wanted = cleanString(hit.wanted || '', 120);
-    const actual = cleanString(hit.name || '', 120);
-    if (!wanted || !actual) continue;
-    const wantToks = identityTokens(wanted);
-    const gotToks = identityTokens(actual);
-    if (!wantToks.length || !gotToks.length) continue;
-    if (!tokensMatch(wantToks, gotToks)) {
-      return { step: Number(hit.step) || 1, wanted, actual, role: KINDS[hit.role] || hit.role };
-    }
-  }
-  return null;
-}
-
-/**
- * Detects when opening an app by name (not a web URL) left a different app/window in front
- * (e.g. wanted "YouTube app" but "New Tab - Google Chrome" or "WhatsApp" came to the front).
- */
-export function wrongWindowOpened(target, { openedApp = '', frontmostApp = '', frontmostTitle = '' } = {}) {
-  const raw = cleanString(target || '', 160);
-  if (!raw || /^https?:\/\//i.test(raw)) return null;
-  const wantToks = identityTokens(raw);
-  if (!wantToks.length) return null;
-  const titleToks = identityTokens(frontmostTitle);
-  const appToks = identityTokens(frontmostApp);
-  if (!titleToks.length && !appToks.length) return null;
-  if (titleToks.length && tokensMatch(wantToks, titleToks)) return null;
-  if (appToks.length && tokensMatch(wantToks, appToks)) return null;
-  // If we opened a known installed app AND the OS just hadn't focused its window yet (still showing BolBhai), only warn plainly.
-  const actual = cleanString(frontmostTitle || frontmostApp, 120);
-  return { wanted: raw, actual, openedApp: cleanString(openedApp, 100) };
 }

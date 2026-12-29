@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { matchApp, parseControlsTsv, isPrivateHostIp } from '../../../bridge/bolbhai-bridge.mjs';
-import { misclickedHit, wrongWindowOpened, settingCommand, notForDevice } from './deviceSettings.js';
+import { settingCommand, notForDevice } from './deviceSettings.js';
 import { computeNextRun, normalizeTimezone } from '../utils/scheduleUtils.js';
 import { assertPublicUrl } from '../utils/web.js';
-import { liveHands } from '../../../client/src/lib/liveHands.js';
 
 // Realistic Windows 11 taskbar strip (1920x1200, 55px adjacent icons matching the real desktop layout)
 const TASKBAR_APPS = [
@@ -28,9 +27,9 @@ const TASKBAR_APPS = [
 
 const START_MENU_ENTRIES = [
   // Include decoy .url shortcuts alongside real .lnk / AppsFolder entries to verify native-app preference
-  { name: 'YouTube', path: 'C:\\Users\\Demo\\Desktop\\YouTube.url' },
-  { name: 'Spotify', path: 'C:\\Users\\Demo\\Desktop\\Spotify.url' },
-  ...TASKBAR_APPS.map((a) => ({ name: a.name, path: a.lnk })),
+  { name: 'YouTube', id: 'C:\\Users\\Demo\\Desktop\\YouTube.url' },
+  { name: 'Spotify', id: 'C:\\Users\\Demo\\Desktop\\Spotify.url' },
+  ...TASKBAR_APPS.map((a) => ({ name: a.name, id: a.lnk })),
 ];
 
 test('hardcore 128-trial Windows taskbar & app resolution: never substitutes Chrome or .url for a native app', () => {
@@ -52,92 +51,12 @@ test('hardcore 128-trial Windows taskbar & app resolution: never substitutes Chr
       const found = matchApp(query, START_MENU_ENTRIES);
       assert.ok(found, `trial ${trials + 1}: matchApp(${JSON.stringify(query)}) returned nothing`);
       assert.equal(found.name, app.name, `trial ${trials + 1}: "${query}" matched "${found.name}" instead of "${app.name}"`);
-      assert.equal(found.path, app.lnk, `trial ${trials + 1}: "${query}" picked "${found.path}" instead of native "${app.lnk}"`);
-      assert.ok(!/\.url$/i.test(found.path), `trial ${trials + 1}: must prefer .lnk/AppsFolder over .url`);
+      assert.equal(found.id, app.lnk, `trial ${trials + 1}: "${query}" picked "${found.id}" instead of native "${app.lnk}"`);
+      assert.ok(!/\.url$/i.test(found.id), `trial ${trials + 1}: must prefer .lnk/AppsFolder over .url`);
       trials += 1;
     }
   }
   assert.equal(trials, 128);
-});
-
-test('hardcore 120+ trial adjacent taskbar misclick matrix catches every off-by-one icon click with 0 false positives', () => {
-  let caught = 0;
-  let exactOk = 0;
-
-  // Every app clicked accurately -> 0 false positives
-  for (const app of TASKBAR_APPS) {
-    for (const wanted of [app.name, `${app.name} app`, `${app.name} taskbar icon`, `Open ${app.name}`]) {
-      const hit = [{ step: 1, role: 'Button', name: app.taskbar, wanted }];
-      assert.equal(misclickedHit(hit), null, `false positive when wanted="${wanted}" and landed on "${app.taskbar}"`);
-      exactOk += 1;
-    }
-  }
-
-  // Every adjacent pair (left and right neighbor, 55px apart) -> 100% caught
-  for (let i = 0; i < TASKBAR_APPS.length; i += 1) {
-    const intended = TASKBAR_APPS[i];
-    const neighbors = [TASKBAR_APPS[i - 1], TASKBAR_APPS[i + 1]].filter(Boolean);
-    for (const wrong of neighbors) {
-      for (const wanted of [intended.name, `${intended.name} app`, `${intended.name} from taskbar`]) {
-        const hit = [{ step: 1, role: 'Button', name: wrong.taskbar, wanted }];
-        const miss = misclickedHit(hit);
-        assert.ok(miss, `missed misclick: wanted="${wanted}" but clicked neighbor "${wrong.taskbar}"`);
-        assert.equal(miss.actual, wrong.taskbar);
-        caught += 1;
-      }
-    }
-  }
-
-  assert.equal(exactOk, 64);
-  assert.equal(caught, 90);
-});
-
-test('app-vs-browser and wrong-window verifier catches Chrome/neighbor openings while accepting real PWA & native windows', () => {
-  // User asked for YouTube app, Chrome opened instead -> CAUGHT
-  assert.equal(
-    wrongWindowOpened('YouTube', { frontmostApp: 'chrome', frontmostTitle: 'New Tab - Google Chrome' })?.actual,
-    'New Tab - Google Chrome',
-  );
-  // User asked for YouTube app, adjacent WhatsApp opened instead -> CAUGHT
-  assert.equal(
-    wrongWindowOpened('YouTube app from taskbar', { frontmostApp: 'WhatsApp', frontmostTitle: 'WhatsApp' })?.actual,
-    'WhatsApp',
-  );
-  // User asked for YouTube app, Brave PWA YouTube window opened -> ACCEPTED (title contains YouTube!)
-  assert.equal(
-    wrongWindowOpened('YouTube app', { frontmostApp: 'brave', frontmostTitle: 'YouTube' }),
-    null,
-  );
-  // User asked for YouTube app, Edge PWA YouTube window opened -> ACCEPTED
-  assert.equal(
-    wrongWindowOpened('YouTube', { frontmostApp: 'msedge', frontmostTitle: '(3) YouTube' }),
-    null,
-  );
-  // User asked for BolBhai app, Zoom opened instead -> CAUGHT
-  assert.equal(
-    wrongWindowOpened('BolBhai app', { frontmostApp: 'Zoom', frontmostTitle: 'Zoom Workplace' })?.actual,
-    'Zoom Workplace',
-  );
-  // User asked for BolBhai app, BolBhai PWA window opened -> ACCEPTED
-  assert.equal(
-    wrongWindowOpened('BolBhai app', { frontmostApp: 'msedge', frontmostTitle: 'BolBhai — The autonomous AI workspace' }),
-    null,
-  );
-  // User asked for an explicit URL -> browser is allowed
-  assert.equal(
-    wrongWindowOpened('https://youtube.com', { frontmostApp: 'chrome', frontmostTitle: 'YouTube - Google Chrome' }),
-    null,
-  );
-  // User asked for Notepad, Calculator opened -> CAUGHT
-  assert.equal(
-    wrongWindowOpened('Notepad', { frontmostApp: 'CalculatorApp', frontmostTitle: 'Calculator' })?.actual,
-    'Calculator',
-  );
-  // User asked for Notepad, Notepad opened -> ACCEPTED
-  assert.equal(
-    wrongWindowOpened('Notepad', { frontmostApp: 'Notepad', frontmostTitle: 'Untitled - Notepad' }),
-    null,
-  );
 });
 
 test('parseControlsTsv tags taskbar controls with scope=taskbar separately from foreground window controls', () => {
@@ -153,52 +72,6 @@ test('parseControlsTsv tags taskbar controls with scope=taskbar separately from 
   assert.equal(yt.scope, 'taskbar');
   assert.deepEqual([yt.x, yt.y], [426, 975]);
   assert.equal(send.scope, 'window');
-});
-
-test('liveHands refuses finish() when a taskbar click misclicked the neighbor icon or opened the wrong app', async () => {
-  const answers = [];
-  const turns = [];
-  const screen = {
-    covered: () => false,
-    aim: () => ({ id: 'd1', name: 'My PC', cloud: false, seen: true }),
-    open: async () => {},
-    moved: async () => false,
-    news: () => true,
-    act: async () => ({
-      did: 'Click YouTube',
-      error: '',
-      failed: '',
-      left: '',
-      frontmostApp: 'chrome',
-      frontmostTitle: 'New Tab - Google Chrome',
-      hits: [{ step: 1, role: 'Button', name: 'Google Chrome pinned', wanted: 'YouTube' }],
-      misclicked: true,
-      wrongApp: true,
-      notes: 'MISCLICK: wanted "YouTube" but landed on "Google Chrome pinned". WRONG APP OPENED.',
-      picture: null,
-    }),
-    set: async () => ({}),
-    kind: () => 'windows',
-  };
-  const hands = liveHands({
-    screen,
-    on: { work: () => {}, ask: () => {}, marks: () => {}, stop: () => {}, dryRun: () => false },
-    say: {
-      turn: (_pic, text) => turns.push(text),
-      frame: () => {},
-      answer: (call, response) => answers.push({ call, response }),
-      playing: () => false,
-    },
-  });
-
-  hands.call({ id: 'c1', name: 'computer', args: { steps: [{ action: 'click', target: 'YouTube', x: 455, y: 975 }] } });
-  await new Promise((r) => setImmediate(r));
-  // AI tries to lie and finish anyway — liveHands MUST refuse finish() once!
-  hands.call({ id: 'c2', name: 'finish', args: {} });
-  const fin = answers.find((a) => a.call.id === 'c2');
-  assert.ok(fin?.response?.error, 'finish() must be refused after misclick/wrongApp');
-  assert.match(fin.response.error, /Not done|did not|wrong/i);
-  hands.halt();
 });
 
 test('deviceSettings rejects malformed inputs, handles inverted aliases, and checks per-setting capability', () => {
@@ -220,6 +93,7 @@ test('scheduleUtils canonicalizes IANA timezone aliases and avoids DST fall-back
   assert.equal(normalizeTimezone('america/new_york'), 'America/New_York');
   assert.equal(normalizeTimezone('Not/A_Zone'), 'UTC');
   assert.equal(normalizeTimezone('utc'), 'UTC');
+  assert.equal(normalizeTimezone('Asia/Kolkata'), 'Asia/Kolkata', 'not the old name Asia/Calcutta');
   // America/New_York fall-back on 2026-11-01 (01:30 EDT = 05:30Z, 01:30 EST = 06:30Z).
   // After firing on local date 2026-11-01 at 05:30Z, advancing with afterLocalDate='2026-11-01' MUST skip to 2026-11-02!
   const firstFire = new Date('2026-11-01T05:30:00.000Z');

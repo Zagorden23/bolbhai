@@ -7,6 +7,7 @@ import { runAgent, extractFinalText } from './agent.js';
 import { isPcModel } from './providers.js';
 import { computeNextRun, normalizeTimezone } from '../utils/scheduleUtils.js';
 import { log } from '../utils/logger.js';
+import { forgetUnused } from './forget.js';
 import { truncate } from '../utils/validate.js';
 import { mailConfigured, sendScheduleEmail, logMailFailure } from './mailer.js';
 
@@ -17,6 +18,7 @@ const activeControllers = new Map(); // userId -> Set<AbortController>
 let timer = null;
 let bootTimer = null;
 let ticking = false;
+let tidiedAt = 0;
 
 /** Aborts any in-flight Autopilot runs for a user (used during account deletion). */
 export function abortUserScheduleRuns(userId) {
@@ -231,6 +233,10 @@ export async function tickScheduler() {
   try {
     const now = new Date();
     await failInterruptedRuns(now);
+    if (now - tidiedAt > 86_400_000) {
+      tidiedAt = now.getTime();
+      forgetUnused(now).then((n) => n && log.info(`Forgot ${n} notes that were unused for months`), (err) => log.warn(`Tidying memories failed: ${err.message}`));
+    }
     const due = await Schedule.find({
       enabled: true,
       _id: { $nin: [...runningIds] },

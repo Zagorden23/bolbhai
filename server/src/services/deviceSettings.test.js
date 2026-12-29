@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cannotSet, cutsOff, describeHits, describeMeasuredSettings, ownSlider, settingCommand, settingOrder, unmoved } from './deviceSettings.js';
+import { cannotSet, cutsOff, describeHits, describeMeasuredSettings, describeOpened, ownSlider, settingCommand, settingOrder, unmoved } from './deviceSettings.js';
 
 test('what an AI writes for a setting becomes one exact order', () => {
   const orders = [
@@ -83,6 +83,8 @@ test('what a click really landed on, in words; a program that tells nothing abou
   assert.equal(say({ role: 'MenuItem', name: 'Close', now: 'gone' }), 'step 1 landed on the menu item "Close", which is gone now');
   for (const unknown of [{ role: 'Pane', name: '' }, { role: 'Window', name: 'BolBhai' }, {}]) assert.equal(say(unknown), '');
   assert.equal(describeHits([null]), '');
+  assert.equal(say({ role: 'Button', name: 'New mail', wanted: 'compose' }), 'step 1, meant for "compose", landed on the button "New mail"', 'the AI judges whether that is the same');
+  assert.equal(say({ role: 'Button', name: 'WhatsApp', wanted: 'WhatsApp icon' }), 'step 1 landed on the button "WhatsApp"');
   const stuck = (hit) => unmoved([{ step: 1, ...hit }]);
   assert.equal(stuck({ role: 'Slider', name: 'Sound', before: '45%', now: '45%' }), true);
   assert.equal(stuck({ role: 'Button', name: 'Wi-Fi', before: 'on', now: 'on' }), true);
@@ -90,6 +92,15 @@ test('what a click really landed on, in words; a program that tells nothing abou
   assert.equal(stuck({ role: 'Slider', name: 'Sound', before: '45%', now: '80%' }), false);
   assert.equal(stuck({ role: 'Pane', before: 'on', now: 'on' }), false);
   assert.equal(unmoved(undefined), false);
+});
+
+test('an app that was opened: its real name, and whether its window is in front, as the device measured it', () => {
+  assert.match(describeOpened({ openedApp: 'YouTube Music', openedInFront: true, frontmostTitle: 'Home' }), /^"YouTube Music" is open and in front now\. .*another app than the user asked for/);
+  const behind = describeOpened({ openedApp: 'YouTube', openedInFront: false, frontmostTitle: 'notes.txt - Visual Studio Code', frontmostApp: 'Code' });
+  assert.match(behind, /^"YouTube" was started, but the window in front is "notes\.txt - Visual Studio Code"\. .*only when you see it/);
+  assert.match(describeOpened({ openedApp: 'YouTube', openedInFront: false, frontmostApp: 'Code' }), /in front is "Code"/);
+  assert.match(describeOpened({ openedApp: 'YouTube', openedInFront: false }), /not in front/);
+  for (const nothing of [{ frontmostApp: 'brave' }, { openedApp: 'YouTube' }, undefined]) assert.equal(describeOpened(nothing), '', 'a website, or an older program that measures nothing');
 });
 
 test('the sliders of the device itself are left alone, because it can set them exactly', () => {

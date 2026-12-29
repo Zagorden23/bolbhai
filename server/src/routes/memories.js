@@ -13,6 +13,7 @@ import {
   wireMemoryDoc,
 } from '../services/brainMemory.js';
 import { loadUserCognition } from '../services/semanticMemory.js';
+import { getUserWikiEntries, getWikiPoolStats, learnWikipediaTopic, recallWikiKnowledge } from '../services/wikiMemory.js';
 import { asyncHandler, HttpError, cleanString, escapeRegex } from '../utils/validate.js';
 
 export const memoriesRouter = Router();
@@ -39,11 +40,36 @@ memoriesRouter.get(
 memoriesRouter.get(
   '/network',
   asyncHandler(async (req, res) => {
-    const [pool, cogProfile] = await Promise.all([
+    const [pool, cogProfile, wikiPool] = await Promise.all([
       getCachedMemories(req.user._id, { limit: 120 }),
       loadUserCognition(req.user._id),
+      getWikiPoolStats(req.user._id),
     ]);
-    res.json(buildBrainConnectome(pool.docs, cogProfile, { prehydrated: pool }));
+    res.json({ ...buildBrainConnectome(pool.docs, cogProfile, { prehydrated: pool }), wikiPool });
+  }),
+);
+
+memoriesRouter.get(
+  '/wiki',
+  asyncHandler(async (req, res) => {
+    const q = cleanString(req.query.q, 200);
+    const domain = cleanString(req.query.domain, 60);
+    const [stats, userEntries] = await Promise.all([getWikiPoolStats(req.user._id), getUserWikiEntries(req.user._id)]);
+    const results = q ? recallWikiKnowledge(q, { limit: 8, domain, spontaneous: false, userId: req.user._id, extraEntries: userEntries }) : [];
+    res.json({ ...stats, results });
+  }),
+);
+
+memoriesRouter.post(
+  '/wiki/learn',
+  asyncHandler(async (req, res) => {
+    if (req.user.prefs?.memoryEnabled === false) throw new HttpError(400, 'Memory is turned off in Settings.');
+    const topic = cleanString(req.body?.topic || req.body?.query, 180);
+    if (topic.length < 2) throw new HttpError(400, 'Enter a Wikipedia topic to memorize.');
+    const domain = cleanString(req.body?.domain, 60);
+    const lang = ['en', 'bn', 'hi'].includes(req.body?.lang) ? req.body.lang : '';
+    const article = await learnWikipediaTopic(req.user._id, topic, { domain, lang });
+    res.status(201).json({ ok: true, article });
   }),
 );
 

@@ -22,13 +22,7 @@ const CANONICAL_TZ = (() => {
 
 export function normalizeTimezone(tz) {
   if (!isValidTimezone(tz)) return 'UTC';
-  const direct = CANONICAL_TZ.get(tz.trim().toLowerCase());
-  if (direct) return direct;
-  try {
-    return new Intl.DateTimeFormat('en-US', { timeZone: tz }).resolvedOptions().timeZone || tz;
-  } catch {
-    return 'UTC';
-  }
+  return CANONICAL_TZ.get(tz.trim().toLowerCase()) || tz; // Asia/Kolkata stays: Node only knows its old name, Asia/Calcutta
 }
 
 export function parseTime(value) {
