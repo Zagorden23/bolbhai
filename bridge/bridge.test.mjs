@@ -1546,3 +1546,32 @@ test('the round window: the open question is answered with its own token, and st
   assert.equal(sent.at(-1)[0], 'stop');
   assert.deepEqual(shown.at(-1), ['say', 'Stopped.']);
 });
+
+test('the round window: what is said is written down by BolBhai and taken as the order, and nothing is ordered by guessing', async (t) => {
+  const shown = [];
+  const sent = [];
+  let answer;
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    const route = url.split('/api/bridge/')[1];
+    sent.push([route, JSON.parse(body)]);
+    return route === 'transcribe' ? answer() : new Response('data: {"type":"delta","text":"Opening YouTube."}\n\ndata: {"type":"done"}\n\n');
+  });
+  const talk = createTalk({ server: 'https://bolbhai.test', auth: { Authorization: 'Bridge t' }, show: (...what) => shown.push(what) });
+  answer = () => Response.json({ text: ' ইউটিউব অ্যাপ খোলো ' });
+  await talk.voice('UklGRg==');
+  assert.deepEqual(sent.map(([route, body]) => [route, body.audio || body.message]), [['transcribe', 'UklGRg=='], ['ask', 'ইউটিউব অ্যাপ খোলো']]);
+  assert.deepEqual([shown[0], shown.at(-1)], [['voice_heard', 'ইউটিউব অ্যাপ খোলো'], ['say', 'Opening YouTube.']]);
+
+  sent.length = 0;
+  for (const [reply, says] of [
+    [() => Response.json({ text: '' }), /did not hear any words/],
+    [() => Response.json({ error: 'Please type instead.' }, { status: 503 }), /^Please type instead\.$/],
+    [() => { throw new Error('offline'); }, /Could not reach BolBhai/],
+  ]) {
+    answer = reply;
+    await talk.voice('UklGRg==');
+    assert.equal(shown.at(-1)[0], 'voice_ready');
+    assert.match(shown.at(-1)[1], says);
+  }
+  assert.deepEqual(sent.map(([route]) => route), ['transcribe', 'transcribe', 'transcribe']);
+});

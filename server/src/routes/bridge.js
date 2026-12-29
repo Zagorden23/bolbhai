@@ -26,6 +26,7 @@ import { isCoarseLocation, normalizeLocation, rememberLocation } from '../servic
 import { normalizeTimezone } from '../utils/scheduleUtils.js';
 import { desktopCommand, screenAnswer } from '../services/tools.js';
 import { NO_PICTURES, picturesAllowed } from '../services/traffic.js';
+import { transcribe } from '../services/voice.js';
 import { takeMessage } from './chat.js';
 
 export const bridgeRouter = Router();
@@ -303,3 +304,16 @@ bridgeRouter.post('/stop', requireBridge, (req, res) => {
   cancelApprovalsForUser(req.bridgeUserId);
   res.json({ ok: true, stopped });
 });
+
+/** Transcribes a short WAV clip recorded by the floating Karjak window on this PC (never stored). */
+bridgeRouter.post(
+  '/transcribe',
+  requireBridge,
+  askLimiter,
+  asyncHandler(async (req, res) => {
+    const rawLangs = Array.isArray(req.body?.languages) ? req.body.languages : [];
+    const extra = rawLangs.map((l) => String(l || '').trim().toLowerCase().slice(0, 8)).filter((l) => /^[a-z]{2,3}$/.test(l));
+    const languages = [...new Set(['en', 'bn', 'hi', ...extra])];
+    res.json({ text: await transcribe(req.body?.audio, { languages }) });
+  }),
+);

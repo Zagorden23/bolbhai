@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.7.1';
+const VERSION = '2.7.2';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -168,6 +168,21 @@ public static class BB {
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(IntPtr process, ref uint length, StringBuilder id);
   [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+  [DllImport("winmm.dll")] static extern uint waveInGetNumDevs();
+  [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int mciSendString(string cmd, StringBuilder ret, int retLen, IntPtr hwnd);
+  [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern bool mciGetErrorString(int err, StringBuilder txt, int len);
+
+  static int Mci(string cmd, out string errText) {
+    var ret = new StringBuilder(256);
+    int code = mciSendString(cmd, ret, ret.Capacity, IntPtr.Zero);
+    if (code != 0) {
+      var msg = new StringBuilder(256);
+      mciGetErrorString(code, msg, msg.Capacity);
+      errText = msg.Length > 0 ? msg.ToString() : ("MCI error " + code);
+    } else errText = "";
+    return code;
+  }
+
   static readonly Regex Games = new Regex(@"^(VALORANT|cs2|csgo|League of Legends|Fortnite|r5apex|TslGame|RainbowSix|cod\d*$|FC ?\d\d|FIFA ?\d\d|Overwatch|RustClient|EscapeFromTarkov|destiny2|GenshinImpact|RobloxPlayer)", RegexOptions.IgnoreCase);
 
   static string FocusApp() {
@@ -1265,8 +1280,10 @@ public static class BB {
     readonly Forms.RichTextBox said = new Forms.RichTextBox();
     readonly Forms.TextBox line = new Forms.TextBox();
     readonly Forms.Button yes, no, stop, speak, open;
+    readonly Forms.Timer micLimit = new Forms.Timer { Interval = 30000 };
     IntPtr before; // the window that the user was in
     bool quiet;
+    bool recording;
 
     public TalkBox() {
       using (var g = Graphics.FromHwnd(IntPtr.Zero)) u = g.DpiX / 96f;
@@ -1308,13 +1325,28 @@ public static class BB {
       line.MaxLength = 4000;
       line.AccessibleName = "Your order for Karjak";
       speak = Press("Speak", 288, 274, 76, false, "");
-      speak.AccessibleDescription = "Starts the voice typing of Windows";
-      speak.Click += (s, e) => { line.Focus(); Keys(new[] { 0x5B, 0x48 }); }; // Windows key and H
+      speak.AccessibleDescription = "Record your voice order with the microphone";
+      speak.Click += (s, e) => ToggleMic();
+      micLimit.Tick += (s, e) => StopMic(true);
       Controls.Add(said);
       Controls.Add(line);
       Buttons("");
-      line.KeyDown += (s, e) => { if (e.KeyCode == Forms.Keys.Enter) { e.SuppressKeyPress = true; Send(); } };
-      KeyDown += (s, e) => { if (e.KeyCode == Forms.Keys.Escape) GoAway(); };
+      line.KeyDown += (s, e) => {
+        if (e.KeyCode == Forms.Keys.Enter) {
+          e.SuppressKeyPress = true;
+          if (recording) StopMic(true);
+          else Send();
+        }
+      };
+      KeyDown += (s, e) => {
+        if (e.KeyCode == Forms.Keys.Escape) {
+          if (recording) StopMic(false);
+          else GoAway();
+        } else if (e.KeyCode == Forms.Keys.Enter && recording) {
+          e.SuppressKeyPress = true;
+          StopMic(true);
+        }
+      };
       FormClosing += (s, e) => { if (e.CloseReason == Forms.CloseReason.UserClosing) { e.Cancel = true; GoAway(); } };
       SetWindowDisplayAffinity(Handle, 0x11);
       talkWindow = Handle;
@@ -1353,6 +1385,74 @@ public static class BB {
       stop.Visible = state == "work";
     }
 
+    void ToggleMic() {
+      if (recording) StopMic(true);
+      else StartMic();
+    }
+
+    void StartMic() {
+      if (waveInGetNumDevs() == 0) {
+        Write("No microphone was found on this PC. Check Windows Sound settings or type below.");
+        return;
+      }
+      string err;
+      Mci("close bbmic", out err);
+      if (Mci("open new type waveaudio alias bbmic", out err) != 0) {
+        Write("Could not open the microphone (" + err + "). Check Windows Microphone Privacy settings.");
+        return;
+      }
+      Mci("set bbmic time format ms bitspersample 16 channels 1 samplespersec 16000 alignment 2 bytespersec 32000", out err);
+      if (Mci("record bbmic", out err) != 0) {
+        Mci("close bbmic", out err);
+        Write("Could not start recording (" + err + ").");
+        return;
+      }
+      recording = true;
+      speak.Text = "Stop";
+      speak.BackColor = Peach;
+      speak.ForeColor = Choco;
+      Write("Listening… speak now, then click Stop (or press Enter).");
+      micLimit.Stop();
+      micLimit.Start();
+    }
+
+    void StopMic(bool send) {
+      if (!recording) return;
+      recording = false;
+      micLimit.Stop();
+      string err;
+      Mci("stop bbmic", out err);
+      if (!send) {
+        Mci("close bbmic", out err);
+        speak.Text = "Speak";
+        speak.Enabled = true;
+        speak.BackColor = Cocoa;
+        speak.ForeColor = Cream;
+        Write("Cancelled voice recording. Click Speak or type below.");
+        return;
+      }
+      string tmp = Path.Combine(Path.GetTempPath(), "bbmic_" + Guid.NewGuid().ToString("N") + ".wav");
+      byte[] wav = null;
+      try {
+        if (Mci("save bbmic \"" + tmp + "\"", out err) == 0 && File.Exists(tmp)) wav = File.ReadAllBytes(tmp);
+      } finally {
+        Mci("close bbmic", out err);
+        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+      }
+      speak.BackColor = Cocoa;
+      speak.ForeColor = Cream;
+      if (wav == null || wav.Length < 4800) {
+        speak.Text = "Speak";
+        speak.Enabled = true;
+        Write("Recording was too short. Click Speak, say your order clearly, then click Stop.");
+        return;
+      }
+      speak.Text = "Hearing…";
+      speak.Enabled = false;
+      Write("Transcribing your voice…");
+      Emit("VOICE " + Convert.ToBase64String(wav));
+    }
+
     void Send() {
       string order = line.Text.Trim();
       if (order == "") return;
@@ -1360,6 +1460,12 @@ public static class BB {
       Write(order);
       GoAway();
       Emit("ASK " + Convert.ToBase64String(Encoding.UTF8.GetBytes(order)));
+    }
+
+    // Hidden, for example by a game, it never goes on listening.
+    protected override void OnVisibleChanged(EventArgs e) {
+      base.OnVisibleChanged(e);
+      if (!Visible && recording) StopMic(false);
     }
 
     public void Stand() {
@@ -1382,12 +1488,31 @@ public static class BB {
 
     // Goes, and gives the keyboard back to the window that the user was in, because Karjak may type there next.
     public void GoAway() {
+      if (recording) StopMic(false);
       bool mine = GetForegroundWindow() == Handle;
       Hide();
       if (mine && before != IntPtr.Zero) SetForegroundWindow(before);
     }
 
     public void Tell(string what, string text, string word) {
+      if (what == "voice_ready") {
+        speak.Text = "Speak";
+        speak.Enabled = true;
+        speak.BackColor = Cocoa;
+        speak.ForeColor = Cream;
+        if (text != "") Write(text);
+        line.Focus();
+        return;
+      }
+      if (what == "voice_heard") {
+        speak.Text = "Speak";
+        speak.Enabled = true;
+        speak.BackColor = Cocoa;
+        speak.ForeColor = Cream;
+        if (text != "") Write(text);
+        GoAway();
+        return;
+      }
       if (what == "off" || what == "on") { if (orb.State == "" || orb.State == "off") orb.Set(what == "off" ? "off" : ""); return; }
       Buttons(what);
       if (what == "ask") yes.Text = word;
@@ -1563,8 +1688,8 @@ export function startNative(onEsc, onExit = () => {}, { startCommand = '', onQui
   readline.createInterface({ input: ps.stdout }).on('line', (line) => {
     if (line === 'ESC') return onEsc();
     if (line === 'QUIT') return onQuit();
-    const said = /^(ASK|YES|NO|STOP|OPEN)(?: (.+))?$/.exec(line);
-    if (said) return onTalk(said[1], Buffer.from(said[2] || '', 'base64').toString('utf8'));
+    const said = /^(ASK|YES|NO|STOP|OPEN|VOICE)(?: (.+))?$/.exec(line);
+    if (said) return onTalk(said[1], said[1] === 'VOICE' ? (said[2] || '') : Buffer.from(said[2] || '', 'base64').toString('utf8'));
     if (line.startsWith('READY ')) {
       const [, w, h, monitors] = line.split(' ');
       started = true;
@@ -3879,6 +4004,21 @@ export function createTalk({ server, auth, show, timezone = '', now = Date.now }
 
   return {
     ask,
+    /** What the user said into the microphone, a WAV file in base64: written down by BolBhai, then taken as the order. */
+    async voice(audio) {
+      let text = '';
+      try {
+        const res = await post('transcribe', { audio }, AbortSignal.timeout(95_000)); // the server may try two models
+        const said = await res.json().catch(() => ({}));
+        if (!res.ok) return show('voice_ready', said.error || `Your words could not be written down (${res.status}). Try again or type below.`);
+        text = String(said.text || '').trim().slice(0, 4000);
+      } catch {
+        return show('voice_ready', 'Could not reach BolBhai to write down your words. Check your connection or type below.');
+      }
+      if (!text) return show('voice_ready', 'I did not hear any words. Click Speak, say your order clearly, then click Stop.');
+      show('voice_heard', text);
+      return ask(text);
+    },
     async answer(yes) {
       if (!question) return;
       const token = question;
@@ -3966,6 +4106,7 @@ async function main() {
     };
     const does = {
       ASK: (text) => talk.ask(text),
+      VOICE: (wav) => talk.voice(wav),
       YES: () => talk.answer(true),
       NO: () => talk.answer(false),
       STOP: () => { run?.stop(); return talk.stop(); },

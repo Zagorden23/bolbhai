@@ -23,6 +23,7 @@ const asked = []; // what the AI was sent
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   if (String(url).startsWith(here)) return realFetch(url, init);
+  if (String(url).endsWith('/interactions')) return Response.json({ steps: [{ type: 'model_output', content: [{ type: 'text', text: 'আমার নোট কোথায়' }] }] });
   if (!String(url).endsWith('/chat/completions')) return new Response('{}', { status: 404 });
   asked.push(JSON.parse(init.body));
   return new Response('data: {"choices":[{"delta":{"content":"Your notes are in Documents."}}]}\n\ndata: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
@@ -81,4 +82,12 @@ test('the program on the PC and the server understand each other', { skip }, asy
   assert.match(page, /\/app\/c\/[0-9a-f]{24}$/);
   await talk.ask('Thank you');
   assert.equal(talk.page(), page, 'in the same chat');
+});
+
+test('what is said into the microphone of the round window is written down for a connected computer only', { skip }, async () => {
+  const { token } = await person(6);
+  assert.equal((await post('transcribe', 'not-a-token', { audio: 'UklGRgAA' })).status, 401);
+  assert.equal((await post('transcribe', token, { audio: 'no recording' })).status, 400);
+  const res = await post('transcribe', token, { audio: 'UklGRgAA' });
+  assert.deepEqual([res.status, await res.json()], [200, { text: 'আমার নোট কোথায়' }]);
 });
