@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { cachedLocation, clearCachedLocation, requestBrowserLocation } from './location.js';
+import { cachedLocation, clearCachedLocation, requestBrowserLocation, syncBrowserLocation } from './location.js';
 
 const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 const origStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -148,8 +148,16 @@ test('rejects coarse desktop IP geolocation (>15km) instead of saving a wrong di
   assert.equal(await requestBrowserLocation({ prompt: false }), null);
   assert.equal(cachedLocation(), null);
 
-  // Explicit user click reports a clear actionable error telling them to pin their town manually
-  const prompted = await requestBrowserLocation({ prompt: true });
-  assert.match(prompted.error, /approximate network estimate \(±50 km\)/i);
+  // Explicit user click says why, and what helps: Wi-Fi on a computer, or the town by hand
+  const prompted = await syncBrowserLocation({ prompt: true });
+  assert.match(prompted.error, /±50 km.*Wi-Fi.*pin your town/i);
+  assert.equal(prompted.rough, true);
+  assert.equal(prompted.kept, undefined);
+  assert.equal(cachedLocation(), null);
+
+  // With a town that is saved already nothing is wrong: it stays, and the note says so
+  const kept = await syncBrowserLocation({ prompt: true, saved: { label: 'Hasnabad, West Bengal, India', source: 'manual' } });
+  assert.match(kept.error, /stays Hasnabad, West Bengal, India/);
+  assert.equal(kept.kept, true);
   assert.equal(cachedLocation(), null);
 });

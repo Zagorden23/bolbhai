@@ -1062,9 +1062,9 @@ export default function KarjakStudio() {
               disabled={geoBusy}
               onClick={async () => {
                 setGeoBusy(true);
-                const res = await syncBrowserLocation({ prompt: true });
+                const res = await syncBrowserLocation({ prompt: true, saved: user?.prefs?.location });
                 setGeoBusy(false);
-                if (res?.error) notify(res.error, 'error');
+                if (res?.error) notify(res.error, res.kept ? 'info' : 'error');
                 else if (res?.user) {
                   setUser(res.user);
                   notify(`GPS synced: ${res.location?.label || 'Location ready'} (Voice, Chat & Cloud)`, 'success');

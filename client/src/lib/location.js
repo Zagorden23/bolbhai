@@ -127,7 +127,8 @@ export async function requestBrowserLocation({ prompt = false, forceRefresh = fa
       if (!prompt) return fresh || null;
       const km = Math.round(loc.accuracy / 1000);
       return {
-        error: `This device only reported an approximate network estimate (±${km} km), not real GPS. Enter your town or city manually in Settings so weather and local time stay exact.`,
+        rough: true,
+        error: `This device could only guess where it is (±${km} km), so BolBhai does not use that. On a computer, turn on Wi-Fi (no need to connect) and try again. On a phone, allow the precise location. Or pin your town in Settings.`,
       };
     }
     cached = loc;
@@ -146,9 +147,13 @@ export async function requestBrowserLocation({ prompt = false, forceRefresh = fa
   return { error: msg };
 }
 
-/** Reads browser GPS and saves it to the user's account preferences (which also syncs to any running cloud computer). */
-export async function syncBrowserLocation({ prompt = false, forceRefresh = false } = {}) {
+/**
+ * Reads browser GPS and saves it to the user's account preferences (which also syncs to any running cloud computer).
+ * saved: the location of the account. A rough guess never replaces it, and is no error then (kept).
+ */
+export async function syncBrowserLocation({ prompt = false, forceRefresh = false, saved: before = null } = {}) {
   const res = await requestBrowserLocation({ prompt, forceRefresh });
+  if (res?.rough && before?.label) return { ...res, kept: true, error: `Your location stays ${before.label}. This device could only make a rough guess.` };
   if (!res || res.error) return res || null;
   try {
     const saved = await api.patch('/account/prefs', { locationAccess: true, location: res });

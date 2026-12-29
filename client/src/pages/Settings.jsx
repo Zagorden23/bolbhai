@@ -265,6 +265,7 @@ export default function Settings() {
   const [prefsSaved, setPrefsSaved] = useState(false);
   const [geoBusy, setGeoBusy] = useState(false);
   const [cityDraft, setCityDraft] = useState('');
+  const cityRef = useRef(null);
   const [cityBusy, setCityBusy] = useState(false);
   const [chosenMode, setChosenMode] = useState(''); // shown until the next status check confirms it
   const computerMode = chosenMode || bridge?.mode;
@@ -867,9 +868,10 @@ export default function Settings() {
                               disabled={geoBusy || cityBusy}
                               onClick={async () => {
                                 setGeoBusy(true);
-                                const res = await syncBrowserLocation({ prompt: true, forceRefresh: true });
+                                const res = await syncBrowserLocation({ prompt: true, forceRefresh: true, saved: user?.prefs?.location });
                                 setGeoBusy(false);
-                                if (res?.error) notify(res.error, 'error');
+                                if (res?.rough && !res.kept) cityRef.current?.focus();
+                                if (res?.error) notify(res.error, res.kept ? 'info' : 'error');
                                 else if (res?.user) {
                                   setUser(res.user);
                                   notify(`Location updated: ${res.location?.label || 'GPS synced'}`, 'success');
@@ -899,6 +901,7 @@ export default function Settings() {
                         {prefs.locationAccess ? (
                           <div className="pref-city-row">
                             <input
+                              ref={cityRef}
                               type="text"
                               className="input"
                               value={cityDraft}
