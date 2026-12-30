@@ -596,6 +596,18 @@ test('an app that is not there is told to the user, instead of being looked for 
   assert.match(t.turns()[1], /not there.*click nothing/i);
 });
 
+test('a window that runs as administrator takes no clicks: the user hears why, and it is not clicked again', async () => {
+  const t = talk({ act: async () => ({ did: '', failed: 'Click Bench tab', error: '"CPU-Z" runs as administrator, and Windows lets no normal program such as BolBhai click or type in it. Nothing was done.' }) });
+  t.news = true;
+  await t.says('Click on the Bench tab');
+  t.computer([{ action: 'click', target: 'Bench tab', x: 547, y: 325 }]);
+  t.turn(false);
+  await t.run(1000);
+  assert.match(t.turns()[0], /"CPU-Z" runs as administrator/);
+  assert.match(t.turns()[0], /tell the user/i);
+  assert.doesNotMatch(t.turns()[0], /Try another way/);
+});
+
 test('an app that is not in front is not open yet: the voice hears it, and cannot finish at once', async () => {
   const t = talk({ act: async () => ({ opened: '"YouTube" was started, but the window in front is "notes - Visual Studio Code".', notInFront: true, frontmostTitle: 'notes - Visual Studio Code' }) });
   t.news = true;

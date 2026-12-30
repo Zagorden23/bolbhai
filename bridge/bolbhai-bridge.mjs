@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.7.6';
+const VERSION = '2.7.7';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -408,6 +408,28 @@ public static class BB {
     string name = FocusApp();
     if (Games.IsMatch(name) || (SHQueryUserNotificationState(out state) == 0 && state == 3))
       throw new Exception("A game is open in front. BolBhai never clicks, types or draws in games, because their anti-cheat programs can ban the player for that. Ask the user to leave the game first.");
+  }
+
+  [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int what, out int value, int size, out int needed);
+
+  static bool RunsAsAdmin(uint id) {
+    IntPtr program = OpenProcess(0x1000, false, id), token = IntPtr.Zero;
+    try {
+      int admin = 0, size;
+      return OpenProcessToken(program, 8, out token) && GetTokenInformation(token, 20, out admin, 4, out size) && admin != 0;
+    } finally { CloseHandle(token); CloseHandle(program); }
+  }
+
+  // Windows drops what a normal program sends to one that runs as administrator, and SendInput reports success all the same.
+  static void NotForAdmin(IntPtr window) {
+    uint id;
+    GetWindowThreadProcessId(window, out id);
+    if (!RunsAsAdmin(id) || RunsAsAdmin((uint)Process.GetCurrentProcess().Id)) return;
+    var title = new StringBuilder(160);
+    GetWindowText(window, title, title.Capacity);
+    string name = CleanLine(title.ToString(), 60);
+    throw new Exception("\"" + (name == "" ? "This window" : name) + "\" runs as administrator, and Windows lets no normal program such as BolBhai click or type in it. Nothing was done, and no other place in it will work either. The user has to do that step there themselves.");
   }
 
   // Read-only UIA focus check: never reads ValuePattern or TextPattern.
@@ -1783,6 +1805,13 @@ public static class BB {
         if ("move click drag scroll type keys draw say".Split(' ').Contains(p[0])) NotInGame();
         if ("click drag scroll type keys".Split(' ').Contains(p[0]) && talkWindow != IntPtr.Zero && GetForegroundWindow() == talkWindow)
           throw new Exception("The user is writing in Karjak's own window right now. Nothing was done. Wait a moment, then try again.");
+        // Before the mouse moves: a step that fails halfway would look as if the user had taken the mouse.
+        if (p[0] == "type" || p[0] == "keys") NotForAdmin(GetForegroundWindow());
+        else if (p[0] == "click" || p[0] == "drag" || p[0] == "scroll") {
+          int x = int.Parse(p[1]), y = int.Parse(p[2]);
+          MakeRoom(x, y);
+          NotForAdmin(TopAt(x, y));
+        }
         switch (p[0]) {
           case "pos": res = Pos(); break;
           case "idle": res = Idle(); break;
