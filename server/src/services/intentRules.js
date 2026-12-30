@@ -84,6 +84,11 @@ const CUES = [
   // Only when the sentence is nothing but the order ("ideas for my next video" is none), and more than the two cues for play together ("agla gaana lagao").
   ['device', 'device-media', 10, /^\W*(?:(?:please|pls|hey|ok(?:ay)?|now|just|abhi|zara|ekhon|karjak|bolbhai|(?:can|could)\s+you)\W+)*(?:(?:play\s*\/?\s*pause|pause|resume|stop|(?:(?:play|skip\s+to|go\s+to)\s+)?(?:the\s+)?(?:next|previous|prev)|skip)\s+(?:(?:the|this|my)\s+)?(?:music|songs?|video|track|playback|media|audio)|(?:music|song|video|gaana|gana|gaan)(?:\s*ta)?\s+(?:ko\s+)?(?:roko|rok\s+do|(?:band|pause|stop)\s+(?:karo|kar\s+do)|bondho\s+(?:koro|kore\s+dao)|thamao|thamiye\s+dao)|(?:agla|agle|pichla|pichle|porer|ager)\s+(?:gaana|gana|gaan|song|video)(?:\s*ta)?(?:\s+(?:chalao|chala\s+do|lagao|laga\s+do|bajao|chaliye\s+dao|dao|do))?)(?:\W+(?:please|pls|now|abhi|ekhon|bhai|(?:on|in)\s+(?:my|the)\s+\w+))*\W*$/iu],
   ['device', 'device-media', 10, /^(?:(?:अगला|पिछला)\s+(?:गाना|वीडियो)(?:\s+(?:चला|लगा|बजा)\S*(?:\s+(?:दो|दीजिए))?)?|(?:गाना|गाने|म्यूजिक|वीडियो)\s+(?:को\s+)?(?:रोको|रोक\s+(?:दो|दीजिए)|बंद\s+(?:करो|कर\s+(?:दो|दीजिए)))|(?:পরের|আগের)\s+(?:গান|ভিডিও)(?:টা)?(?:\s+(?:চাল|লাগ|বাজ|দাও)\S*(?:\s+দাও)?)?|(?:গান|মিউজিক|ভিডিও)(?:টা)?\s+(?:থাম\S*(?:\s+দাও)?|বন্ধ\s*কর\S*(?:\s+দাও)?))[\s.!।]*$/u],
+  // Native read-only device diagnostics: network connectivity/type/details, system/hardware specs, running apps/RAM.
+  ['device', 'device-diag', 8.2, /(?<!\b(?:make|build|create|design|develop|code|write|explain|define|papers?|research|studies)\s+(?:a\s+|an\s+|me\s+|on\s+|about\s+)?)\b(?:(?:which|what)\s+(?:network|internet|wi-?fi|ethernet|connection|connectivity(?:\s+type)?)\b.{0,40}\b(?:connected|set|using|active|details?|status|type|running|pc|laptop|computer|device)|network\s+(?:connectivity|connection|adapter|adapters|interface|interfaces|details?|status|info|information|specs?|configuration|config|diagnostics?)|connectivity\s+(?:type|details?|status|info)|(?:ethernet|wi-?fi|lan|internet)\s+(?:adapter|link\s+speed|details?|status|diagnostics?|connectivity|or\s+(?:wi-?fi|ethernet))|(?:my|this|the)\s+(?:laptop'?s?|pc'?s?|computer'?s?|device'?s?|local|current|active)?\s*(?:ip\s+address|ipv4|ipv6|mac\s+address|dns(?:\s+server)?|default\s+gateway|gateway|network\s+(?:type|details?|status|info|adapter|speed|connectivity)|wi-?fi\s+(?:details?|ssid|signal|band|speed|channel|info)|ethernet\s+(?:details?|speed|status|info)|network\s+latency)|(?:check|show|tell\s+me|get|inspect|read)\s+(?:my\s+|the\s+|this\s+)?(?:network|wi-?fi|ethernet|internet\s+connection|connectivity|ip\s+address|dns|gateway|mac\s+address|network\s+latency|link\s+speed)\b(?!\s+(?:settings|page|password|security|papers?|tutorial|course|article|guide)))\b(?!.*\b(?:what\s+is\s+(?:an?\s+)?(?:ip\s+address|ipv4|ipv6|dns|mac\s+address|ethernet|wi-?fi|latency|gateway)|how\s+does|difference\s+between|explain|papers?|research|security|tutorial|password)\b)/iu],
+  ['device', 'device-diag', 8.2, /(?<!\b(?:make|build|create|design|develop|code|write|explain|define|papers?|research|studies|best|buy|recommend|compare)\s+(?:a\s+|an\s+|me\s+|on\s+|about\s+)?)\b(?:(?:my|this)\s+(?:laptop'?s?|pc'?s?|computer'?s?|device'?s?|machine'?s?|system'?s?)\s+(?:specs?|specifications?|hardware|system\s+info(?:rmation)?|cpu|processor|ram|memory|gpu|graphics(?:\s+card)?|disk\s+space|storage(?:\s+space)?|free\s+space|drives?|uptime|os|windows\s+version|audio\s+devices?|speaker|microphone|mic)|(?:check|show|tell\s+me|get|inspect|read)\s+(?:my\s+|the\s+|this\s+)?(?:system\s+(?:info|information|specs?|specifications?|details?|status|hardware)|pc\s+specs?|laptop\s+specs?|computer\s+specs?|hardware\s+(?:specs?|info|details?)|(?:free\s+)?(?:disk|drive|storage)\s+space|ram\s+usage|memory\s+usage|running\s+(?:apps?|programs?|processes?)|open\s+windows|top\s+(?:ram|memory)\s+(?:apps?|processes?))|(?:what|which)\s+(?:apps?|programs?|processes?|windows?)\s+(?:are\s+)?(?:currently\s+)?(?:running|open|using\s+(?:the\s+)?(?:most\s+)?(?:ram|memory))|(?:how\s+much)\s+(?:ram|memory|free\s+(?:disk|drive|storage)?\s*space|disk\s+space|storage)\b.{0,36}\b(?:my|this|left|free|used|have|pc|laptop|computer|drive|c\s+drive))\b(?!.*\b(?:best|under\s+\d|buy|price|vs\b|versus|compare|explain|what\s+is\s+(?:ram|cpu|gpu|an?\s+os)|how\s+does|papers?|research|upgrade\s+guide|settings)\b)/iu],
+  ['device', 'device-diag', 8.2, /(?:নেটওয়ার্ক|ইন্টারনেট|ওয়াইফাই|ইথারনেট|আইপি\s*অ্যাড্রেস|ডিএনএস|ল্যাটেন্সি|র‍্যাম|র্যাম|সিপিইউ|জিপিইউ|প্রসেসর|স্টোরেজ|ডিস্ক\s*স্পেস|সিস্টেম\s*(?:ইনফো|স্পেকস|ডিটেইলস)|কোন\s*(?:কোন\s*)?(?:অ্যাপ|প্রোগ্রাম)\s*চলছে).{0,44}(?:কোনটা|কোন|কানেক্ট|ডিটেইলস|স্পিড|কত|আছে|কী|কি|বলো|দেখাও|চেক|চলছে|ব্যবহার)|(?:नेटवर्क|इंटरनेट|वाईफाई|वाई-फाई|ईथरनेट|आईपी\s*एड्रेस|डीएनएस|लैटेंसी|रैम|सीपीयू|जीपीयू|प्रोसेसर|स्टोरेज|डिस्क\s*स्पेस|सिस्टम\s*(?:इन्फो|स्पेक्स|डिटेल्स)|कौन\s*(?:कौन\s*)?(?:से\s*)?(?:ऐप|प्रोग्राम)\s*चल\s*रहे).{0,44}(?:कौन\s*सा|कनेक्ट|डिटेल्स|स्पीड|कितना|कितनी|क्या|है|बताओ|दिखाओ|चेक|चल\s*रहे|इस्तेमाल)/u],
+  ['device', 'device-diag', 8.2, /\b(?:amar|my|mere|meri|mera)\s+(?:pc|laptop|computer|device|system)\s*(?:e|te|er|me|mein|ka|ki|ke)?\s+.{0,36}\b(?:network|ethernet|wi-?fi|ip\s+address|dns|latency|speed|ram|cpu|gpu|processor|storage|disk\s+space|system\s+info|specs?|kon\s+(?:kon\s+)?app\s+cholche|konsa\s+app\s+chal\s+raha)\b.{0,36}\b(?:connected|connect|ache|hai|koto|kitna|kitni|ki|kya|bolo|batao|dekhao|check|details?|cholche|chal\s+raha)\b/iu],
 
   // ---------- myfiles ----------
   ['myfiles', 'local-files', 5.0, /\b(?:my\s+files|files?\s+on\s+(?:my|the)\s+(?:computer|pc|laptop|phone)|[cde]:\\|[cde]\s+drive|hard\s+disk|usb\s+drive|downloads?\s+folder|documents?\s+folder|pictures?\s+folder|videos?\s+folder|recycle\s+bin|local\s+files?|saved\s+on\s+(?:the|my)\s+(?:computer|pc|laptop)|(?:from|to|into|in|on)\s+(?:the\s+|my\s+)?(?:desktop|downloads|documents|pictures|videos|hard\s+disk)\b)\b/iu],
@@ -230,11 +235,28 @@ export function rulePosterior(text) {
     names.has('research-word') ||
     names.has('hi-paper') ||
     names.has('bn-paper');
+  const deviceDiagBlocked =
+    deviceBlocked ||
+    names.has('talk-stable-knowledge') ||
+    names.has('translate-request') ||
+    names.has('pdf') ||
+    names.has('doc-type') ||
+    names.has('hi-doc') ||
+    names.has('bn-doc') ||
+    /\b(?:best|under\s+\d|price|buy|recommend|tutorial|course|password)\b/iu.test(clean);
   if (deviceBlocked && names.has('device-toggle') && raw.device > 0) raw.device *= 0.12;
+  if (deviceDiagBlocked && names.has('device-diag') && !names.has('device-toggle') && raw.device > 0) raw.device *= 0.12;
   if (names.has('device-toggle') && !deviceBlocked && raw.device > 0) {
     // Device-setting toggle overrides incidental "open settings" (screen) or "music/audio" (play) nouns.
     if (raw.screen > 0) raw.screen *= 0.2;
     if (raw.play > 0 && !names.has('play-en')) raw.play *= 0.25;
+  }
+  if (names.has('device-diag') && !deviceDiagBlocked && raw.device > 0) {
+    // Device diagnostics override incidental screen/web/myfiles/talk keywords so BolBhai uses device_control directly.
+    if (raw.screen > 0) raw.screen *= 0.2;
+    if (raw.web > 0) raw.web *= 0.2;
+    if (raw.myfiles > 0) raw.myfiles *= 0.2;
+    if (raw.talk > 0) raw.talk *= 0.35;
   }
   const hasWeather = (names.has('weather-explicit') || names.has('weather-hi') || names.has('weather-bn')) && !weatherBlocked;
   const hasDateMath = names.has('calc-date-math') && !hasRemind && !hasDeviceWord && !hasWeather;
@@ -251,6 +273,7 @@ export function rulePosterior(text) {
     names.has('uninstall-app') ||
     names.has('camera-capture') ||
     (names.has('device-toggle') && !deviceBlocked) ||
+    (names.has('device-diag') && !deviceDiagBlocked) ||
     (names.has('calc-formula') && hasMathOp && !hasDeviceWord && !hasRemind) ||
     names.has('device-media') ||
     ((names.has('weather-explicit') || names.has('weather-hi') || names.has('weather-bn')) && !weatherBlocked) ||

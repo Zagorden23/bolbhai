@@ -123,7 +123,12 @@ export function liveHands({ screen, say, on }) {
     if (settings?.some(({ reached }) => reached === false)) return { error: `It did not work. The device measured: ${settingsSummary}. Tell the user so.` };
     return { measured: settingsSummary };
   };
-  const inWords = ({ measured, error, status }) => (measured ? `The device measured: ${measured}. Tell the user exactly that in one short sentence, and do nothing more for it.` : error || status);
+  const inWords = ({ measured, error, status }) => {
+    if (!measured) return error || status;
+    return /^(network|system info|running apps) is /i.test(measured)
+      ? `The device measured: ${measured}. Answer the user directly using ONLY these verified measured details — give every detail they asked for clearly, and do not open Device Manager, Task Manager, or Settings.`
+      : `The device measured: ${measured}. Tell the user exactly that in one short sentence, and do nothing more for it.`;
+  };
   const rest = () => {
     active = false;
     on.work(null);

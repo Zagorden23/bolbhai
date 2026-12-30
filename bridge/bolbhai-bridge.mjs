@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-const VERSION = '2.7.7';
+const VERSION = '2.7.8';
 const MAX_SHOT_WIDTH = 1280;
 const TAKEOVER_PX = 40; // physical mouse movement that counts as "the user took over"
 const WINDOWS = process.platform === 'win32';
@@ -80,6 +80,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Management;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -97,6 +99,7 @@ interface IMMDeviceEnumerator {
 [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IMMDevice {
   [PreserveSig] int Activate(ref Guid iid, int context, IntPtr parameters, [MarshalAs(UnmanagedType.IUnknown)] out object result);
+  [PreserveSig] int OpenPropertyStore(int access, out IPropertyStore properties);
 }
 [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IAudioEndpointVolume { // all of it up to GetMute, because the order is what counts
@@ -1100,6 +1103,247 @@ public static class BB {
     return Math.Round(power.BatteryLifePercent * 100) + "%, " + (power.PowerLineStatus == Forms.PowerLineStatus.Online ? "plugged in" : "on battery");
   }
 
+  static string AudioDeviceName(int flow) {
+    try {
+      var all = (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")));
+      IMMDevice dev;
+      if (all.GetDefaultAudioEndpoint(flow, 1, out dev) != 0 || dev == null) return "";
+      IPropertyStore store;
+      if (dev.OpenPropertyStore(0, out store) != 0 || store == null) return "";
+      var key = new PropertyKey { id = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), pid = 14 }; // PKEY_Device_FriendlyName
+      var val = new PropVariant();
+      try {
+        if (store.GetValue(ref key, val) == 0 && val.type == 31 && val.value != IntPtr.Zero) return CleanLine(Marshal.PtrToStringUni(val.value), 90);
+      } finally { PropVariantClear(val); Marshal.ReleaseComObject(store); }
+    } catch { }
+    return "";
+  }
+
+  static string RunQuick(string file, string args, int ms = 2500) {
+    try {
+      var psi = new ProcessStartInfo(file, args) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8 };
+      using (var p = Process.Start(psi)) {
+        if (p == null) return "";
+        string output = p.StandardOutput.ReadToEnd();
+        if (!p.WaitForExit(ms)) { try { p.Kill(); } catch { } }
+        return output ?? "";
+      }
+    } catch { return ""; }
+  }
+
+  static string FormatSpeed(long bps) {
+    if (bps <= 0) return "";
+    if (bps >= 1000000000L) return string.Format(CultureInfo.InvariantCulture, "{0:0.##} Gbps", bps / 1000000000.0);
+    if (bps >= 1000000L) return string.Format(CultureInfo.InvariantCulture, "{0:0.#} Mbps", bps / 1000000.0);
+    return (bps / 1000) + " Kbps";
+  }
+
+  static string PingMs(string host, int timeoutMs) {
+    if (string.IsNullOrWhiteSpace(host)) return "";
+    try {
+      using (var ping = new Ping()) {
+        var r = ping.Send(host, timeoutMs);
+        if (r != null && r.Status == IPStatus.Success) return r.RoundtripTime + " ms";
+      }
+    } catch { }
+    return "";
+  }
+
+  static string NetKind(NetworkInterface n) {
+    string desc = ((n.Name ?? "") + " " + (n.Description ?? "")).ToLowerInvariant();
+    if (Regex.IsMatch(desc, @"\b(vpn|wireguard|tailscale|zerotier|wintun|tap-windows|openvpn|nordlynx|proton|warp|cloudflare|anyconnect|fortinet|globalprotect)\b") || n.NetworkInterfaceType == NetworkInterfaceType.Tunnel || n.NetworkInterfaceType == NetworkInterfaceType.Ppp) return "VPN";
+    if (Regex.IsMatch(desc, @"\b(hyper-v|vethernet|wsl|vmware|virtualbox|docker|virtual|loopback|teredo|isatap|bluetooth)\b")) return "Virtual";
+    if (n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 || desc.Contains("wi-fi") || desc.Contains("wifi") || desc.Contains("wireless")) return "Wi-Fi";
+    if (n.NetworkInterfaceType == NetworkInterfaceType.Wwanpp || n.NetworkInterfaceType == NetworkInterfaceType.Wwanpp2 || desc.Contains("cellular") || desc.Contains("mobile broadband")) return "Cellular";
+    if (desc.Contains("rndis") || desc.Contains("usb ethernet") || desc.Contains("android") || desc.Contains("apple mobile")) return "USB Tethering";
+    if (n.NetworkInterfaceType == NetworkInterfaceType.Ethernet || n.NetworkInterfaceType == NetworkInterfaceType.GigabitEthernet || n.NetworkInterfaceType == NetworkInterfaceType.FastEthernetT || n.NetworkInterfaceType == NetworkInterfaceType.FastEthernetFx) return "Ethernet";
+    return n.NetworkInterfaceType.ToString();
+  }
+
+  // Strictly read-only network diagnostics (never reads Wi-Fi passwords/keys).
+  static string NetworkInfo() {
+    var wlan = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    string wlanRaw = RunQuick("netsh.exe", "wlan show interfaces", 2500);
+    foreach (var rawLine in wlanRaw.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)) {
+      int colon = rawLine.IndexOf(':');
+      if (colon <= 0) continue;
+      string k = rawLine.Substring(0, colon).Trim();
+      string v = rawLine.Substring(colon + 1).Trim();
+      if (k.Length > 0 && v.Length > 0 && !wlan.ContainsKey(k)) wlan[k] = v;
+    }
+    var all = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.NetworkInterfaceType != NetworkInterfaceType.Loopback).ToList();
+    var primary = new List<string>();
+    var secondary = new List<string>();
+    var inactive = new List<string>();
+    string primaryType = "";
+    string firstGateway = "";
+
+    foreach (var n in all) {
+      string kind = NetKind(n);
+      if (n.OperationalStatus != OperationalStatus.Up) {
+        if (kind == "Wi-Fi" || kind == "Ethernet" || kind == "Cellular") {
+          string st = n.OperationalStatus == OperationalStatus.Down ? "disconnected" : n.OperationalStatus.ToString().ToLowerInvariant();
+          inactive.Add(kind + " (" + CleanLine(n.Name, 32) + " / " + CleanLine(n.Description, 48) + ": " + st + ")");
+        }
+        continue;
+      }
+      var ip = n.GetIPProperties();
+      var ipv4s = ip.UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork && !a.Address.ToString().StartsWith("169.254.")).Select(a => a.Address.ToString()).ToList();
+      var ipv6s = ip.UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetworkV6 && !a.Address.IsIPv6LinkLocal).Select(a => a.Address.ToString()).Take(2).ToList();
+      var gws = ip.GatewayAddresses.Where(g => g.Address != null && g.Address.ToString() != "0.0.0.0" && g.Address.ToString() != "::").Select(g => g.Address.ToString()).Distinct().ToList();
+      var dns = ip.DnsAddresses.Where(d => d.AddressFamily == AddressFamily.InterNetwork || (!d.IsIPv6SiteLocal && !d.IsIPv6LinkLocal)).Select(d => d.ToString()).Distinct().Take(4).ToList();
+      if (ipv4s.Count == 0 && ipv6s.Count == 0 && gws.Count == 0) continue;
+
+      bool isMain = gws.Count > 0 && kind != "Virtual";
+      if (isMain && primaryType == "") primaryType = kind;
+      if (isMain && firstGateway == "") firstGateway = gws.FirstOrDefault(g => !g.Contains(":")) ?? gws[0];
+
+      var details = new List<string>();
+      details.Add(kind + " [" + CleanLine(n.Name, 36) + "]");
+      details.Add("Adapter: " + CleanLine(n.Description, 60));
+      if (kind == "Wi-Fi" && wlan.Count > 0) {
+        string ssid; if (wlan.TryGetValue("SSID", out ssid)) details.Add("SSID: " + CleanLine(ssid, 48));
+        string sig; if (wlan.TryGetValue("Signal", out sig)) details.Add("Signal: " + sig);
+        string band; if (wlan.TryGetValue("Band", out band)) details.Add("Band: " + band);
+        string radio; if (wlan.TryGetValue("Radio type", out radio)) details.Add("Radio: " + radio);
+        string ch; if (wlan.TryGetValue("Channel", out ch)) details.Add("Ch: " + ch);
+        string rx, tx;
+        bool hasRx = wlan.TryGetValue("Receive rate (Mbps)", out rx), hasTx = wlan.TryGetValue("Transmit rate (Mbps)", out tx);
+        if (hasRx || hasTx) details.Add("Rate: " + (hasRx ? rx : "?") + "/" + (hasTx ? tx : "?") + " Mbps (Rx/Tx)");
+        string auth, cipher;
+        bool hasAuth = wlan.TryGetValue("Authentication", out auth), hasCipher = wlan.TryGetValue("Cipher", out cipher);
+        if (hasAuth) details.Add("Security: " + auth + (hasCipher ? "/" + cipher : ""));
+      }
+      string spd = FormatSpeed(n.Speed);
+      if (spd != "") details.Add("Link speed: " + spd);
+      if (ipv4s.Count > 0) details.Add("IPv4: " + string.Join(", ", ipv4s));
+      if (ipv6s.Count > 0) details.Add("IPv6: " + string.Join(", ", ipv6s));
+      if (gws.Count > 0) details.Add("Gateway: " + string.Join(", ", gws));
+      if (dns.Count > 0) details.Add("DNS: " + string.Join(", ", dns));
+      try {
+        var v4Props = ip.GetIPv4Properties();
+        if (v4Props != null) details.Add("DHCP: " + (v4Props.IsDhcpEnabled ? "on" : "static"));
+      } catch { }
+      var macBytes = n.GetPhysicalAddress().GetAddressBytes();
+      if (macBytes.Length == 6) details.Add("MAC: " + string.Join(":", macBytes.Select(b => b.ToString("X2"))));
+
+      string line = string.Join(", ", details);
+      if (isMain) primary.Add(line);
+      else if (kind != "Virtual") secondary.Add(line);
+    }
+
+    var sb = new StringBuilder();
+    if (primary.Count == 0 && secondary.Count == 0) {
+      sb.Append("Connectivity: Offline (no active network adapter)");
+    } else {
+      sb.Append("Primary connectivity: ").Append(primaryType != "" ? primaryType : "Connected").Append(". ");
+      if (primary.Count > 0) sb.Append(string.Join(" | ", primary));
+      else sb.Append(string.Join(" | ", secondary));
+      if (primary.Count > 0 && secondary.Count > 0) sb.Append(" | Other active: ").Append(string.Join(" | ", secondary.Take(2)));
+    }
+    string gwPing = firstGateway != "" ? PingMs(firstGateway, 800) : "";
+    string netPing = PingMs("1.1.1.1", 1200);
+    string pingHost = "1.1.1.1";
+    if (netPing == "") { netPing = PingMs("8.8.8.8", 1200); pingHost = "8.8.8.8"; }
+    if (gwPing != "" || netPing != "") {
+      sb.Append(" | Latency: ");
+      if (gwPing != "") sb.Append("gateway ").Append(gwPing).Append(netPing != "" ? ", " : "");
+      if (netPing != "") sb.Append("internet ").Append(netPing).Append(" (").Append(pingHost).Append(")");
+    }
+    if (inactive.Count > 0) sb.Append(" | Inactive physical adapters: ").Append(string.Join("; ", inactive.Take(4)));
+    return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
+  }
+
+  static string SystemInfo() {
+    var parts = new List<string>();
+    try {
+      using (var q = new ManagementObjectSearcher("SELECT Caption, Version, BuildNumber, OSArchitecture, TotalVisibleMemorySize, FreePhysicalMemory, LastBootUpTime FROM Win32_OperatingSystem"))
+        foreach (ManagementObject o in q.Get()) {
+          parts.Add("OS: " + CleanLine(Convert.ToString(o["Caption"]), 60) + " (Build " + Convert.ToString(o["BuildNumber"]) + ", " + Convert.ToString(o["OSArchitecture"]) + ")");
+          double totalGb = Convert.ToDouble(o["TotalVisibleMemorySize"] ?? 0) / (1024.0 * 1024.0);
+          double freeGb = Convert.ToDouble(o["FreePhysicalMemory"] ?? 0) / (1024.0 * 1024.0);
+          if (totalGb > 0) {
+            double usedGb = Math.Max(0, totalGb - freeGb);
+            parts.Add(string.Format(CultureInfo.InvariantCulture, "RAM: {0:F1}/{1:F1} GB used ({2:F0}%, {3:F1} GB free)", usedGb, totalGb, usedGb * 100.0 / totalGb, freeGb));
+          }
+          try {
+            var boot = ManagementDateTimeConverter.ToDateTime(Convert.ToString(o["LastBootUpTime"]));
+            var up = DateTime.Now - boot;
+            parts.Add(string.Format(CultureInfo.InvariantCulture, "Uptime: {0}d {1}h {2}m", up.Days, up.Hours, up.Minutes));
+          } catch { }
+          break;
+        }
+    } catch { parts.Add("OS: " + Environment.OSVersion.VersionString); }
+    try {
+      using (var q = new ManagementObjectSearcher("SELECT Manufacturer, Model FROM Win32_ComputerSystem"))
+        foreach (ManagementObject o in q.Get()) {
+          string model = (CleanLine(Convert.ToString(o["Manufacturer"]), 30) + " " + CleanLine(Convert.ToString(o["Model"]), 45)).Trim();
+          if (model != "") parts.Add("Device: " + model);
+          break;
+        }
+    } catch { }
+    try {
+      using (var q = new ManagementObjectSearcher("SELECT Name, NumberOfCores, NumberOfLogicalProcessors FROM Win32_Processor"))
+        foreach (ManagementObject o in q.Get()) {
+          parts.Add("CPU: " + CleanLine(Convert.ToString(o["Name"]), 64) + " (" + o["NumberOfCores"] + "C/" + o["NumberOfLogicalProcessors"] + "T)");
+          break;
+        }
+    } catch { }
+    try {
+      var gpus = new List<string>();
+      using (var q = new ManagementObjectSearcher("SELECT Name FROM Win32_VideoController"))
+        foreach (ManagementObject o in q.Get()) {
+          string g = CleanLine(Convert.ToString(o["Name"]), 60);
+          if (g != "" && !gpus.Contains(g)) gpus.Add(g);
+        }
+      if (gpus.Count > 0) parts.Add("GPU: " + string.Join(" + ", gpus.Take(3)));
+    } catch { }
+    try {
+      var drives = new List<string>();
+      foreach (var d in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed)) {
+        double tot = d.TotalSize / 1073741824.0, free = d.AvailableFreeSpace / 1073741824.0;
+        drives.Add(string.Format(CultureInfo.InvariantCulture, "{0} {1:F1}/{2:F1} GB free ({3:F0}%)", d.Name.TrimEnd('\\'), free, tot, tot > 0 ? free * 100.0 / tot : 0));
+      }
+      if (drives.Count > 0) parts.Add("Drives: " + string.Join(", ", drives));
+    } catch { }
+    try {
+      var screens = Forms.Screen.AllScreens.Select(s => s.Bounds.Width + "x" + s.Bounds.Height + (s.Primary ? " primary" : "")).ToList();
+      if (screens.Count > 0) parts.Add("Display: " + string.Join(", ", screens));
+    } catch { }
+    string spk = AudioDeviceName(0), mic = AudioDeviceName(1);
+    if (spk != "" || mic != "") parts.Add("Audio: speaker=" + (spk != "" ? spk : "none") + ", mic=" + (mic != "" ? mic : "none"));
+    parts.Add("Battery: " + Battery());
+    return Convert.ToBase64String(Encoding.UTF8.GetBytes(string.Join(" | ", parts)));
+  }
+
+  static string ProcessesInfo() {
+    var procs = Process.GetProcesses();
+    var windows = new List<string>();
+    var byName = new Dictionary<string, Tuple<long, int>>(StringComparer.OrdinalIgnoreCase);
+    foreach (var p in procs) {
+      try {
+        string name = p.ProcessName ?? "";
+        if (name == "") continue;
+        long mem = p.WorkingSet64;
+        Tuple<long, int> cur;
+        byName[name] = byName.TryGetValue(name, out cur) ? Tuple.Create(cur.Item1 + mem, cur.Item2 + 1) : Tuple.Create(mem, 1);
+        if (p.MainWindowHandle != IntPtr.Zero && !string.Equals(name, "TextInputHost", StringComparison.OrdinalIgnoreCase)) {
+          string title = CleanLine(p.MainWindowTitle, 64);
+          if (title != "") windows.Add(name + " (" + title + ")");
+        }
+      } catch { }
+      finally { try { p.Dispose(); } catch { } }
+    }
+    var topMem = byName.OrderByDescending(kv => kv.Value.Item1).Take(10)
+      .Select(kv => kv.Key + (kv.Value.Item2 > 1 ? " x" + kv.Value.Item2 : "") + " " + Math.Round(kv.Value.Item1 / 1048576.0) + " MB")
+      .ToList();
+    var sb = new StringBuilder();
+    sb.Append("Total processes: ").Append(procs.Length);
+    if (windows.Count > 0) sb.Append(" | Open windows: ").Append(string.Join("; ", windows.Distinct().Take(12)));
+    if (topMem.Count > 0) sb.Append(" | Top RAM: ").Append(string.Join(", ", topMem));
+    return Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
+  }
+
   [DllImport("user32.dll", SetLastError = true)] static extern bool LockWorkStation();
 
   static string Setting(string name, string value) {
@@ -1111,6 +1355,9 @@ public static class BB {
       case "wifi": return RadioSwitch("WiFi", value);
       case "bluetooth": return RadioSwitch("Bluetooth", value);
       case "battery": return Battery();
+      case "network": return NetworkInfo();
+      case "system": return SystemInfo();
+      case "processes": return ProcessesInfo();
       case "lock":
         if (!LockWorkStation()) throw new Exception("Windows did not lock the PC.");
         return "";
@@ -2713,6 +2960,9 @@ export function windowsBackend(native, screen, frontMs = 8_000) {
       wifi: own('wifi', onOff),
       bluetooth: own('bluetooth', onOff),
       battery: { get: () => native.call('setting battery') },
+      network: { get: () => textOf('setting network') },
+      system: { get: () => textOf('setting system') },
+      processes: { get: () => textOf('setting processes') },
       media: { set: async (value) => native.call(`keys ${oneOf(MEDIA_VK, value)}`) },
       page: { set: async (value) => start(`ms-settings:${oneOf(WINDOWS_PAGES, value)}`) },
       lock: { set: () => native.call('setting lock') },
@@ -2827,6 +3077,58 @@ if old is not missing value then set the clipboard to old`;
 
 const yes = (text) => (/^\W*(true|yes|1)\b/i.test(String(text)) ? 'on' : 'off');
 
+/** Read-only network summary for macOS/Linux (never reads Wi-Fi passwords). */
+async function posixNetwork(run, platform) {
+  const ifaces = os.networkInterfaces();
+  const active = [];
+  for (const [name, addrs] of Object.entries(ifaces)) {
+    const ext = (addrs || []).filter((a) => !a.internal);
+    if (!ext.length) continue;
+    const v4 = ext.filter((a) => a.family === 'IPv4' && !a.address.startsWith('169.254.')).map((a) => a.address);
+    const v6 = ext.filter((a) => a.family === 'IPv6' && !a.address.startsWith('fe80')).map((a) => a.address).slice(0, 1);
+    if (!v4.length && !v6.length) continue;
+    const kind = /^(wl|en0$|wi-?fi)/i.test(name) ? 'Wi-Fi' : /^(utun|tun|tap|wg|tailscale|ppp)/i.test(name) ? 'VPN' : /^(eth|en\d)/i.test(name) ? 'Ethernet' : 'Network';
+    active.push(`${kind} [${name}]: ${[v4.length && `IPv4 ${v4.join(', ')}`, v6.length && `IPv6 ${v6.join(', ')}`].filter(Boolean).join(', ')}`);
+  }
+  const route =
+    platform === 'darwin'
+      ? await run('route', ['-n', 'get', 'default']).catch(() => '')
+      : await run('ip', ['route', 'show', 'default']).catch(() => '');
+  const gw = /(?:gateway:|via)\s+([\d.]+)/i.exec(String(route))?.[1] || '';
+  const dev = /(?:interface:|dev)\s+(\S+)/i.exec(String(route))?.[1] || '';
+  const ping = await run('ping', platform === 'darwin' ? ['-c', '1', '-W', '1000', '1.1.1.1'] : ['-c', '1', '-W', '1', '1.1.1.1']).catch(() => '');
+  const rtt = /time[=<]([\d.]+)\s*ms/i.exec(String(ping))?.[1] || '';
+  return [
+    active.length ? `Primary interface: ${dev || active[0].split('[')[0].trim()}. ${active.slice(0, 4).join(' | ')}` : 'Connectivity: Offline',
+    gw && `Gateway: ${gw}`,
+    rtt && `Latency: internet ${rtt} ms (1.1.1.1)`,
+  ].filter(Boolean).join(' | ');
+}
+
+function posixSystem() {
+  const cpus = os.cpus() || [];
+  const totalGb = (os.totalmem() / 1073741824).toFixed(1);
+  const freeGb = (os.freemem() / 1073741824).toFixed(1);
+  const usedGb = ((os.totalmem() - os.freemem()) / 1073741824).toFixed(1);
+  const upMin = Math.floor(os.uptime() / 60);
+  return `OS: ${os.type()} ${os.release()} (${os.arch()}) | CPU: ${cpus[0]?.model || 'unknown'} (${cpus.length} cores) | RAM: ${usedGb}/${totalGb} GB used (${freeGb} GB free) | Uptime: ${Math.floor(upMin / 60)}h ${upMin % 60}m`;
+}
+
+async function posixProcesses(run) {
+  const raw = String(await run('ps', ['-axo', 'comm=,rss=']).catch(() => ''));
+  const byName = new Map();
+  let count = 0;
+  for (const line of raw.split('\n')) {
+    const m = /^\s*(.+?)\s+(\d+)\s*$/.exec(line);
+    if (!m) continue;
+    count += 1;
+    const name = path.basename(m[1].trim());
+    byName.set(name, (byName.get(name) || 0) + Number(m[2]));
+  }
+  const top = [...byName.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([n, kb]) => `${n} ${Math.round(kb / 1024)} MB`);
+  return `Total processes: ${count}${top.length ? ` | Top RAM: ${top.join(', ')}` : ''}`;
+}
+
 export async function macBackend(run = exec) {
   const mouse = async (...args) => String(await run('osascript', ['-l', 'JavaScript', '-e', MAC_MOUSE, '--', ...args.map(String)])).trim();
   const script = (body, ...args) => run('osascript', ['-e', 'on run argv', '-e', body, '-e', 'end run', '--', ...args]);
@@ -2880,6 +3182,9 @@ export async function macBackend(run = exec) {
       battery: {
         get: async () => /(\d+%); ([\w ]+)/.exec(await run('pmset', ['-g', 'batt']))?.slice(1, 3).join(', ') || 'This Mac has no battery.',
       },
+      network: { get: () => posixNetwork(run, 'darwin') },
+      system: { get: async () => posixSystem() },
+      processes: { get: () => posixProcesses(run) },
       lock: { set: () => script('tell application "System Events" to key code 12 using {control down, command down}') },
     },
     stop() {},
@@ -3031,6 +3336,9 @@ export async function linuxBackend(run = exec) {
         set: async (value) => tool('gsettings', 'libglib2.0-bin', 'set', 'org.gnome.desktop.interface', 'color-scheme', onOff(value) === 'on' ? 'prefer-dark' : 'default'),
       },
       media: { set: async (value) => xdo('key', oneOf({ play_pause: 'XF86AudioPlay', next: 'XF86AudioNext', previous: 'XF86AudioPrev' }, value)) },
+      network: { get: () => posixNetwork(run, 'linux') },
+      system: { get: async () => posixSystem() },
+      processes: { get: () => posixProcesses(run) },
       lock: { set: async () => tool('loginctl', 'systemd', 'lock-session') },
     },
     stop() {},

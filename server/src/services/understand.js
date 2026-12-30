@@ -33,7 +33,7 @@ const META_WEATHER_RE = /\b(?:weather|forecast|temperature|rain|humidity|aqi|mau
 const META_SONG_ID_RE = /\b(?:which\s+song|what\s+song|identify\s+(?:this\s+|the\s+)?song|original\s+song|song\s+name|lyrics?\s+(?:of|from)|kon\s+gaan|gaan(?:ta|er)?\s+naam|kaunsa\s+gaana|gaane\s+ka\s+naam|singing\s+(?:a\s+)?line)\b|(?:কোন\s*গান|গানটার\s*নাম|कौन\s*सा\s*गाना|गाने\s*का\s*नाम)/iu;
 const META_UNINSTALL_RE = /\b(?:control\s+panel|programs\s+and\s+features|installed\s+apps?|uninstall|remove\s+(?:the\s+)?app|task\s+manager|device\s+manager)\b|(?:কন্ট্রোল\s*প্যানেল|আনইনস্টল|कंट्रोल\s*पैनल|अनइंस्टॉल)/iu;
 const META_TASKBAR_APP_RE = /\b(?:taskbar|task\s*bar|pinned\s+(?:apps?|icons?)|desktop\s+(?:apps?|icons?|shortcut)|windows\s+app|native\s+app|app\s+icon|which\s+(?:app|icon)|what\s+(?:apps?|icons?)|next\s+to\s+[\w\s]{2,24}\s+(?:on\s+)?(?:the\s+)?taskbar)\b|(?:টাস্কবার|অ্যাপ\s*আইকন|टास्कबार|ऐप\s*आइकन)/iu;
-const META_DEVICE_RE = /\b(?:volume|volum|volme|sound|soud|soung|audio|speaker|speakers|mute|unmute|unmut|silence|brightness|brightnes|brigtness|backlight|dim\s+screen|dark\s*mode|light\s*mode|night\s+light|wi-?fi|bluetooth|blutooth|battery|batery|battary|charging|awaz|aawaz|awaaz|pause\s+(?:music|song|video|media)|resume\s+(?:music|song|video|media)|next\s+(?:song|track)|previous\s+(?:song|track)|prev\s+track|lock\s+(?:pc|laptop|computer|screen|device)|settings\s+page)\b|(?:সাউন্ড|ভলিউম|আওয়াজ|মিউট|আনমিউট|ব্রাইটনেস|ডার্ক\s*মোড|ওয়াইফাই|ব্লুটুথ|ব্যাটারি|आवाज़|आवाज|साउंड|वॉल्यूम|म्यूट|अनम्यूट|ब्राइटनेस|डार्क\s*मोड|वाईफाई|ब्लूटूथ|बैटरी)/iu;
+const META_DEVICE_RE = /\b(?:volume|volum|volme|sound|soud|soung|audio|speaker|speakers|mute|unmute|unmut|silence|brightness|brightnes|brigtness|backlight|dim\s+screen|dark\s*mode|light\s*mode|night\s+light|wi-?fi|bluetooth|blutooth|battery|batery|battary|charging|awaz|aawaz|awaaz|network\s+(?:connectivity|type|details?|status|info|adapter|speed)|ethernet|ipv4|ipv6|ip\s+address|default\s+gateway|dns\s+server|link\s+speed|system\s+(?:info|specs?|details?)|hardware\s+specs?|running\s+(?:apps?|processes?)|pause\s+(?:music|song|video|media)|resume\s+(?:music|song|video|media)|next\s+(?:song|track)|previous\s+(?:song|track)|prev\s+track|lock\s+(?:pc|laptop|computer|screen|device)|settings\s+page)\b|(?:সাউন্ড|ভলিউম|আওয়াজ|মিউট|আনমিউট|ব্রাইটনেস|ডার্ক\s*মোড|ওয়াইফাই|ব্লুটুথ|ব্যাটারি|নেটওয়ার্ক|ইথারনেট|আवाज़|आवाज़|आवाज|साउंड|वॉल्यूम|म्यूट|अनम्यूट|ब्राइटनेस|डार्क\s*मोड|वाईफाई|ब्लूटूथ|बैटरी|नेटवर्क|इथरनेट)/iu;
 const META_URL_RE = /https?:\/\/\S+/i;
 
 const CANON_TYPO = new Map([
@@ -54,6 +54,8 @@ const CANON_TYPO = new Map([
   ['taskbr', 'taskbar'], ['taskber', 'taskbar'], ['wattsapp', 'whatsapp'], ['watsapp', 'whatsapp'],
   ['whatsap', 'whatsapp'], ['chorme', 'chrome'], ['crome', 'chrome'], ['spotfy', 'spotify'],
   ['notpad', 'notepad'], ['explorere', 'explorer'], ['icno', 'icon'], ['icoon', 'icon'], ['apss', 'apps'],
+  ['conectivity', 'connectivity'], ['connectivty', 'connectivity'], ['ethrenet', 'ethernet'], ['ethernat', 'ethernet'],
+  ['adaptr', 'adapter'], ['latncy', 'latency'], ['spces', 'specs'], ['proccess', 'process'], ['netwrk', 'network'],
 ]);
 
 const sigmoid = (z) => (z >= 0 ? 1 / (1 + Math.exp(-z)) : Math.exp(z) / (1 + Math.exp(z)));
@@ -762,7 +764,7 @@ const HINTS = {
   song_id: [['identify_song', 'wants to identify a song from lyrics or a sung line: call `identify_song` first (never guess from memory), then offer/open the verified YouTube link']],
   weather: [['get_weather', 'wants current weather, forecast, rain, temperature, AQI or local time: call `get_weather` directly (never web-scrape weather or guess location)']],
   device: [
-    ['device_control', 'wants to read or set something of their computer or phone itself, such as its volume: call `device_control`, not the mouse'],
+    ['device_control', 'wants to read or set something of their computer or phone itself (volume, brightness, Wi-Fi/Bluetooth, battery, or native diagnostics: setting="network" for connectivity type Wi-Fi/Ethernet/VPN, SSID, link speed, IP, gateway, DNS & latency; setting="system" for OS/CPU/RAM/GPU/drives/audio specs; setting="processes" for open windows & top RAM apps): call `device_control` directly, NOT Device Manager, Task Manager, or the mouse'],
   ],
   web: [['web_search', 'needs something from the live web: call `web_search`']],
   screen: [['desktop', 'wants an app opened or something done/identified on their computer screen or taskbar: use `desktop`, beginning with "open" (for named apps), "taskbar" (for taskbar icons), or "screenshot"/"find_ui"']],

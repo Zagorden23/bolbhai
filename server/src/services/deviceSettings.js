@@ -1,10 +1,17 @@
 import { cleanString } from '../utils/validate.js';
 
 // What a device can read and set by itself, exactly and without its screen (bridge 2.4+), and what it measured, in words.
-const SPOKEN = { volume: 'volume', mute: 'mute', brightness: 'brightness', dark_mode: 'dark mode', wifi: 'Wi-Fi', bluetooth: 'Bluetooth', battery: 'battery', media: 'the player', page: 'settings page', lock: 'screen lock' };
+const SPOKEN = {
+  volume: 'volume', mute: 'mute', brightness: 'brightness', dark_mode: 'dark mode', wifi: 'Wi-Fi', bluetooth: 'Bluetooth',
+  battery: 'battery', network: 'network', system: 'system info', processes: 'running apps', media: 'the player', page: 'settings page', lock: 'screen lock',
+};
 export const SETTINGS = Object.keys(SPOKEN);
+export const RICH_DIAGNOSTICS = new Set(['network', 'system', 'processes']);
 
 const NAMED = [
+  ['network', /network|internet|ethernet|lan|ipaddress|ipv4|ipv6|dns|gateway|ping|latency|connectivity|hotspot|vpn|nic|adapter|wifidetail|wifistatus|wifiinfo|netinfo|netstatus/],
+  ['processes', /process|runningapp|openapp|openwindow|taskmanager|topapp|ramusage|cpuusage/],
+  ['system', /system|sysinfo|hardware|specs?|deviceinfo|pcinfo|computerinfo|cpu|processor|ram|memory|disk|storage|drive|gpu|graphics|uptime|osversion|audiodevice|micdevice/],
   ['mute', /mute/], ['volume', /volume|sound|audio|speaker/], ['brightness', /bright/], ['dark_mode', /dark|theme|lightmode/], ['wifi', /wifi|wlan/], ['bluetooth', /bluetooth/],
   ['battery', /battery/], ['media', /media|player|music/], ['page', /page|settings/], ['lock', /^(screen)?lock(screen)?$/],
 ];
@@ -68,6 +75,10 @@ export function settingCommand(rawArgs = {}) {
     if (/\d/.test(said)) throw new Error('The battery can only be read. Leave the value out.');
     return { setting };
   }
+  if (RICH_DIAGNOSTICS.has(setting)) return { setting };
+  if (setting === 'wifi' && /\b(detail|details|info|speed|ssid|ip|dns|signal|connect|connectivity|type|band|latency|ping|adapter|ethernet|all)\b/.test(said)) {
+    return { setting: 'network' };
+  }
   if (setting === 'page') {
     const value = said.replace(/ (settings|page)$/, '').replace(/[\s-]+/g, '_');
     if (!/^[a-z_]{2,40}$/.test(value)) throw new Error('Name a plain settings page, such as sound, display, wifi or bluetooth.');
@@ -104,12 +115,13 @@ export function settingOrder({ setting, value, change }) {
   return typeof value === 'number' ? `Set ${name} to ${value}%` : `Turn ${name} ${value}`;
 }
 
-const shown = (v) => (typeof v === 'number' ? `${Math.round(v)}%` : v == null ? undefined : cleanString(v, 60));
+const shown = (v, rich = false) => (typeof v === 'number' ? `${Math.round(v)}%` : v == null ? undefined : cleanString(v, rich ? 2000 : 60));
 
 function measured(result) {
   if (!Object.hasOwn(SPOKEN, result?.setting)) return '';
   const name = SPOKEN[result.setting];
-  const [before, now, wanted] = [result.before, result.now, result.wanted].map(shown);
+  const rich = RICH_DIAGNOSTICS.has(result.setting);
+  const [before, now, wanted] = [result.before, result.now, result.wanted].map((v) => shown(v, rich));
   const note = result.note ? ` (${cleanString(result.note, 160)})` : '';
   if (now === undefined) return `${name}: ${String(wanted).replaceAll('_', ' ')} was sent, but what came of it cannot be measured`;
   if (wanted === undefined) return `${name} is ${now}`;
@@ -176,6 +188,9 @@ export function notForDevice(name, info, commands) {
   if (blocked) return blocked;
   const unsupported = info?.settings?.length && commands.find((c) => c.action === 'setting' && c.setting && !info.settings.includes(c.setting));
   if (unsupported) {
+    if (RICH_DIAGNOSTICS.has(unsupported.setting)) {
+      return `Nothing was done. "${name}" runs an older BolBhai bridge that does not support reading ${SPOKEN[unsupported.setting]} directly yet (it supports: ${info.settings.join(', ')}). Ask the user to update the bridge in Karjak Live -> My Computer -> Connect again, or tell them so.`;
+    }
     return `Nothing was done. "${name}" does not support changing ${SPOKEN[unsupported.setting] || unsupported.setting} directly (it supports: ${info.settings.join(', ')}). Use the screen for it, or tell the user.`;
   }
   const slider = commands.map(ownSlider).find((setting) => info?.settings?.includes(setting));

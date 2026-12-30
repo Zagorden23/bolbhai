@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cannotSet, cutsOff, describeHits, describeMeasuredSettings, describeOpened, ownSlider, settingCommand, settingOrder, unmoved } from './deviceSettings.js';
+import { cannotSet, cutsOff, describeHits, describeMeasuredSettings, describeOpened, notForDevice, ownSlider, settingCommand, settingOrder, unmoved } from './deviceSettings.js';
 
 test('what an AI writes for a setting becomes one exact order', () => {
   const orders = [
@@ -124,4 +124,49 @@ test('a device that cannot do it is named, with the way out', () => {
   assert.equal(cannotSet('Laptop', { platform: 'win32', settings: ['volume'] }), '');
   assert.match(cannotSet('Laptop', { platform: 'win32', settings: [] }), /"Laptop".*updated once.*My Computer/s);
   assert.match(cannotSet('Chromebook', { platform: 'chromeos', settings: [] }), /Chrome browser/);
+});
+
+test('read-only device diagnostics (network, system, processes) normalize aliases, preserve rich text, and never cut off the device', () => {
+  for (const [args, want] of [
+    [{ setting: 'network' }, { setting: 'network' }],
+    [{ setting: 'network', value: 'details' }, { setting: 'network' }],
+    [{ setting: 'ethernet' }, { setting: 'network' }],
+    [{ setting: 'network_info' }, { setting: 'network' }],
+    [{ setting: 'wifi_details' }, { setting: 'network' }],
+    [{ setting: 'ip_address' }, { setting: 'network' }],
+    [{ setting: 'wifi', value: 'details' }, { setting: 'network' }],
+    [{ setting: 'wifi', value: 'speed and latency' }, { setting: 'network' }],
+    [{ setting: 'system' }, { setting: 'system' }],
+    [{ setting: 'system_info', value: 'all' }, { setting: 'system' }],
+    [{ setting: 'hardware' }, { setting: 'system' }],
+    [{ setting: 'cpu' }, { setting: 'system' }],
+    [{ setting: 'ram' }, { setting: 'system' }],
+    [{ setting: 'storage' }, { setting: 'system' }],
+    [{ setting: 'processes' }, { setting: 'processes' }],
+    [{ setting: 'running_apps' }, { setting: 'processes' }],
+    [{ setting: 'task_manager' }, { setting: 'processes' }],
+  ]) {
+    assert.deepEqual(settingCommand(args), want, JSON.stringify(args));
+  }
+  // Plain wifi toggle/read stays wifi.
+  assert.deepEqual(settingCommand({ setting: 'wifi', value: 'off' }), { setting: 'wifi', value: 'off' });
+  assert.deepEqual(settingCommand({ setting: 'wifi' }), { setting: 'wifi' });
+
+  for (const s of ['network', 'system', 'processes']) {
+    assert.equal(cutsOff({ setting: s }), false, s);
+  }
+  assert.equal(settingOrder({ setting: 'network' }), 'Check network');
+  assert.equal(settingOrder({ setting: 'system' }), 'Check system info');
+  assert.equal(settingOrder({ setting: 'processes' }), 'Check running apps');
+
+  const richNet =
+    'Primary connectivity: Ethernet. Ethernet [Ethernet], Adapter: Realtek PCIe GbE Family Controller, Link speed: 1 Gbps, IPv4: 192.168.31.104, Gateway: 192.168.31.1, DNS: 192.168.31.1 | Latency: gateway 2 ms, internet 54 ms (1.1.1.1)';
+  const summary = describeMeasuredSettings([{ setting: 'network', now: richNet }]);
+  assert.equal(summary, `network is ${richNet}`);
+  assert.ok(summary.length > 200, 'rich diagnostics are not clipped to 60 chars');
+  assert.ok(describeMeasuredSettings([{ setting: 'network', now: 'a'.repeat(4000) }]).length <= 2020);
+  assert.match(
+    notForDevice('Laptop', { platform: 'win32', settings: ['volume', 'wifi'] }, [{ action: 'setting', setting: 'network' }]),
+    /older BolBhai bridge.*reading network directly/i,
+  );
 });

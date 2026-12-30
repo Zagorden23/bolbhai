@@ -420,12 +420,12 @@ export const TOOL_SPECS = {
   },
   device_control: {
     description:
-      'Read or change a setting of the user\'s own computer or phone itself, exactly and without its screen or mouse: volume, mute, brightness, dark mode, Wi-Fi, Bluetooth, battery (only read), the player (pause, next song), a page of its Settings app, the screen lock. The device measures the result: `measured` says how it was before and how it is now. Leave out value and change to only read it.',
+      'Read or change a setting or read live native diagnostics of the user\'s own computer or phone directly, without its screen or mouse: volume, mute, brightness, dark mode, Wi-Fi, Bluetooth, battery (read-only), network (read-only: primary connectivity type Wi-Fi vs Ethernet vs Mobile/VPN, SSID, signal, band, link speed, adapter name, IPv4/IPv6, gateway, DNS, DHCP, MAC, measured router & internet ping latency, and inactive adapters), system (read-only: OS, device model, CPU, RAM, GPU, disk drives, display, speaker/mic devices, battery, uptime), processes (read-only: open windows & top RAM processes), the player (pause, next song), a page of its Settings app, or screen lock. ALWAYS call this for network, hardware, system specs, or running app questions instead of opening Device Manager, Task Manager, or Settings. Leave out value and change to only read it.',
     parameters: {
       type: 'object',
       properties: {
         setting: { type: 'string', enum: SETTINGS },
-        value: { type: 'string', description: 'volume, brightness: 0-100 ("full" is 100). mute, dark_mode, wifi, bluetooth: on, off or toggle. media: play_pause, next or previous. page: its name, such as sound, display or bluetooth. lock: on.' },
+        value: { type: 'string', description: 'volume, brightness: 0-100 ("full" is 100). mute, dark_mode, wifi, bluetooth: on, off or toggle. battery, network, system, processes: leave empty (read-only). media: play_pause, next or previous. page: its name, such as sound, display or bluetooth. lock: on.' },
         change: { type: 'number', description: 'volume, brightness: up or down by so many points instead, such as 15 or -15.' },
         device: { type: 'string', description: 'The name of the computer or phone. Left out: the selected one.' },
       },

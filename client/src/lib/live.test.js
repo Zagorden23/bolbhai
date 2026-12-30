@@ -701,3 +701,20 @@ test('a slider that did not move is not done, whatever else has changed on the s
   assert.equal(t.acts().length, 4, 'three tries that move nothing are enough');
   assert.match(t.log.findLast(([what]) => what === 'answer')[1], /changed nothing/);
 });
+
+test('rich device diagnostics (network, system, processes) pass full measured details to Live Voice without Device Manager detours', async () => {
+  const netSummary = 'network is Primary connectivity: Ethernet. Ethernet [Ethernet], Adapter: Realtek PCIe GbE Family Controller, Link speed: 1 Gbps, IPv4: 192.168.31.104 | Latency: gateway 2 ms, internet 54 ms (1.1.1.1)';
+  const t = talk({
+    act: async () => ({ settings: [{ setting: 'network', now: netSummary.slice(11) }], settingsSummary: netSummary }),
+  });
+  t.set = async () => ({ settings: [{ setting: 'network', now: netSummary.slice(11) }], settingsSummary: netSummary });
+  await t.says('Tell me which network connectivity type is set and all its details');
+  // Direct device_control tool call returns the full measured summary verbatim.
+  assert.deepEqual(await t.control({ setting: 'network' }), { measured: netSummary });
+  // Step-based setting report also instructs Live Voice to report every verified detail without opening Device Manager.
+  t.computer([{ action: 'setting', setting: 'network' }]);
+  t.turn(false);
+  await t.run(1000);
+  assert.match(t.turns().at(-1), /Primary connectivity: Ethernet/);
+  assert.match(t.turns().at(-1), /do not open Device Manager/i);
+});

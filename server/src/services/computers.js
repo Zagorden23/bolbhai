@@ -91,7 +91,7 @@ export function deviceNotes(online) {
   const has = (platform) => online.some((d) => d.platform === platform);
   return [
     online.some((d) => d.platform !== 'chromeos') &&
-      '- Volume, mute, brightness, dark mode, Wi-Fi, Bluetooth, the battery, the music player, a Settings page or the screen lock: always `device_control`, never the mouse. Say only what it measured. NOT REACHED means that it did not work: say so.',
+      '- Volume, mute, brightness, dark mode, Wi-Fi, Bluetooth, battery, network details (connectivity type Wi-Fi/Ethernet/VPN, SSID, signal, band, link speed, adapter, IP/gateway/DNS, latency), system specs (OS, CPU, RAM, GPU, drives, audio devices, uptime), running apps/processes, the music player, a Settings page or screen lock: ALWAYS call `device_control` directly, never the mouse and never Device Manager, Task Manager, or Settings to guess from screenshots. Report ONLY what `device_control` measured. NOT REACHED means it did not work: say so.',
     has('android') &&
       '- On an Android device: "click" is a tap, "right_click" is press and hold, "scroll" swipes, and the keys "back", "home" and "recents" move around. "open" takes an app name or a URL. Typing works in plain English letters only. It has no `files` tool.',
     has('chromeos') &&

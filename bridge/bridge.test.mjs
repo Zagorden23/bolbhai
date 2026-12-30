@@ -1633,3 +1633,36 @@ test('the round window: what is said is written down by BolBhai and taken as the
   }
   assert.deepEqual(sent.map(([route]) => route), ['transcribe', 'transcribe', 'transcribe']);
 });
+
+test('Windows backend decodes read-only network, system, and processes diagnostics from base64 cleanly via createRunner', async () => {
+  const payloads = {
+    network: 'Primary connectivity: Ethernet. Ethernet [Ethernet], Adapter: Realtek PCIe GbE Family Controller, Link speed: 1 Gbps, IPv4: 192.168.31.104, Gateway: 192.168.31.1 | Latency: gateway 2 ms, internet 54 ms (1.1.1.1)',
+    system: 'OS: Windows 11 Home (Build 26300) | RAM: 11.9/15.2 GB used (79%) | CPU: AMD Ryzen 9 8940HX (16C/32T) | Drives: C: 40.1/288.7 GB free',
+    processes: 'Total processes: 420 | Open windows: BolBhai, Code | Top RAM: Code (820 MB), chrome (640 MB)',
+  };
+  const calls = [];
+  const native = {
+    async call(line) {
+      calls.push(line);
+      if (line === 'pos') return '0 0';
+      const m = /^setting (network|system|processes)$/.exec(line);
+      if (m) return Buffer.from(payloads[m[1]], 'utf8').toString('base64');
+      return '';
+    },
+  };
+  const backend = windowsBackend(native, { width: 1920, height: 1200 });
+  assert.ok(backend.settings.network?.get);
+  assert.ok(backend.settings.system?.get);
+  assert.ok(backend.settings.processes?.get);
+  const run = createRunner(backend, () => {});
+  for (const setting of ['network', 'system', 'processes']) {
+    const res = await run({ action: 'setting', setting, runId: 'diag' });
+    assert.equal(res.ok, true, setting);
+    assert.deepEqual(res.settings, [{ setting, now: payloads[setting] }]);
+  }
+  assert.deepEqual(calls.filter((c) => c.startsWith('setting ')), [
+    'setting network',
+    'setting system',
+    'setting processes',
+  ]);
+});

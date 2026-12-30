@@ -145,3 +145,39 @@ test('UnderstandNet v3 + rules accurately route taskbar app opening, taskbar ico
   }
   assert.match(hintFor('open youtube app from the taskbar', every), /desktop.*taskbar|open/i);
 });
+
+test('device diagnostics (network connectivity, system specs, running apps) route to device and hint device_control across English, Bengali, and Hindi', () => {
+  for (const text of [
+    'have access to my device and tell me which network connectivity type is set and tell me all its details',
+    'which network connectivity type is connected on my pc and what is my ip address',
+    'check my ethernet link speed and network latency',
+    'is my laptop on wifi or ethernet right now',
+    'check my system specs cpu ram gpu and free disk space',
+    'how much free disk space is left on my laptop',
+    'which apps are currently running and using the most ram',
+    'আমার কম্পিউটারে কোন নেটওয়ার্ক কানেক্টেড আছে আর স্পিড কত',
+    'আমার ল্যাপটপের র‍্যাম সিপিইউ আর স্টোरेज কত আছে বলো',
+    'मेरे लैपटॉप में कौन सा नेटवर्क कनेक्ट है और आईपी एड्रेस क्या है',
+    'amar laptop e ethernet na wifi connected ache, ip address ar speed bolo',
+  ]) {
+    const got = understand(text);
+    assert.equal(got?.kind, 'device', `${text} -> ${got?.kind}`);
+  }
+  const netHint = hintFor('tell me which network connectivity type is set and tell me all its details', every);
+  assert.match(netHint, /device_control/);
+  assert.match(netHint, /setting="network"/);
+  const sysHint = hintFor('check my system specs cpu ram and storage', every);
+  assert.match(sysHint, /device_control/);
+  assert.match(sysHint, /setting="system"/);
+  // Educational, shopping, paper, and build prompts must NOT trigger device_control.
+  for (const nope of [
+    'what is ipv4 and how does dns work',
+    'difference between wifi and ethernet',
+    'best laptop with 16gb ram under 50000',
+    '5 papers on network latency in wireless systems',
+    'build a network monitor dashboard app',
+    'what is my wifi password',
+  ]) {
+    assert.doesNotMatch(hintFor(nope, every), /device_control/, nope);
+  }
+});
