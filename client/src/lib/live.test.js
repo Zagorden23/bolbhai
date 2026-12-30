@@ -45,7 +45,7 @@ function talk({ seen = true, act = async () => ({}) } = {}) {
     },
     playing: () => it.playing,
   };
-  const hands = liveHands({ screen, say, on: { work: (w) => (it.work = w), ask: (q) => (it.asked = q), marks() {}, stop: () => (it.stops += 1), dryRun: () => it.dry } });
+  const hands = liveHands({ screen, say, on: { work: (w) => (it.work = w), ask: (q) => (it.asked = q), marks() {}, stop: () => (it.stops += 1), dryRun: () => it.dry, speaks: () => it.speaks } });
   it.run = async (ms, loud = false) => {
     for (let t = 0; t < ms; t += 40) {
       hands.tick((now += 40), loud);
@@ -354,7 +354,7 @@ test('typed words go to the voice too, and a broken line goes on with the order'
 });
 
 test('yes, no and stop are understood in several languages, and nothing else is taken for a yes', () => {
-  for (const yes of ['Yes.', 'yeah, do it', 'OK, go ahead!', 'send it', 'haan bhej do', 'हाँ, भेज दो।', 'হ্যাঁ, পাঠাও', 'Sí']) assert.equal(saidYes(yes), true, yes);
+  for (const yes of ['Yes.', 'yeah, do it', 'OK, go ahead!', 'send it', 'haan bhej do', 'हाँ, भेज दो।', 'হ্যাঁ, পাঠাও', 'Hain, koro.', 'Sí']) assert.equal(saidYes(yes), true, yes);
   for (const other of ['', 'hmm', 'yes but not now', "don't send it", 'mat bhejo', 'हाँ नहीं', 'না', 'yes yes yes yes yes yes yes', 'do you see it', 'say yes to send', 'yes or no']) assert.equal(saidYes(other), false, other);
   for (const no of ['No', 'nahi, ruko', 'नहीं', "don't send it", 'না']) assert.equal(saidNo(no), true, no);
   assert.equal(saidNo('yes'), false);
@@ -466,6 +466,36 @@ test('languageOf recognizes Banglish distinctly from Hindi and resists Spanish/C
   // When session language is Bengali, sudden Spanish or Chinese ASR hallucination holds Bengali steady
   assert.equal(languageOf('Gracias por ver', 'Bengali'), 'Bengali');
   assert.equal(languageOf('谢谢观看', 'Bengali'), 'Bengali');
+  // Google wrote a Bengali "Bench tab e click koro" down in these letters, and no word in them proves a language
+  for (const s of ['벤치 타베 클릭 करो।', 'Benç tabı click કરો.']) assert.equal(languageOf(s), "the language of the user's last sentence", s);
+  assert.equal(languageOf('벤치 타베 클릭 करो।', 'Bengali'), 'Bengali');
+  // Hindi, or how a Bengali "koro" and "kholo" are written down: it depends on who says it
+  for (const s of ['bench tab click karo.', 'Chrome kholo', 'Weather ki?']) {
+    for (const before of ['', 'English']) assert.equal(languageOf(s, before), 'the same mix of Hindi and English as the user', s);
+    assert.equal(languageOf(s, 'Bengali'), 'Bengali', s);
+    assert.equal(languageOf(s, 'English', 'Bengali'), 'Bengali', s);
+  }
+  assert.equal(languageOf('Bench tab par click karo.', 'Bengali', 'Bengali'), 'the same mix of Hindi and English as the user', 'only Hindi has "par"');
+  for (const s of ['What is the main reason for the dollar rate?', 'What is the value of π?']) assert.equal(languageOf(s, 'Bengali', 'Bengali'), 'English', s);
+});
+
+test('a misheard order is answered in the language that the user is known to speak, and an English one in English', async () => {
+  const t = talk();
+  t.speaks = 'Bengali';
+  const spoken = async (sentence) => {
+    await t.says(sentence);
+    t.computer();
+    t.turn(false);
+    await t.run(1000);
+    return /Speak ([^\]]+)\.\]/.exec(t.turns().at(-1))[1];
+  };
+  assert.equal(await spoken('Volume up on it'), "the language of the user's last sentence", 'nothing was misheard here');
+  assert.equal(await spoken('Click on the Bench tab'), 'English');
+  assert.equal(await spoken('벤치 타베 클릭 करो।'), 'Bengali', 'also after an English order');
+  assert.equal(await spoken('bench tab click karo'), 'Bengali');
+  assert.equal(await spoken('रुको और मत करो।'), 'Hindi');
+  t.hands.write('벤치 타베 클릭 करो।'); // the line broke before the voice could answer, and the new one has not heard it
+  assert.match(t.turns().at(-1), /Speak Bengali/);
 });
 
 test('the voice waits for what the device measured, and what was not reached is no success', async () => {
@@ -606,6 +636,17 @@ test('a window that runs as administrator takes no clicks: the user hears why, a
   assert.match(t.turns()[0], /"CPU-Z" runs as administrator/);
   assert.match(t.turns()[0], /tell the user/i);
   assert.doesNotMatch(t.turns()[0], /Try another way/);
+});
+
+test('a window that gives no names is no proof: what the voice can read in the picture may still be clicked', async () => {
+  const t = talk({ act: async () => ({ did: 'Find on screen Bench', matches: [], frontmostTitle: 'CPU-Z' }) });
+  t.news = true;
+  await t.says('Click on the Bench tab');
+  t.computer([{ action: 'find_ui', target: 'Bench', text: 'Bench' }]);
+  t.turn(false);
+  await t.run(1000);
+  assert.match(t.turns()[0], /can read .* in the picture.*click it there/i);
+  assert.match(t.turns()[0], /otherwise .*not there: tell the user so, and click nothing in its place/i);
 });
 
 test('an app that is not in front is not open yet: the voice hears it, and cannot finish at once', async () => {

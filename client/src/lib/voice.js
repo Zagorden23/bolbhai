@@ -273,6 +273,7 @@ export function startTalk(on, { audio: preAudio } = {}) {
   let heardAt = 0;
   let nudge = null;
   let conversationId = null;
+  let speaks = ''; // the language the user is known for
   let saving = Promise.resolve();
 
   const send = (message) => {
@@ -293,7 +294,7 @@ export function startTalk(on, { audio: preAudio } = {}) {
   const screen = liveScreen(on.picture);
   const hands = liveHands({
     screen,
-    on: { work: on.work, ask: on.ask, marks: on.marks, stop: on.stopTask, dryRun: on.dryRun },
+    on: { work: on.work, ask: on.ask, marks: on.marks, stop: on.stopTask, dryRun: on.dryRun, speaks: () => speaks },
     say: {
       turn(picture, text) {
         shownAt = Date.now();
@@ -460,7 +461,7 @@ export function startTalk(on, { audio: preAudio } = {}) {
     const loc = (freshLoc && !freshLoc.error ? freshLoc : null) || cachedLocation();
     const pass = await api.post('/voice/session', { attempt, conversationId, timezone: localTimezone(), ...(loc ? { location: loc } : {}) });
     if (ended) return;
-    model = pass.model;
+    ({ model, speaks } = pass);
     const line = new WebSocket(`${LIVE_URL}?access_token=${encodeURIComponent(pass.token)}`);
     ws = line;
     line.binaryType = 'arraybuffer';

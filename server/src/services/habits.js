@@ -2,6 +2,7 @@ import { DateTime } from 'luxon';
 import { isDbReady } from '../db.js';
 import { Message } from '../models/Message.js';
 import { Schedule } from '../models/Schedule.js';
+import { detectLanguageDetailed } from './languageId.js';
 
 const HABITS_CACHE_TTL_MS = 10 * 60_000;
 const HABITS_CACHE_MAX = 200;
@@ -96,7 +97,12 @@ export function learnHabits({ messages, schedules = [], dismissed = [], timezone
     const text = String(m.content || '').trim();
     return { at, text, minute: at.hour * 60 + at.minute, mode: m.mode, words: keyWords(text) };
   });
-  const habits = { messages: items.length, days: new Set(items.map((i) => i.at.toISODate())).size, busyFrom: null, mode: '', topics: [], suggestions: [] };
+  const habits = { messages: items.length, days: new Set(items.map((i) => i.at.toISODate())).size, busyFrom: null, mode: '', topics: [], suggestions: [], speaksBengali: false };
+  // One word proves nothing ("Call dada"), so only what is clearly Bengali or Hindi counts. Google writes misheard Bengali
+  // down as Hindi, not the other way round, so a little Bengali counts for more than some Hindi.
+  const spoken = items.map((i) => detectLanguageDetailed(i.text.slice(0, 300))).filter((l) => l.confidence > 0.8).map((l) => l.code.slice(0, 2));
+  const bengali = spoken.filter((code) => code === 'bn').length;
+  habits.speaksBengali = bengali >= 3 && bengali * 2 >= spoken.filter((code) => code === 'hi').length;
   if (items.length < 5) return habits; // too little to call anything a habit
 
   // The three hours in a row with the most requests, starting at an hour that has some.

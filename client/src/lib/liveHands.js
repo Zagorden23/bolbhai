@@ -18,7 +18,7 @@ const WATCH_MS = 10 * 60_000;
 const TWICE_MS = 8000; // the same call again without a new word of the user is a slip of the voice
 
 const set = (words) => new Set(words.split(' '));
-const YES = set('yes yeah yep yup sure ok okay okey alright fine correct confirm confirmed agreed ahead do send haan han hanji ji theek thik bilkul kar karo karna bhej bhejo हाँ हां जी ठीक बिल्कुल बिलकुल कर करो भेज भेजो hyan hyaan হ্যাঁ হাঁ ঠিক কর করো করুন পাঠাও পাঠান sí si claro oui ja sim da はい 是 好 네');
+const YES = set('yes yeah yep yup sure ok okay okey alright fine correct confirm confirmed agreed ahead do send haan han hanji ji theek thik bilkul kar karo karna koro korun bhej bhejo हाँ हां जी ठीक बिल्कुल बिलकुल कर करो भेज भेजो hyan hyaan হ্যাঁ হাঁ ঠিক কর করো করুন পাঠাও পাঠান sí si claro oui ja sim da はい 是 好 네');
 const NO = set("no nope nah not don't dont never cancel stop leave nahi nahin nahi mat नहीं नही मत না naa nein non não いいえ 不 아니요");
 const STOP = set("stop wait halt cancel enough no don't dont ruko ruk rukiye bas band roko रुको रुक रुकिए बस बंद रोको थांब thamo tham থামো থাম থামুন দাঁড়াও বন্ধ para alto stopp arrête やめて 停 멈춰");
 const FILLER = set("please pls it that this now then just go for the a one minute second hey hmm hm um uh well oh karjak bolbhai bhai thanks thank you i'm i that's it's is hai है hain de dena दो दे देना accha acha achha अच्छा আচ্ছা দাও আছে yaar");
@@ -43,8 +43,8 @@ export const saidRedirect = (text) => {
 
 // Recognizes Bengali (বাংলা), Banglish, Hindi (हिन्दी), Hinglish, and English accurately without letting
 // Banglish slip into Hindi or letting a sudden Spanish/Chinese ASR glitch flip the call's language.
-export function languageOf(text, fallbackLang = '') {
-  return spokenLanguageOf(text, fallbackLang);
+export function languageOf(text, fallbackLang = '', known = '') {
+  return spokenLanguageOf(text, fallbackLang, known);
 }
 
 const ASKS_TO_SAVE =
@@ -58,7 +58,7 @@ export function requiresSave(text) {
   const s = String(text || '').trim();
   return Boolean(s && ASKS_TO_SAVE.test(s) && !LEAVES_UNSAVED.test(s));
 }
-const NOT_THERE = 'It is not there: tell the user so, and click nothing in its place.';
+const NOT_THERE = 'it is not there: tell the user so, and click nothing in its place.';
 const DOES = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', move: 'Point at', drag: 'Drag', type: 'Type into', key: 'Press', scroll: 'Scroll', open: 'Open', wait: 'Wait', monitor: 'Look at monitor', taskbar: 'Read taskbar icons', controls: 'Read controls', find_ui: 'Find UI element', installed_apps: 'List installed apps' };
 const describe = ({ action, target, text }) => `${DOES[action] || action || ''} ${(['key', 'open', 'monitor'].includes(action) && text) || target || text || ''}`.trim();
 const RUNNING = { status: 'Running. The next picture shows the result.' };
@@ -99,7 +99,7 @@ export function liveHands({ screen, say, on }) {
   const working = () => active || Boolean(busy || news || held || watching);
   const tell = (text, more) => {
     const sample = wordsOf(latest).length > 2 ? latest : order.said;
-    const lang = languageOf(sample, sessionLang);
+    const lang = languageOf(sample, sessionLang, on.speaks?.());
     if (lang && lang !== "the language of the user's last sentence") sessionLang = lang;
     news = { text: `[${text} Speak ${lang}.]`, at: now, ...more };
   };
@@ -149,12 +149,13 @@ export function liveHands({ screen, say, on }) {
       const summary = apps.length
         ? apps.slice(0, 15).map((a) => `${a.name}${a.version ? ` (${a.version})` : ''}`).join(', ')
         : 'NONE FOUND';
-      tell(`Verified installed apps on this PC: ${summary}. ${apps.length ? 'NEVER uninstall or click a different app if the requested app is not in this verified list.' : NOT_THERE}${wish()}`);
+      tell(`Verified installed apps on this PC: ${summary}. ${apps.length ? 'NEVER uninstall or click a different app if the requested app is not in this verified list.' : `So ${NOT_THERE}`}${wish()}`);
     } else if (Array.isArray(matches)) {
       const summary = matches.length
         ? matches.slice(0, 12).map((m) => `[${m.role}] "${m.name}"${m.scope ? ` [${m.scope}]` : ''} at (x=${m.cx ?? m.x}, y=${m.cy ?? m.y})`).join('; ')
-        : 'NONE VISIBLE ON SCREEN';
-      tell(`Found in the window in front, on the taskbar and on the desktop: ${summary}. ${matches.length ? 'Use only these names and places.' : NOT_THERE}${wish()}`);
+        : 'NONE';
+      // Many windows, such as CPU-Z, give no names for their tabs and buttons.
+      tell(`Found by name in the window in front, on the taskbar and on the desktop: ${summary}. ${matches.length ? 'Use only these names and places.' : `Some windows give no names. When you can read it as text in the picture, such as on a tab or a button, click it there. Otherwise ${NOT_THERE}`}${wish()}`);
     } else if (Array.isArray(controls) && !left && !hitSummary) {
       const summary = controls.length
         ? controls.slice(0, 24).map((c) => `[${c.role}] "${c.name}"${c.scope ? ` [${c.scope}]` : ''}${c.state ? ` (${c.state})` : ''} at (x=${Math.round(c.x + c.w / 2)}, y=${Math.round(c.y + c.h / 2)})`).join('; ')
@@ -367,7 +368,7 @@ export function liveHands({ screen, say, on }) {
   };
 
   /** A sentence of the user in writing, with the screen they see. */
-  const write = (text) => say.turn(screen.take(), `${text} [Speak ${languageOf(text)}.]`);
+  const write = (text) => say.turn(screen.take(), `${text} [Speak ${languageOf(text, '', on.speaks?.())}.]`);
 
   /**
    * A plain wish typed in the talk ("scroll down", "open Notepad"): done at once through the same

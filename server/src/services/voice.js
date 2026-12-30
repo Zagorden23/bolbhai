@@ -18,7 +18,9 @@ export const MOODS = ['happy', 'excited', 'calm', 'tired', 'stressed', 'sad', 'a
 // first is at its free limit.
 const LIVE_MODELS = [
   { id: 'gemini-4-live', voices: { female: 'en-in-assistant-3', male: 'en-in-assistant-9' } },
-  { id: 'gemini-live-1', voices: { female: 'Aoede', male: 'Achird' } },
+  // Without the hints this one writes Bengali down as Hindi. The first of them pulls the others towards it: with Bengali
+  // in front, English and Hindi orders came back in Bengali. The model above gains nothing from them.
+  { id: 'gemini-live-1', voices: { female: 'Aoede', male: 'Achird' }, languageCodes: ['en-IN', 'bn-IN', 'hi-IN'] },
 ];
 
 const PLACE = { type: 'NUMBER', description: 'From 0 to 1000.' };
@@ -199,7 +201,7 @@ function screenRules(user, devices) {
   ].filter(Boolean);
 }
 
-function instructions({ user, now, timezone, location, devices, memories, habits, mood, soFar = [] }) {
+function instructions({ user, now, timezone, location, devices, memories, habits, speaksBengali, mood, soFar = [] }) {
   const rules = memories.filter((m) => m.category === 'instruction');
   const known = memories.filter((m) => m.category !== 'instruction');
   return [
@@ -211,6 +213,7 @@ function instructions({ user, now, timezone, location, devices, memories, habits
     '- This is speech: no lists, no Markdown, no links read aloud.',
     '- Speak the language of the user\'s last sentence, whatever names, accent or country are in it. To "Delete the contact Ravi Das" you say "Deleting Ravi Das now", never "Ravi Das ko delete kar rahi hoon", because the sentence was English. Only a Hindi sentence gets Hindi, only a Bengali one gets Bengali, and only a mix gets the same mix.',
     '- Multilingual Bengali / Hindi / English accuracy: you hear the user\'s raw voice directly. Many users speak Bengali (বাংলা / Banglish), Hindi (हिन्दी / Hinglish), and English. NEVER drift into Spanish, Chinese, Japanese, Korean, Arabic, or Russian — if a short speech fragment sounds unclear or its transcript looks garbled in another language, trust the raw audio you heard or ask them to repeat briefly in Bengali/English rather than guessing random words.',
+    ...(speaksBengali ? ['- This user speaks Bengali and English. A short sentence that could be Bengali or Hindi, such as "click koro", is Bengali: understand it and answer it in Bengali.'] : []),
     '',
     '## How you read people',
     '- Listen to how it is said, not only to what is said: pace, loudness, pitch, pauses, sighs, laughter. When words and voice disagree, trust the voice and check gently.',
@@ -278,6 +281,7 @@ export async function createVoicePass({ user, timezone, location = null, attempt
   const context = {
     memories: rankedMemories,
     habits: learning && habits ? describeHabits(habits, now) : '',
+    speaksBengali: habits?.speaksBengali,
     mood: learning && mood ? describeMood(mood, now) : '',
   };
 
@@ -301,7 +305,7 @@ export async function createVoicePass({ user, timezone, location = null, attempt
         },
         systemInstruction: { parts: [{ text: instructions({ user, now, timezone, location: resolvedLocation, devices, ...context, soFar: soFar.reverse() }) }] },
         tools: [{ functionDeclarations: learning ? TOOLS : TOOLS.filter((t) => t.name !== 'save_memory') }],
-        inputAudioTranscription: {},
+        inputAudioTranscription: { languageCodes: live.languageCodes },
         outputAudioTranscription: {},
         // Pictures fill the memory fast, and the free limit counts all of it again and again.
         contextWindowCompression: { triggerTokens: '32000', slidingWindow: { targetTokens: '12000' } },
@@ -312,7 +316,7 @@ export async function createVoicePass({ user, timezone, location = null, attempt
   }).catch(() => null);
   const data = await res?.json().catch(() => null);
   if (!res?.ok || !data?.name) throw new HttpError(502, 'The voice service did not answer. Please try again.', 'voice_unavailable');
-  return { token: data.name, model };
+  return { token: data.name, model, speaks: habits?.speaksBengali ? 'Bengali' : '' };
 }
 
 const WAV_BASE64 = /^UklGR[A-Za-z0-9+/]+={0,2}$/;

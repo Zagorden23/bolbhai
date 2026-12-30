@@ -15,6 +15,7 @@ test('detectLanguage accurately separates Bengali, Banglish, Hindi, Hinglish, En
 
   assert.equal(detectLanguage('What is the weather in Salt Lake Kolkata right now?'), 'en');
   assert.equal(detectLanguage('Open Control Panel and uninstall Grok Bot'), 'en');
+  for (const s of ['Send the main points of the report to the teacher', 'What is the dollar rate today', 'How did the fire at the dam start', 'When did he die']) assert.equal(detectLanguage(s), 'en', s);
 
   assert.equal(detectLanguage('oru nalla paattu podu'), 'ta-en');
 });

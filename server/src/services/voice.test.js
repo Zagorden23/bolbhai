@@ -6,7 +6,9 @@ process.env.OPENAI_API_KEY = '';
 const { createVoicePass, transcribe } = await import('./voice.js');
 const { AiAccount } = await import('../models/AiAccount.js');
 const { Device } = await import('../models/Device.js');
+const { Memory } = await import('../models/Memory.js');
 const { Message } = await import('../models/Message.js');
+const { Schedule } = await import('../models/Schedule.js');
 const { MODEL_CATALOG } = await import('./providers.js');
 for (const m of MODEL_CATALOG) m.released = '2099-01-01'; // these tests are not about the age of a model
 
@@ -50,10 +52,11 @@ test('a call uses the next model, and the user\'s own Google key before ours, un
   newUser(t, { key: seal('own-key') });
   const asked = [];
   globalThis.fetch = async (_url, init) => {
-    const { model, tools, generationConfig, systemInstruction } = JSON.parse(init.body).bidiGenerateContentSetup;
+    const { model, tools, generationConfig, systemInstruction, inputAudioTranscription } = JSON.parse(init.body).bidiGenerateContentSetup;
     assert.match(systemInstruction.parts[0].text, /The user's own rules[\s\S]*Call me captain\./);
     assert.equal(tools[0].functionDeclarations.find((f) => f.name === 'computer').behavior, 'NON_BLOCKING');
     assert.equal(generationConfig.mediaResolution, 'MEDIA_RESOLUTION_HIGH');
+    assert.deepEqual(inputAudioTranscription, model === 'models/gemini-live-1' ? { languageCodes: ['en-IN', 'bn-IN', 'hi-IN'] } : {});
     asked.push(`${init.headers['x-goog-api-key']} ${model}`);
     return Response.json({ name: 'auth_tokens/x' });
   };
@@ -61,6 +64,28 @@ test('a call uses the next model, and the user\'s own Google key before ours, un
   for (const attempt of [0, 1, 2, 3]) await createVoicePass({ user, timezone: 'Asia/Kolkata', attempt });
   assert.deepEqual(asked, ['own-key models/gemini-4-live', 'own-key models/gemini-live-1', 'test-key models/gemini-4-live', 'test-key models/gemini-live-1']);
   await assert.rejects(createVoicePass({ user, timezone: 'Asia/Kolkata', attempt: 4 }), { code: 'voice_limit' });
+});
+
+test('the voice is told when the user speaks Bengali, because its short orders sound like Hindi', async (t) => {
+  newUser(t);
+  const found = (docs) => {
+    const chain = { sort: () => chain, limit: () => chain, select: () => chain, lean: async () => docs };
+    return () => chain;
+  };
+  t.mock.method(Message, 'find', found(['আজকের আবহাওয়া কেমন', 'একটা গান চালাও', 'বেঞ্চ ট্যাবটা খোলো'].map((content) => ({ content, mode: 'chat', createdAt: new Date() }))));
+  t.mock.method(Message, 'findOne', found(null));
+  t.mock.method(Schedule, 'find', found([]));
+  t.mock.method(Memory, 'find', found([]));
+  let sent;
+  globalThis.fetch = async (_url, init) => {
+    sent = JSON.parse(init.body).bidiGenerateContentSetup.systemInstruction.parts[0].text;
+    return Response.json({ name: 'auth_tokens/x' });
+  };
+  const pass = await createVoicePass({ user: { _id: 'u1', name: 'Asha', prefs: {} }, timezone: 'Asia/Kolkata' });
+  assert.match(sent, /This user speaks Bengali/);
+  assert.equal(pass.speaks, 'Bengali', 'the page needs it for what Google misheard');
+  await createVoicePass({ user: { _id: 'u1', name: 'Asha', prefs: { memoryEnabled: false } }, timezone: 'Asia/Kolkata' });
+  assert.doesNotMatch(sent, /This user speaks Bengali/, 'nothing is learned from a user who has switched that off');
 });
 
 test('a recording goes to Gemini Transcribe 1 and is not stored', async () => {

@@ -167,7 +167,7 @@ test('a request that only mentions sound or dark mode is no order to a device, a
 
 test('a number is a quantity only when it counts what is wanted', () => {
   const count = (text) => interpretRequest(text).count;
-  for (const text of ['class 10 science book pdf', 'NCERT class 12 physics notes', 'chapter 3 notes', 'explain step 2 of my notes', 'कक्षा 10 books', 'how do websites work', 'I do not want videos', 'which one of these websites is best']) {
+  for (const text of ['class 10 science book pdf', 'NCERT class 12 physics notes', 'chapter 3 notes', 'explain step 2 of my notes', 'कक्षा 10 books', 'how do websites work', 'what do the papers say', 'I do not want videos', 'which one of these websites is best']) {
     assert.equal(count(text), null, text);
   }
   assert.equal(count('10 slides for class 5 on the water cycle'), 10);

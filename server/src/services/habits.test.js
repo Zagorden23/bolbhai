@@ -53,6 +53,20 @@ test('no repeat of what is refused, already planned, over, or needs a live scree
   assert.deepEqual(learn(news.map((m) => ({ ...m, mode: 'act' }))).suggestions, []);
 });
 
+test('a few Bengali messages show that the user speaks it, also when some more were misheard as Hindi', () => {
+  const learned = (...texts) => learn(texts.map((text, i) => said(String(10 + i), '10:00', text, 'chat'))).speaksBengali;
+  const bengali = ['আজকের আবহাওয়া কেমন', 'amar location er weather bolo', 'বেঞ্চ ট্যাবটা খোলো'];
+  const hindi = ['बेंच टैब पर क्लिक करो', 'थामो और करो ना', 'aaj ka mausam kaisa hai'];
+  assert.equal(learned(...bengali), true);
+  assert.equal(learned(...bengali, ...hindi), true);
+  assert.equal(learned(...bengali.slice(1), 'open Chrome', 'play a song', 'what is the time'), false, 'two are not enough');
+  assert.equal(learned(...bengali, ...hindi, ...hindi, hindi[0]), false, 'mostly Hindi');
+  assert.equal(learned(...hindi), false);
+  assert.equal(learned('Call dada', 'Play Bon Jovi', 'Train a gan model', 'Call Akash'), false, 'one word proves nothing');
+  const english = ['Open the file in the folder', 'Send the report to the teacher', 'Compare the interest rate with the exchange rate', 'Write the main points of the book'];
+  assert.equal(learned(...bengali, ...english, ...english), true, 'mostly English');
+});
+
 test('greetings teach nothing, and an empty history says nothing to the AI', () => {
   assert.deepEqual(keyWords('Hello bhai, how are you?'), []);
   const zoned = DateTime.fromJSDate(now).setZone(timezone);
